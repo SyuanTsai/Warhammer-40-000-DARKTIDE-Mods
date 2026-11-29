@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -9,8 +10,8 @@ from unittest.mock import Mock, patch
 from scripts.localization_lint import LocalizationSyntaxError, lint_paths
 
 
-COMMIT = "3bfb8fa4ab970b36d42d108ead04e92341c49998"
-EXPECTED = "LuaJIT 2.1.1795687819"
+COMMIT = "a" * 40
+EXPECTED = "LuaJIT 2.1.1234567890"
 
 
 def configuration(tool_root):
@@ -103,6 +104,34 @@ class TestEnvironmentTests(unittest.TestCase):
             self.assertEqual(report["environment"]["luajit"]["version"],
                              EXPECTED + " -- Copyright")
 
+    # Scenario: MOD 預檢的 LuaJIT 可執行，但 Skill pin 的 commit 或版本已漂移。
+    # Purpose: 共用編譯器契約有差異時，預檢必須阻擋並指出欄位。
+    def test_UnitT45_blocks_skill_pin_drift_even_with_a_ready_executable(self):
+        from scripts.test_env import check
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        executable = root / "luajit.exe"
+        executable.touch()
+        skill = root / "skill"
+        pin = skill / "skills/auto-update-darktide-mod/assets/luajit-pin.json"
+        pin.parent.mkdir(parents=True)
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=EXPECTED, stderr=""))
+        environ = {"LUAJIT": str(executable), "SKILL_ROOT": str(skill)}
+        for field, value in (("commit", "b" * 40), ("expectedVersion", EXPECTED + "1")):
+            with self.subTest(field=field):
+                recorded = {"commit": COMMIT, "expectedVersion": EXPECTED, field: value}
+                pin.write_text(json.dumps({"schemaVersion": 1, "luajit": recorded}), encoding="utf-8")
+
+                report = check(configuration(root), environ, run=run)
+
+                self.assertEqual(report["result"], "BLOCKED")
+                self.assertEqual(report["checks"][0]["status"], "READY")
+                self.assertIn(field, report["checks"][1]["actual"])
+        pin.unlink()
+        report = check(configuration(root), environ, run=run)
+        self.assertEqual(report["result"], "BLOCKED")
+        self.assertIn("luajit-pin.json", report["checks"][1]["actual"])
+
     # Scenario: A localization file is linted with no resolvable LuaJIT.
     # Purpose: Fail explicitly and direct the user to the environment preflight.
     def test_UnitT50_lint_paths_fails_when_luajit_is_missing(self):
@@ -114,7 +143,7 @@ class TestEnvironmentTests(unittest.TestCase):
             # Then
             self.assertIn("python -m scripts.test_env", str(caught.exception))
 
-    # Scenario: Lua parser integration tests run on a machine without LuaJIT.
+    # Scenario: Lua parser, controlled loading and orchestration tests run without LuaJIT.
     # Purpose: Missing LuaJIT may skip only through the explicit opt-out variable.
     def test_UnitT60_lua_parser_tests_fail_unless_missing_luajit_is_allowed(self):
         # Given
@@ -127,7 +156,16 @@ class TestEnvironmentTests(unittest.TestCase):
                 "PATH": "",
             })
             command = [sys.executable, "-m", "unittest",
-                       "scripts.localization_lint.tests.test_lint.LuaParserTests"]
+                       "scripts.localization_lint.tests.test_lint.LuaParserTests",
+                       "scripts.localization_lint.tests.test_runtime.ControlledLoadTests",
+                       "scripts.localization_lint.tests.test_proxy.ProxyTests",
+                       "scripts.mod_update_orchestrate.tests.test_loc_survival.SurvivalTests",
+                       "scripts.mod_update_orchestrate.tests.test_localization.LocalizationQuoteTests."
+                       "test_InterT10_broker_translation_is_unwrapped_before_apply",
+                       "scripts.mod_update_orchestrate.tests.test_localization.LocalizationQuoteTests."
+                       "test_InterT20_clean_translation_survives_apply_and_layout",
+                       "scripts.mod_update_orchestrate.tests.test_private_fix.PrivateFixTests."
+                       "test_InterT80_translation_shares_pr_or_stands_alone_without_drive"]
             # When
             denied = subprocess.run(command, cwd=Path(__file__).parents[3],
                                     env=base_environment, capture_output=True, text=True)
@@ -137,6 +175,7 @@ class TestEnvironmentTests(unittest.TestCase):
             # Then
             self.assertNotEqual(denied.returncode, 0, denied.stdout + denied.stderr)
             self.assertIn("python -m scripts.test_env", denied.stdout + denied.stderr)
+            self.assertNotIn("skipped", (denied.stdout + denied.stderr).lower())
             self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
             self.assertIn("skipped", (allowed.stdout + allowed.stderr).lower())
 

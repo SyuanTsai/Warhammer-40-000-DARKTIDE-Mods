@@ -12,9 +12,10 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from scripts import test_env
 from scripts.mod_update_orchestrate.gate import validate_git
 from scripts.mod_update_orchestrate.loc_layout import FALLBACK_NOTE
-from scripts.mod_update_orchestrate.localization import Localization
+from scripts.mod_update_orchestrate.localization import Localization, LocalizationError, read_json
 from scripts.mod_update_orchestrate.private_fix import private_fix, translate_private
 from scripts.mod_update_orchestrate.pr import commit_tree, run_git
 from scripts.mod_update_orchestrate.process import install_tree, process
@@ -27,10 +28,15 @@ from scripts.mod_update_orchestrate.tree import MODS, read_repo_tree
 class SkillTests(unittest.TestCase):
     def setUp(self):
         value = os.environ.get("SKILL_ROOT")
-        if value is None:
+        in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
+        if value is None and not in_actions:
             self.skipTest("SKILL_ROOT 未設定")
         self.assertTrue(value and Path(value).is_dir(), "SKILL_ROOT 必須指向存在的目錄")
         self.assertIsNotNone(shutil.which("pwsh"), "PATH 找不到 pwsh 7")
+        luajit = test_env.resolve_luajit()
+        if luajit is None and not in_actions and os.environ.get("DARKTIDE_ALLOW_NO_LUAJIT") == "1":
+            self.skipTest("已明確允許缺少 LuaJIT（DARKTIDE_ALLOW_NO_LUAJIT=1）")
+        self.assertIsNotNone(luajit, "找不到 LuaJIT，請執行 python -m scripts.test_env")
         self.skill = Path(value).resolve()
         self.addCleanup(sys.path.__setitem__, slice(None), sys.path[:])
         sys.path.insert(0, str(self.skill / "packages" / "darktide-translate"))
@@ -80,6 +86,14 @@ class SkillTests(unittest.TestCase):
 
     def run_adapter(self, transport):
         return lambda argv: self.adapter.main(argv, transport=transport, sleeper=lambda _: None)
+
+    def verify_receipt(self, merged):
+        return self.loc.powershell(
+            "Test-LocalizationWorksetReceipt", "-WorksetPath", self.loc.workset,
+            "-NewPath", self.loc.artifacts / "new.lua", "-MergedPath", merged,
+            "-RunRoot", self.loc.run, "-RepositoryRoot", self.repo,
+            "-ExpectedBaseOid", self.loc.base_oid, "-ExpectedModRelativePath", self.mod,
+        )
 
     def respond(self, request):
         if request.role == "translator":
@@ -349,3 +363,87 @@ class SkillTests(unittest.TestCase):
         self.assertEqual(summary["apiItemCount"], 2)
         self.assertEqual(doc, workset)
         self.assertFalse(transport.requests)
+
+    # Scenario: MOD 的預檢讀入實際 Skill checkout 與 MOD 的工具設定。
+    # Purpose: 固定 commit 和版本前綴須一致，避免 CI 建置與掃描器使用不同 pin。
+    def test_InterT35_skill_luajit_pin_matches_mod_build(self):
+        report = test_env.check()
+        pin, = [check for check in report["checks"] if check["id"] == "skill-luajit-pin"]
+        self.assertEqual(pin["status"], "READY", pin["actual"])
+
+    # Scenario: 上游來源缺少位置欄位、動態繁中，或遊戲 mood 清單中某個對應名稱。
+    # Purpose: 真 Skill 產生具體 BLOCKED 證據，Apply 和 Receipt 也拒絕該工作集。
+    def test_InterT40_insufficient_source_coverage_blocks_all_skill_entries(self):
+        fixtures = self.skill / "tests/fixtures/localization-coverage"
+        generated = (fixtures / "LoadoutMonitor.old.lua").read_text(encoding="utf-8")
+        self.file.write_text(generated, encoding="utf-8", newline="\n")
+        self.git("add", "--", f"{self.mod}/{self.name}")
+        generated_oid = self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                 "commit-tree", self.git("write-tree"), "-m", "Synthetic generated fixture")
+        mood = (fixtures / "vfx_swapper.lua").read_bytes()
+        (self.temp / "mood_settings.lua").write_bytes((fixtures / "mood_settings.lua").read_bytes())
+        mapping = read_json(fixtures / "mood-map.json")
+        del mapping["entries"]["knocked_down"]
+        map_path = self.temp / "mood-map.json"
+        map_path.write_text(json.dumps(mapping), encoding="utf-8")
+        for case, base_oid, content, reason, extra in (
+            ("third-column", generated_oid, generated.replace(',"處"', '').encode("utf-8"),
+             "generated_locale_length_mismatch", ()),
+            ("dynamic-zh-tw", generated_oid, generated.replace('"欄位："..tostring(i)', "nil").encode("utf-8"),
+             "unproven_source_fields: zh-tw (unproven_language_expression)", ()),
+            ("mood-mapping", self.oid, mood, "dynamic_list_mapping_incomplete: knocked_down",
+             ("-DynamicListMapPath", map_path)),
+        ):
+            with self.subTest(case=case):
+                self.loc = Localization(self.repo, self.repo / case, self.temp, self.skill, self.mod,
+                                        base_oid, "nexus-123", self.temp / "cache")
+                powershell = self.loc.powershell
+                with patch.object(self.loc, "powershell",
+                                  side_effect=lambda script, *args: powershell(script, *args, *extra)):
+                    with self.assertRaisesRegex(LocalizationError, "Skill 無法建立靜態工作集"):
+                        self.loc.generate({self.name: content})
+                workset = read_json(self.loc.workset)
+                self.assertEqual(workset["status"], "blocked")
+                self.assertIn(reason, "\n".join(workset["new"]["coverage"]["blockedReasons"]))
+                staged = self.loc.stage / self.name
+                merged = self.loc.artifacts / "merged.lua"
+                shutil.copyfile(staged, merged)
+                with patch("scripts.mod_update_orchestrate.localization._log") as log:
+                    with self.assertRaisesRegex(LocalizationError, "Apply-LocalizationWorkset"):
+                        self.loc.powershell("Apply-LocalizationWorkset", "-WorksetPath", self.loc.workset)
+                    with self.assertRaisesRegex(LocalizationError, "Test-LocalizationWorksetReceipt"):
+                        self.verify_receipt(merged)
+                diagnostics = "\n".join(call.args[0] for call in log.call_args_list)
+                self.assertIn("Blocked localization workset cannot be applied", diagnostics)
+                self.assertIn("not an applied Schema 15 artifact", diagnostics)
+                self.assertEqual(staged.read_bytes(), content)
+
+    # Scenario: 簡單表格還原繁中並通過 Receipt 後，套用輸出的繁中遺失且輸出雜湊被重算。
+    # Purpose: Apply 重跑與獨立 Receipt 都會重新驗證輸出的逐 key 繁中。
+    def test_InterT45_independent_apply_and_receipt_verify_output(self):
+        raw = b'return { stable = { en = "Stable" } }\n'
+        workset = self.loc.generate({self.name: raw})
+        self.assertTrue(workset["new"]["coverage"]["keyPathsProven"])
+        staged = self.loc.stage / self.name
+        merged = self.loc.artifacts / "merged.lua"
+        apply_args = ("Apply-LocalizationWorkset", "-WorksetPath", self.loc.workset)
+
+        applied = self.loc.powershell(*apply_args)
+        merged.write_bytes(staged.read_bytes())
+        checked = self.verify_receipt(merged)
+
+        for result in (applied, checked):
+            self.assertEqual(result["result"], "passed")
+            self.assertEqual(result["coverageAssurance"], "document-proof-v2")
+        self.assertIn("穩定".encode("utf-8"), merged.read_bytes())
+        staged.write_bytes(raw)
+        merged.write_bytes(raw)
+        workset = read_json(self.loc.workset)
+        workset["apply"].update(outputSha256=hashlib.sha256(raw).hexdigest(), outputSize=len(raw))
+        self.loc.workset.write_text(json.dumps(workset, ensure_ascii=False), encoding="utf-8")
+        for verify in (lambda: self.loc.powershell(*apply_args), lambda: self.verify_receipt(merged)):
+            with patch("scripts.mod_update_orchestrate.localization._log") as log:
+                with self.assertRaises(LocalizationError):
+                    verify()
+                self.assertIn("OLD zh-tw survival failed: stable",
+                              "\n".join(call.args[0] for call in log.call_args_list))

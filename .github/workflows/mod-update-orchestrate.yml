@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SyuanTsai/Skill-Darktide-Translate
-          ref: 566acf556751903ebd0a536dd77f1b67bef6deaa
+          ref: b955d06cabfa51e26f0951d2302ba7d343fb7023
           path: .skill
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -147,7 +147,7 @@ jobs:
         if: matrix.action == 'update'
         with:
           repository: SyuanTsai/Skill-Darktide-Translate
-          ref: 566acf556751903ebd0a536dd77f1b67bef6deaa
+          ref: b955d06cabfa51e26f0951d2302ba7d343fb7023
           path: .skill
           persist-credentials: false
       - uses: actions/setup-python@v5

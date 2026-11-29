@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 
+from scripts import test_env
+
 from .loc_layout import literal_has_boundary_quote, unwrap_literal_outer_double_quotes
 from .report import blocked_units
 from .reviewed import (
@@ -100,10 +102,18 @@ class Localization:
         self.summary = workspace / "summary.json"
 
     def powershell(self, script, *args):
+        luajit = test_env.resolve_luajit()
+        if luajit is None:
+            raise LocalizationError("找不到 LuaJIT，請執行 python -m scripts.test_env")
+        try:
+            test_env.validate_skill_luajit_pin(self.skill)
+        except ValueError as error:
+            raise LocalizationError(str(error)) from error
         path = self.skill / "skills" / "auto-update-darktide-mod" / "scripts" / f"{script}.ps1"
         try:
             status, last = _run_skill(
-                ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(path), *map(str, args)],
+                ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(path),
+                 "-LuaJitPath", luajit, *map(str, args)],
                 self.root, f"Skill {script}",
             )
             if status == 0:
