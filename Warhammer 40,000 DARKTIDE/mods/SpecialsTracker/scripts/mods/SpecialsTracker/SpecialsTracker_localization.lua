@@ -898,7 +898,7 @@ overlay_name_sets.full = {
     renegade_twin_captain = {
         en = "Twins",
         ["zh-cn"] = "双子",
-        ["zh-tw"] = "雙子連長",
+        ["zh-tw"] = "雙子",
     },
 }
 
