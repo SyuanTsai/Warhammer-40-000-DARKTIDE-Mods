@@ -125,3 +125,4 @@ ShareTalents
 ManyMoreTry
 RememberDifficulty
 LoadoutNames
+prophet_safe_zone

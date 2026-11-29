@@ -128,6 +128,7 @@
 | completed | 2026-07-12 07:04:18 +08:00 | Retain Selection | RetainSelection | 校正保留選取狀態描述（PR #62）。 |
 | completed | 2026-07-12 11:37:24 +08:00 | Show CJK Glyphs | show_cjk_glyphs | 校正 Language Priority 繁中用語（PR #63）。 |
 | completed | 2026-07-12 11:46:20 +08:00 | Simple Speed Meter | SimpleSpeedMeter | 校正速度計描述繁中用語（PR #64）。 |
+| ready | not checked | Prophet Safe Zone | prophet_safe_zone | 首次納入，zh-tw 為初譯。 |
 
 ## 已從 README 排除的 MOD
 

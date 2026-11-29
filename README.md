@@ -858,6 +858,13 @@
 - MOD 檔案名稱：Uptime (5) 898 2.16 2026-10-13T20-36Z K6YR06iYX
 - 手動維護最後下載日期：2026-11-25
 
+### [Prophet Safe Zone](https://www.nexusmods.com/warhammer40kdarktide/mods/1380)
+    對抗腐朽的先知時標示安全環帶與石柱位置，並顯示燃燒和擊退震波的倒數。
+- MOD 網站最後更新日期：2026-10-02T02:52Z（取自檔名，尚未對 Nexus 頁面驗證）
+- MOD 版本：1.0.0
+- MOD 檔案名稱：Prophet Safe Zone 1.0.0 1380 1.0.0 2026-10-02T02-52Z UszQnsmoM.zip
+- 手動維護最後下載日期：2026-11-29
+
 # 移除的MOD
 
 ### [Curios Auspex](https://www.nexusmods.com/warhammer40kdarktide/mods/1226)
