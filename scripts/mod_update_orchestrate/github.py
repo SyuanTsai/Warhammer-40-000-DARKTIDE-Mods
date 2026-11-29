@@ -18,7 +18,7 @@ class GitHub(GitHubClient):
         return self._request(method, f"{self._repo_url}/{path}", action, payload,
                              expected=expected)[0]
 
-    def pages(self, path, action):
+    def pages(self, path, action, *, field=None):
         url = f"{self._repo_url}/{path}"
         endpoint = "/" + path.split("?", 1)[0]
         named_path = urlsplit(self._repo_url).path + endpoint
@@ -36,7 +36,11 @@ class GitHub(GitHubClient):
                 if parsed.path != numeric_path:
                     raise GitHubError(action)
             seen.add(url)
-            page, headers = self._request("GET", url, action, expected=list)
+            page, headers = self._request("GET", url, action, expected=dict if field else list)
+            if field:
+                page = page.get(field)
+                if not isinstance(page, list):
+                    raise GitHubError(action)
             if any(not isinstance(item, dict) for item in page):
                 raise GitHubError(action)
             found.extend(page)
@@ -126,10 +130,11 @@ class GitHub(GitHubClient):
             self.label(number, "needs-human", False)
 
     def pulls(self, branch):
-        owner = self._repo_url.split("/")[-2]
-        query = urlencode({"state": "open", "head": f"{owner}:{branch}", "base": "main",
-                           "per_page": 100})
-        return self.pages(f"pulls?{query}", "列出同分支的開啟 PR")
+        filters = {"state": "open", "base": "main", "per_page": 100}
+        if branch is not None:
+            owner = self._repo_url.split("/")[-2]
+            filters["head"] = f"{owner}:{branch}"
+        return self.pages(f"pulls?{urlencode(filters)}", "列出開啟的 PR")
 
     def pull(self, number):
         return self.api("GET", f"pulls/{number}", "重讀更新 PR")

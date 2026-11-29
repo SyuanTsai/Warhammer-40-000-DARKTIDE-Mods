@@ -1,15 +1,18 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts.test_env import resolve_luajit
+
 from scripts.mod_update_orchestrate.loc_layout import (
     decode_lua_string, preserve_layout, unwrap_literal_outer_double_quotes,
 )
 from scripts.mod_update_orchestrate import localization
-from scripts.mod_update_orchestrate.localization import Localization, read_json
+from scripts.mod_update_orchestrate.localization import Localization, LocalizationError, read_json
 from scripts.mod_update_orchestrate.report import prepare_term_reviews
 
 
@@ -27,6 +30,22 @@ WRAPPED = r'"\"興奮劑延遲（秒）\""'
 
 
 class SkillOutputTests(unittest.TestCase):
+    # Scenario: 任一 Skill 本地化入口執行前，MOD resolver 找不到 LuaJIT。
+    # Purpose: 提供修復指令，並在 PowerShell 啟動前阻擋。
+    def test_UnitT05_requires_resolved_luajit_before_starting_skill(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        loc = Localization(root, root / "run", root, root / "skill", "mods/Example",
+                           "base", "nexus-123", root / "cache")
+        with (patch("scripts.test_env.resolve_luajit", return_value=None),
+              patch.object(localization, "_run_skill") as run):
+            for script in ("New-LocalizationWorkset", "Apply-LocalizationWorkset",
+                           "Test-LocalizationWorksetReceipt"):
+                with self.subTest(script=script):
+                    with self.assertRaisesRegex(
+                            LocalizationError, "找不到 LuaJIT，請執行 python -m scripts.test_env"):
+                        loc.powershell(script)
+        run.assert_not_called()
+
     # Scenario: Skill 同時輸出進度、含機密的診斷與最後一行 JSON。
     # Purpose: 轉發可診斷的訊息，遮蔽機密，保留 stdout 回傳及退出碼契約。
     def test_UnitT10_streams_redacted_skill_output_and_keeps_stdout_result(self):
@@ -89,6 +108,13 @@ class LocalizationQuoteTests(unittest.TestCase):
     # Scenario: 新英文和上游繁中皆無顯示用外層引號，核准譯文卻多出一對。
     # Purpose: 去除顯示用外層引號，再交給 Apply、Receipt 和排版重建。
     def test_InterT10_broker_translation_is_unwrapped_before_apply(self):
+        luajit = resolve_luajit()
+        if luajit is None and os.environ.get("DARKTIDE_ALLOW_NO_LUAJIT") == "1":
+            raise unittest.SkipTest(
+                "已明確允許缺少 LuaJIT（DARKTIDE_ALLOW_NO_LUAJIT=1）"
+            )
+        if luajit is None:
+            raise AssertionError("找不到 LuaJIT，請執行 python -m scripts.test_env 檢查")
         document = {"units": [self.unit]}
         self.loc.workset.write_text(json.dumps(document), encoding="utf-8")
 
@@ -116,6 +142,13 @@ class LocalizationQuoteTests(unittest.TestCase):
     # Scenario: BrokerAutoStim 的核准譯文是正常文字。
     # Purpose: Apply、Receipt 和排版重建後，值仍然沒有顯示用的外層引號。
     def test_InterT20_clean_translation_survives_apply_and_layout(self):
+        luajit = resolve_luajit()
+        if luajit is None and os.environ.get("DARKTIDE_ALLOW_NO_LUAJIT") == "1":
+            raise unittest.SkipTest(
+                "已明確允許缺少 LuaJIT（DARKTIDE_ALLOW_NO_LUAJIT=1）"
+            )
+        if luajit is None:
+            raise AssertionError("找不到 LuaJIT，請執行 python -m scripts.test_env 檢查")
         self.unit["suggestedZhTwExpression"] = TRANSLATION
         self.staged.write_bytes(BEFORE.encode("utf-8"))
 

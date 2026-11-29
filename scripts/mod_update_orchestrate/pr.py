@@ -1,5 +1,6 @@
 """以固定分支發布更新，並核對自動合併條件。"""
 
+import hashlib
 import re
 import subprocess
 import time
@@ -10,10 +11,13 @@ from scripts.mod_update_watch.registry import positive_id
 from .discover import latest_receipt, matches_issue, receipt_key, target, unresolved_external_label
 from .gate import validate_paths, validate_upstream
 from .report import term_review_from_pr
+from .reviewed import TerminologyEvidence, byte_record, review_record
+from .tree import is_localization
 
 PR_MARKER = re.compile(r"<!-- mod-update-orchestrate:pr nexus_id=([0-9]+) file_id=([0-9]+|sha256-[a-f0-9]{64})"
                        r"(?: verified_head=([a-f0-9]{40})(?: route=(update|new|hotfix))?)? -->")
 UNRESOLVED_THREADS = "暫停自動合併，PR 尚有未解決的討論串。"
+TERMINOLOGY_MARKER = "<!-- reviewed-terminology-v1 "
 
 
 class PullHeadError(RuntimeError):
@@ -32,6 +36,79 @@ def branch_for(nexus_id):
     return f"auto/mod-update/{nexus_id}"
 
 
+def _ref_component(value):
+    words = re.sub(r"\s+", "-", value.strip())
+    if (len(words) <= 96 and re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", words)
+            and not words.lower().endswith(".lock")):
+        return words
+    prefix = re.sub(r"[^A-Za-z0-9_-]+", "-", words).strip("-")[:72]
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+    return f"{prefix}-{digest}" if prefix else digest
+
+
+def update_branch(name, version):
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("缺少登錄的 MOD 名稱")
+    if not isinstance(version, str) or version.strip().casefold() in {"", "unknown", "未知", "（待補）"}:
+        raise ValueError("缺少已確認的 Nexus 主檔版本")
+    return f"Update/{_ref_component(name)}-{_ref_component(version)}"
+
+
+def _check_existing_update(pull, branch, nexus_id, file_id, *, identify_legacy=False):
+    marker = pr_marker(pull.get("body") or "")
+    head = pull.get("head") or {}
+    if (not marker or marker.groups()[:2] != (str(nexus_id), str(file_id))
+            or marker[4] not in (None, "update")):
+        raise ValueError(f"更新分支 {branch} 的 PR 標記與目標不符")
+    if (head.get("ref") != branch or (pull.get("base") or {}).get("ref") != "main"
+            or pull.get("state") != "open" or not re.fullmatch("[a-f0-9]{40}", head.get("sha") or "")):
+        raise ValueError(f"更新分支 {branch} 的 PR 來源、目標或 head SHA 不符")
+    # Historical markers can identify a PR for deduplication. Replacing or merging
+    # its tip still requires an independently recorded, matching verified_head.
+    if identify_legacy and branch == branch_for(nexus_id) and marker[3] is None:
+        return
+    if marker[3] != head["sha"]:
+        raise ValueError(f"更新分支 {branch} 的 PR 缺少相符的 verified_head")
+
+
+def _check_unique_legacy(pulls_for, previous, nexus_id, file_id):
+    # Without a target version, the alternate ref cannot be reconstructed.
+    matches = [pull for pull in pulls_for(None) if current_pr([pull], nexus_id, file_id)]
+    if (len(matches) != 1 or not positive_id(previous.get("number"))
+            or matches[0].get("number") != previous["number"]
+            or (matches[0].get("head") or {}).get("ref") != branch_for(nexus_id)
+            or (matches[0].get("head") or {}).get("sha") != previous["head"]["sha"]):
+        raise ValueError("無法確認相同目標只有一個開啟中的舊版 PR")
+
+
+def resolve_update(pulls_for, nexus_id, file_id, name, version):
+    legacy = branch_for(nexus_id)
+    legacy_pulls = pulls_for(legacy)
+    previous = None
+    if current_pr(legacy_pulls, nexus_id, file_id):
+        if len(legacy_pulls) != 1:
+            raise ValueError(f"更新分支 {legacy} 有多個開啟中的 PR")
+        previous = legacy_pulls[0]
+        _check_existing_update(previous, legacy, nexus_id, file_id, identify_legacy=True)
+    try:
+        branch = update_branch(name, version)
+    except ValueError:
+        if previous:
+            _check_unique_legacy(pulls_for, previous, nexus_id, file_id)
+            return legacy, previous
+        raise
+    pulls = pulls_for(branch)
+    if previous:
+        if current_pr(pulls, nexus_id, file_id):
+            raise ValueError(f"{branch} 與 {legacy} 同時存在相同目標的 PR")
+        return legacy, previous
+    if len(pulls) > 1:
+        raise ValueError(f"更新分支 {branch} 有多個開啟中的 PR")
+    if pulls:
+        _check_existing_update(pulls[0], branch, nexus_id, file_id)
+    return branch, pulls[0] if pulls else None
+
+
 def current_pr(pulls, nexus_id, file_id):
     return any(match.groups()[:2] == (str(nexus_id), str(file_id)) for item in pulls
                if (match := pr_marker(item.get("body") or "")))
@@ -40,6 +117,20 @@ def current_pr(pulls, nexus_id, file_id):
 def pr_marker(body):
     markers = [line for line in body.splitlines() if line.startswith("<!-- mod-update-orchestrate:pr ")]
     return PR_MARKER.fullmatch(markers[0]) if len(markers) == 1 else None
+
+
+def _has_reviewed_evidence(body):
+    return "<!-- reviewed-translation-v1 " in body
+
+
+def require_reviewed_input(previous, *, review=None, terminology_request=None):
+    if not previous or previous.get("state") == "closed":
+        return
+    body = previous.get("body") or ""
+    if terminology_request is None and TERMINOLOGY_MARKER in body:
+        raise PullHeadError("replacing an open terminology PR requires new explicit terminology input")
+    if review is None and _has_reviewed_evidence(body):
+        raise PullHeadError("replacing an open reviewed PR requires new reviewed input")
 
 
 def should_merge(mode, route, blocked, draft):
@@ -72,7 +163,8 @@ def remote_head(git, branch):
     return oid
 
 
-def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_run=False, emit=print):
+def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_run=False, emit=print,
+                mod=None):
     issue = github.issue(number)
     if route == "hotfix":
         comments = github.comments(number)
@@ -85,7 +177,13 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
         emit(f"Issue #{number} 已關閉或目標已變更，略過合併檢查。")
         return
     branch = branch_for(nexus_id)
-    pulls = github.pulls(branch)
+    if route == "update" and mod is not None:
+        receipt = latest_receipt(github.comments(number), nexus_id)
+        version = receipt.version if receipt and matches_issue(issue, receipt, route) else None
+        branch, previous = resolve_update(github.pulls, nexus_id, file_id, mod.name, version)
+        pulls = [previous] if previous else []
+    else:
+        pulls = github.pulls(branch)
     if len(pulls) != 1 or not (pr_number := positive_id(pulls[0].get("number"))):
         emit(f"Issue #{number} 的固定分支找不到唯一且開啟的 PR，略過合併檢查。")
         return
@@ -105,18 +203,22 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
         reason = "PR 標記無效或與 Issue 目標不符"
     elif not (verified_head := marker[3]):
         reason = "PR 標記缺少 verified_head"
+    elif _has_reviewed_evidence(body) or TERMINOLOGY_MARKER in body:
+        reason = "人工核准譯文須人工合併"
     elif marker[4] == "new" or route == "new":
         reason = "PR 標記為 route=new"
     elif (marker[4] == "hotfix") != (route == "hotfix"):
         reason = "PR 路線與收件類型不符"
     elif head.get("sha") != verified_head or remote_head(git, branch) != verified_head:
         reason = "PR head 或遠端固定分支 head 與 verified_head 不符"
-    elif not github.discussions_resolved(pull):
-        if not dry_run:
-            github.note(pr_number, "auto-merge", UNRESOLVED_THREADS)
-        reason = UNRESOLVED_THREADS
     else:
-        if dry_run:
+        if route == "update" and mod is None:
+            _check_unique_legacy(github.pulls, pull, nexus_id, file_id)
+        if not github.discussions_resolved(pull):
+            if not dry_run:
+                github.note(pr_number, "auto-merge", UNRESOLVED_THREADS)
+            emit(f"PR #{pr_number} 略過自動合併，{UNRESOLVED_THREADS}")
+        elif dry_run:
             emit(f"PR #{pr_number} 符合自動合併資格（dry-run）。")
         else:
             sync_term_review(github, pull, body, nexus_id, file_id, emit=emit)
@@ -206,14 +308,73 @@ def _verify_pull_head(git, github, branch, pull, head, old_head):
     raise PullHeadError(f"PR #{number} head SHA 不符（預期 {head}，實際 {actual}，重讀 {reads} 次）")
 
 
+def _review_target(pull, branch, marker):
+    previous = pr_marker(pull.get("body") or "")
+    if (pull.get("state") != "open" or (pull.get("base") or {}).get("ref") != "main"
+            or (pull.get("head") or {}).get("ref") != branch or not previous
+            or previous.groups()[:2] != marker.groups()[:2] or previous[4] not in (None, "update")):
+        raise PullHeadError("reviewed regeneration requires the same open update PR")
+    return previous
+
+
 def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_oid,
-            paths, *, route="update", mod_staged=False, emit=print):
+            paths, *, route="update", mod_staged=False, emit=print, branch=None,
+            review=None, terminology_evidence=None):
+    require_reviewed_input(previous, review=review, terminology_request=terminology_evidence)
     marker = pr_marker(body)
     if (not marker or marker[1] != str(nexus_id) or marker[3]
             or marker[2].startswith("sha256-") != (route == "hotfix")):
         raise ValueError("PR 內文缺少唯一且有效的更新標記")
-    branch = branch_for(nexus_id)
+    branch = branch or branch_for(nexus_id)
+    if route == "update":
+        if previous:
+            _check_existing_update(previous, branch, nexus_id, marker[2])
+        elif branch == branch_for(nexus_id):
+            raise ValueError("建立更新分支需要已確認的 MOD 名稱與主檔版本")
     expected = remote_head(git, branch)
+    formal = terminology_evidence is not None
+    reviewed = review is not None or formal
+    trailers = []
+    if review is not None:
+        review_digest, encoded = review_record(review)
+        trailers.extend((f"Reviewed-Translation-SHA256: {review_digest}", f"Reviewed-Translation-Base64: {encoded}"))
+        body += f"\n\n<!-- reviewed-translation-v1 sha256={review_digest} data={encoded} -->"
+    if formal:
+        if not isinstance(terminology_evidence, TerminologyEvidence):
+            raise ValueError("terminology publication requires independently verified proof")
+        request_sha, request_data = byte_record(terminology_evidence.request_bytes)
+        proof = terminology_evidence.proof
+        if (not isinstance(proof, dict) or proof.get("requestSha256") != request_sha
+                or (proof.get("nexusId"), str(proof.get("fileId")), proof.get("baseOid"), proof.get("modRelativePath"))
+                != (nexus_id, marker[2], base_oid, paths[0])):
+            raise ValueError("terminology publication proof does not match its target or request")
+        location = proof.get("localizationRelativePath")
+        if not isinstance(location, str) or not is_localization(location):
+            raise ValueError("terminology publication proof has no localization path")
+        validate_paths((location,), paths[0], None)
+        raw_sha = terminology_evidence.raw_output_sha256
+        repo_sha = terminology_evidence.repo_format_sha256
+        if not all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) for value in (raw_sha, repo_sha)):
+            raise ValueError("terminology publication requires raw and repository-format SHA-256 evidence")
+        proof_sha, proof_data = review_record(proof)
+        trailers.extend((f"Reviewed-Terminology-Request-SHA256: {request_sha}",
+                         f"Reviewed-Terminology-Request-Base64: {request_data}",
+                         f"Reviewed-Terminology-Proof-SHA256: {proof_sha}",
+                         f"Reviewed-Terminology-Proof-Base64: {proof_data}"))
+    if reviewed:
+        if mode != "manual" or route != "update":
+            raise ValueError("reviewed publication requires a manual update")
+        if previous:
+            old = _review_target(previous, branch, marker)
+            if not expected or old[3] != expected:
+                raise PullHeadError("previous verified_head differs from the update branch")
+        elif expected:
+            raise PullHeadError("existing review branch has no matching open PR")
+        head_suffix = f" verified_head={'0' * 40} route={route}"
+        if not formal and len(body.encode("utf-8")) + len(head_suffix) > 65536:
+            raise ValueError("review evidence exceeds PR body limit")
+    elif route == "update" and expected and not previous:
+        raise ValueError(f"更新分支 {branch} 已存在且缺少相符的開啟 PR")
     if previous and (previous.get("head") or {}).get("sha") != expected:
         raise ValueError("PR 分支已變更，請重新執行")
     git("-c", "core.autocrlf=false", "add", "-A", "--",
@@ -222,22 +383,52 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
     if not changes:
         raise ValueError("Git index 無候選異動")
     validate_paths(filter(None, changes.split("\0")), paths[0], paths[2])
+    if formal:
+        staged_blob = git("cat-file", "blob", f":{location}", raw=True)
+        staged_sha = hashlib.sha256(staged_blob).hexdigest()
+        if staged_sha != repo_sha:
+            raise ValueError("staged terminology blob SHA-256 does not match the expected repository format")
+        trailers.extend((f"Reviewed-Terminology-Raw-Output-SHA256: {raw_sha}",
+                         f"Reviewed-Terminology-Repo-Format-SHA256: {repo_sha}",
+                         f"Reviewed-Terminology-Staged-Blob-SHA256: {staged_sha}"))
+        body += (f"\n\n{TERMINOLOGY_MARKER}request-sha256={request_sha} request-data={request_data} "
+                 f"proof-sha256={proof_sha} proof-data={proof_data} raw-output-sha256={raw_sha} "
+                 f"repo-format-sha256={repo_sha} staged-blob-sha256={staged_sha} -->")
+        if len(body.encode("utf-8")) + len(head_suffix) > 65536:
+            raise ValueError("review evidence exceeds PR body limit")
     if route == "new":
         if not set(paths[1:]) <= set(changes.split("\0")):
             raise ValueError("Gate 要求第二個提交包含 README 與新增 .hash")
         head = commit_tree(git, base_oid, f"chore(mod): translate and register Nexus MOD {nexus_id}")
     else:
-        git("-c", "user.name=github-actions[bot]", "-c",
-            "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-            "commit", "-m", f"chore(mod): update Nexus MOD {nexus_id}")
+        subject = f"chore(mod): update Nexus MOD {nexus_id}"
+        trailer_text = "\n".join(trailers)
+        commit = ("-c", "user.name=github-actions[bot]", "-c",
+                  "user.email=41898282+github-actions[bot]@users.noreply.github.com", "commit")
+        if formal:
+            git(*commit, "-F", "-", input=f"{subject}\n\n{trailer_text}\n".encode("utf-8"))
+        else:
+            git(*commit, "-m", subject, *(("-m", trailer_text) if trailers else ()))
         head = git("rev-parse", "HEAD")
     verified_marker = (f"<!-- mod-update-orchestrate:pr nexus_id={nexus_id} file_id={marker[2]}"
                        f" verified_head={head} route={route} -->")
     body = body.replace(marker[0], verified_marker, 1)
-    push(git, branch, expected, head if route == "new" else "HEAD")
+    push(git, branch, expected, head if route == "new" or reviewed else "HEAD")
+    if reviewed and previous:
+        live = _verify_pull_head(git, github, branch, github.pull(previous["number"]), head, expected)
+        if (live.get("number") != previous["number"] or live.get("body") != previous.get("body")
+                or _review_target(live, branch, marker)[0] != old[0] or remote_head(git, branch) != head):
+            raise PullHeadError("PR identity or lease changed before evidence update")
     pull = github.write_pr(previous, branch, title, body, bool(conflicts))
     number = pull["number"]
     pull = _verify_pull_head(git, github, branch, pull, head, expected if previous else None)
+    if reviewed:
+        if (previous and number != previous["number"] or pull.get("number") != number
+                or pull.get("body") != body or _review_target(pull, branch, marker)[3] != head
+                or remote_head(git, branch) != head):
+            raise PullHeadError("review evidence or published head did not match")
+    if route == "update":
+        _check_existing_update(pull, branch, nexus_id, marker[2])
     had_blocked = any(label.get("name") == "blocked" for label in pull.get("labels", []))
     draft = bool(conflicts) or (pull["draft"] and not had_blocked)
     github.set_draft(pull, draft)
