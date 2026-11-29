@@ -104,7 +104,8 @@ def _candidate_tree(git, source, runtime):
 def gameplay_translation_args(loc, document, git, new_tree, merged, baseline, conflicts):
     units = []
     if loc.mod_path == _MOD:
-        units = [unit for unit in document["units"] if unit["action"] == "AI_REQUIRED" and unit["key"] == _KEY]
+        units = [unit for unit in document["units"] if unit["action"] == "AI_REQUIRED" and unit.get("reviewStatus", "pending") == "pending"
+                 and unit["key"] == _KEY]
     if not units:
         yield {}
         return

@@ -208,6 +208,16 @@ class GameplayContextTests(unittest.TestCase):
         self.adapter.assert_called_once()
         self.assertNotIn("--gameplay-context", self.adapter.call_args.args[0])
 
+    # Scenario: The tooltip is already approved while another unit still needs translation.
+    # Purpose: A resumed partial review must not re-validate context for an approved unit.
+    def test_InterT35_approved_target_keeps_legacy_adapter_arguments(self):
+        unit = self.document["units"][0]
+        self.document["units"] = [{**unit, "reviewStatus": "approved"},
+                                  {**unit, "key": "mod_name", "unitId": "other-id"}]
+        self.assertIsNone(self.build())
+        self.adapter.assert_called_once()
+        self.assertNotIn("--gameplay-context", self.adapter.call_args.args[0])
+
 
 class GameplayAdapterTests(unittest.TestCase):
     def setUp(self):
