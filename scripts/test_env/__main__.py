@@ -11,8 +11,9 @@ def main():
     print(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
     if report["result"] == "READY":
         return 0
-    detail = report["checks"][0]
-    print(f"LuaJIT 預檢失敗：預期 {detail['expected']}；實際 {detail['actual']}。", file=sys.stderr)
+    for detail in report["checks"]:
+        if detail["status"] == "BLOCKED":
+            print(f"LuaJIT 預檢失敗：預期 {detail['expected']}；實際 {detail['actual']}。", file=sys.stderr)
     return 2
 
 

@@ -12,7 +12,7 @@ from scripts.mod_update_orchestrate.loc_layout import (
     decode_lua_string, preserve_layout, unwrap_literal_outer_double_quotes,
 )
 from scripts.mod_update_orchestrate import localization
-from scripts.mod_update_orchestrate.localization import Localization, read_json
+from scripts.mod_update_orchestrate.localization import Localization, LocalizationError, read_json
 from scripts.mod_update_orchestrate.report import prepare_term_reviews
 
 
@@ -30,6 +30,22 @@ WRAPPED = r'"\"興奮劑延遲（秒）\""'
 
 
 class SkillOutputTests(unittest.TestCase):
+    # Scenario: 任一 Skill 本地化入口執行前，MOD resolver 找不到 LuaJIT。
+    # Purpose: 提供修復指令，並在 PowerShell 啟動前阻擋。
+    def test_UnitT05_requires_resolved_luajit_before_starting_skill(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        loc = Localization(root, root / "run", root, root / "skill", "mods/Example",
+                           "base", "nexus-123", root / "cache")
+        with (patch("scripts.test_env.resolve_luajit", return_value=None),
+              patch.object(localization, "_run_skill") as run):
+            for script in ("New-LocalizationWorkset", "Apply-LocalizationWorkset",
+                           "Test-LocalizationWorksetReceipt"):
+                with self.subTest(script=script):
+                    with self.assertRaisesRegex(
+                            LocalizationError, "找不到 LuaJIT，請執行 python -m scripts.test_env"):
+                        loc.powershell(script)
+        run.assert_not_called()
+
     # Scenario: Skill 同時輸出進度、含機密的診斷與最後一行 JSON。
     # Purpose: 轉發可診斷的訊息，遮蔽機密，保留 stdout 回傳及退出碼契約。
     def test_UnitT10_streams_redacted_skill_output_and_keeps_stdout_result(self):

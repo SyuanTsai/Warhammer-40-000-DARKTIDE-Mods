@@ -51,6 +51,24 @@ def resolve_luajit(config=None, environ=os.environ):
     return str(Path(found).resolve()) if found else None
 
 
+def validate_skill_luajit_pin(skill_root, config=None):
+    """Require the MOD build and Skill scanner to agree on the LuaJIT pin."""
+    path = Path(skill_root) / "skills/auto-update-darktide-mod/assets/luajit-pin.json"
+    expected = _load_config(config)["luajit"]
+    try:
+        pin = _load_config(path)
+        recorded = pin["luajit"]
+        if pin["schemaVersion"] != 1 or not isinstance(recorded, dict):
+            raise ValueError("unsupported LuaJIT pin schema")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"無法讀取 Skill LuaJIT pin {path}：{error}") from error
+    for field in ("commit", "expectedVersion"):
+        if recorded.get(field) != expected[field]:
+            raise ValueError(
+                f"LuaJIT pin {field} 不一致：MOD {expected[field]}，Skill {recorded.get(field)}"
+            )
+
+
 def _first_line(completed):
     output = completed.stdout or completed.stderr or ""
     return output.splitlines()[0].strip() if output.splitlines() else ""
@@ -81,18 +99,33 @@ def check(config=None, environ=os.environ, run=subprocess.run):
         remediation = (
             f"執行 `{INSTALL_COMMAND}`，或將 `{override}` 設為符合固定版本的 LuaJIT 可執行檔。"
         )
+    checks = [{
+        "id": "luajit",
+        "status": status,
+        "expected": expected,
+        "actual": actual,
+        "remediation": remediation,
+    }]
+    if "SKILL_ROOT" in environ:
+        pin_check = {
+            "id": "skill-luajit-pin",
+            "status": "READY",
+            "expected": "commit 與 expectedVersion 和 MOD 設定一致",
+            "actual": "一致",
+            "remediation": "",
+        }
+        try:
+            validate_skill_luajit_pin(environ["SKILL_ROOT"], settings)
+        except ValueError as error:
+            pin_check.update(status="BLOCKED", actual=str(error),
+                             remediation="確認 SKILL_ROOT 指向固定的 Skill checkout，並核對兩端 pin。")
+        checks.append(pin_check)
     tool_root = _tool_root(settings, environ)
     return {
         "schemaVersion": 1,
         "report": "darktide-mods-test-environment-v1",
-        "result": status,
-        "checks": [{
-            "id": "luajit",
-            "status": status,
-            "expected": expected,
-            "actual": actual,
-            "remediation": remediation,
-        }],
+        "result": "READY" if all(check["status"] == "READY" for check in checks) else "BLOCKED",
+        "checks": checks,
         "environment": {
             "os": platform.platform(),
             "python": platform.python_version(),

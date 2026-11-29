@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -9,8 +10,8 @@ from unittest.mock import Mock, patch
 from scripts.localization_lint import LocalizationSyntaxError, lint_paths
 
 
-COMMIT = "3bfb8fa4ab970b36d42d108ead04e92341c49998"
-EXPECTED = "LuaJIT 2.1.1795687819"
+COMMIT = "a" * 40
+EXPECTED = "LuaJIT 2.1.1234567890"
 
 
 def configuration(tool_root):
@@ -102,6 +103,34 @@ class TestEnvironmentTests(unittest.TestCase):
                              str(executable.resolve()))
             self.assertEqual(report["environment"]["luajit"]["version"],
                              EXPECTED + " -- Copyright")
+
+    # Scenario: MOD 預檢的 LuaJIT 可執行，但 Skill pin 的 commit 或版本已漂移。
+    # Purpose: 共用編譯器契約有差異時，預檢必須阻擋並指出欄位。
+    def test_UnitT45_blocks_skill_pin_drift_even_with_a_ready_executable(self):
+        from scripts.test_env import check
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        executable = root / "luajit.exe"
+        executable.touch()
+        skill = root / "skill"
+        pin = skill / "skills/auto-update-darktide-mod/assets/luajit-pin.json"
+        pin.parent.mkdir(parents=True)
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=EXPECTED, stderr=""))
+        environ = {"LUAJIT": str(executable), "SKILL_ROOT": str(skill)}
+        for field, value in (("commit", "b" * 40), ("expectedVersion", EXPECTED + "1")):
+            with self.subTest(field=field):
+                recorded = {"commit": COMMIT, "expectedVersion": EXPECTED, field: value}
+                pin.write_text(json.dumps({"schemaVersion": 1, "luajit": recorded}), encoding="utf-8")
+
+                report = check(configuration(root), environ, run=run)
+
+                self.assertEqual(report["result"], "BLOCKED")
+                self.assertEqual(report["checks"][0]["status"], "READY")
+                self.assertIn(field, report["checks"][1]["actual"])
+        pin.unlink()
+        report = check(configuration(root), environ, run=run)
+        self.assertEqual(report["result"], "BLOCKED")
+        self.assertIn("luajit-pin.json", report["checks"][1]["actual"])
 
     # Scenario: A localization file is linted with no resolvable LuaJIT.
     # Purpose: Fail explicitly and direct the user to the environment preflight.
