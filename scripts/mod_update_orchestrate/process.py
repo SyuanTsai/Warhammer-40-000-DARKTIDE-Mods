@@ -20,6 +20,7 @@ from scripts.mod_update_watch.safe_extract import ArchiveError, DEFAULT_LIMITS, 
 from .base import digest, find_base, folder_id
 from .discover import already_recorded, latest_receipt, matches_issue, receipt_key, recorded_version, unresolved_external_label
 from .eol import FORMAT_ONLY, MIXED_EOL, default_format, matches_except_uniform_eol, normalize, repo_bytes
+from .gameplay_context import gameplay_translation_args
 from .gate import validate_git, validate_paths, validate_upstream
 from .localization import Localization, LocalizationError, log_stage, read_json
 from .loc_layout import FALLBACK_NOTE, preserve_layout
@@ -225,7 +226,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
             if formal or review is not None and not blocked_units(document, {}):
                 status, summary, translated = 0, {}, document
             else:
-                status, summary, translated = loc.translate(document, max_items=max_items, dry_run=dry_run)
+                with gameplay_translation_args(loc, document, git, new_tree, merged, ours, conflicts) as args:
+                    status, summary, translated = loc.translate(document, max_items=max_items, dry_run=dry_run, **args)
         prepared, summary, reviews = prepare_term_reviews(translated, summary)
         if review is not None:
             verify_resume(document, prepared)
