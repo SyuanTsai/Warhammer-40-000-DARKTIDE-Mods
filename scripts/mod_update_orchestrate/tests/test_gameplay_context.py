@@ -169,8 +169,8 @@ class GameplayContextTests(unittest.TestCase):
         path.write_bytes(self.new[LOCALIZATION])
         github = Mock()
         github.pulls.return_value = []
-        receipt = SimpleNamespace(nexus_id=123, drive_file_id="archive")
-        mod = SimpleNamespace(directory="ChatBlock", hash_file=None)
+        receipt = SimpleNamespace(nexus_id=123, drive_file_id="archive", version="2")
+        mod = SimpleNamespace(directory="ChatBlock", hash_file=None, name="ChatBlock")
 
         def git(*args, **kwargs):
             if args[0] == "status":
