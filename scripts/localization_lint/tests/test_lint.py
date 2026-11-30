@@ -40,7 +40,8 @@ class LocalizationLintTests(unittest.TestCase):
     def test_UnitT03_reads_nul_separated_paths(self):
         # Given
         path = "Warhammer 40,000 DARKTIDE/mods/My Mod/example_localization.lua"
-        git = Mock(side_effect=[f"A\0{path}\0", path + "\0", "merge-base", b"return {}"])
+        git = Mock(side_effect=[f"A\0{path}\0".encode("utf-8"), path.encode("utf-8") + b"\0",
+                               "merge-base", b"return {}"])
         with patch("scripts.localization_lint._lint_paths") as lint:
             # When
             lint_changes(git, "base", "head")
@@ -52,6 +53,37 @@ class LocalizationLintTests(unittest.TestCase):
         self.assertEqual(content, b"return {}")
         self.assertIn("base...head", git.call_args_list[0].args)
         git.assert_called_with("cat-file", "blob", f"head:{path}", raw=True)
+
+    # Scenario：Git 的變更和快照清單夾帶非 UTF-8 的非 localization 路徑。
+    # Purpose：以位元組解析完整的 NUL 記錄，仍檢查其中的 localization。
+    def test_UnitT04_ignores_non_utf8_unrelated_git_paths(self):
+        path = "Warhammer 40,000 DARKTIDE/mods/模組/example_localization.lua"
+        encoded = path.encode("utf-8")
+        unrelated = b"Warhammer 40,000 DARKTIDE/mods/other/no-utf8-\xff.txt"
+        changes = b"R100\0old-\xff.txt\0" + unrelated + b"\0A\0" + encoded + b"\0"
+        snapshot = unrelated + b"\0" + encoded + b"\0"
+
+        def git(command, *args, raw=False):
+            result = {"diff": changes, "ls-tree": snapshot, "ls-files": snapshot,
+                      "merge-base": b"merge-base\n"}[command]
+            return result if raw else result.decode("utf-8")
+
+        for head in ("head", None):
+            with self.subTest(head=head), patch("scripts.localization_lint._lint_paths") as lint:
+                lint_changes(git, "base", head)
+                self.assertEqual(list(lint.call_args.args[0]), [path])
+
+    # Scenario：既有 Git 呼叫端只接受位置參數，並提供文字清單。
+    # Purpose：保留 NUL 分隔清單的相容性，讓既有呼叫端可繼續篩選路徑。
+    def test_UnitT05_accepts_legacy_git_text_list_callback(self):
+        path = "Warhammer 40,000 DARKTIDE/mods/模組/example_localization.lua"
+
+        def git(command, *args):
+            return {"diff": f"A\0{path}\0", "ls-files": f"{path}\0"}[command]
+
+        with patch("scripts.localization_lint._lint_paths") as lint:
+            lint_changes(git, "base")
+        self.assertEqual(list(lint.call_args.args[0]), [path])
 
     # Scenario: 自動更新從 index 移除既有的 localization 檔案。
     # Purpose: 已刪除檔案與非 localization 變更都不送進解析器。

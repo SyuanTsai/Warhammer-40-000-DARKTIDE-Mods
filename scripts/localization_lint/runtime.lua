@@ -163,15 +163,23 @@ local function component(key)
     assert(type(key) == 'string', '不支援的表格 key 型別')
     return '[' .. string.format('%q', key) .. ']'
 end
+local function is_nested_entry(t)
+    if rawget(t, 'en') ~= nil or rawget(t, 'zh-tw') ~= nil then return true end
+    for _, value in pairs(t) do
+        if type(value) == 'table' and not provenance(value) then return true end
+    end
+    return false
+end
 local function flatten(t, path, positional_only, ancestors, depth)
     if proxy_sources[t] then return end
     nodes = nodes + 1
     assert(nodes <= 100000, '表格數量超出限制')
     assert(depth < 40 and not ancestors[t], '循環表格或巢狀深度超出限制：' .. path)
     ancestors[t] = true
-    -- 回傳的詞條可含型別不符的英文表格；最外層 en 也可能是詞條名稱。
+    -- 巢狀詞條可使用 en 作為名稱；已具名繁中的詞條則把 en 表格視為型別不符。
     local en = rawget(t, 'en')
     local english_table = not positional_only and depth > 0 and type(en) == 'table' and not provenance(en)
+        and (rawget(t, 'zh-tw') ~= nil or not is_nested_entry(en))
     local leaf = english_table
     for k, v in pairs(t) do
         if k == 'zh-tw' or type(v) ~= 'table' or provenance(v) then leaf = true end

@@ -107,7 +107,8 @@ class ControlledLoadTests(unittest.TestCase):
         path = "Warhammer 40,000 DARKTIDE/mods/My Mod/example_localization.lua"
         before = b'return { title = { en = "Title", ["zh-tw"] = "TW" } }'
         after = b'return { title = { en = "Title" } }'
-        git = Mock(side_effect=[f"M\0{path}\0", path + "\0", "ancestor", after, before])
+        git = Mock(side_effect=[f"M\0{path}\0".encode("utf-8"), path.encode("utf-8") + b"\0",
+                               "ancestor", after, before])
         stderr = io.StringIO()
         with patch("scripts.localization_lint.__main__.git", git), contextlib.redirect_stderr(stderr):
             self.assertEqual(main(["--diff", "base", "head"]), 1)

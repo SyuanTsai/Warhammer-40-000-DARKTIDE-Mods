@@ -18,6 +18,7 @@ DELETED = f"{MOD}/deleted_localization.lua"
 UNTOUCHED = f"{MOD}/untouched_localization.lua"
 LEGACY = 'legacy = {en="Legacy"}'
 ALLOWLIST = "scripts/localization_lint/english_ok.json"
+FIXTURES = Path(__file__).with_name("fixtures")
 
 
 class TranslationCoverageTests(unittest.TestCase):
@@ -74,6 +75,20 @@ class TranslationCoverageTests(unittest.TestCase):
         ], []))
         self.assertEqual(translation_coverage({"list": new["list"]}, {"list": new["list"]}), ([], []))
 
+    # Scenario：既有位置式詞條變更英文，並可能提供具名繁中。
+    # Purpose：異動需要可用的繁中，英文原樣保留時仍可沿用缺譯。
+    def test_UnitT31_checks_changed_positional_english(self):
+        before = {"item": {"[1]": ("string", "Before")}}
+        for english, translation, expected in (
+            ("Before", {}, []),
+            ("After", {}, ["item：無法判定繁中欄位（位置式）"]),
+            ("After", {TW: ("string", "之後")}, []),
+            ("After", {TW: ("string", "After")}, [f"item 欄位 {TW}：繁中與英文完全相同"]),
+        ):
+            with self.subTest(english=english, translation=translation):
+                after = {"item": {"[1]": ("string", english), **translation}}
+                self.assertEqual(translation_coverage(before, after), (expected, []))
+
     # Scenario：繁中與英文相同，字母只存在於格式佔位符或標記。
     # Purpose：允許共用格式，仍拒絕含可見英文字母的原文。
     def test_UnitT35_ignores_letters_inside_format_tokens(self):
@@ -103,13 +118,29 @@ class TranslationCoverageTests(unittest.TestCase):
     def test_UnitT50_rejects_invisible_only_translation(self):
         for text in ("\u00ad", "\x00\x07", "\u00a0", "\u2028", "\u2029", "\u0301",
                      "\u2800", "\u3164", "\ufeff", *map(chr, range(0x200B, 0x2010)),
-                     "\u2060", " \u0301\u2800\u200b"):
+                     "\u2060", " \u0301\u2800\u200b", "\u115f", "\u1160", "\uffa0",
+                     "\u2065", "\ufff8", "\U000e0fff"):
             with self.subTest(text=text):
                 fields = {EN: ("string", "Alpha"), TW: ("string", text)}
                 errors, _ = translation_coverage({}, {"key": fields})
                 self.assertEqual(errors, [f"key 欄位 {TW}：繁中翻譯為空白"])
         fields = {EN: ("string", "Alpha"), TW: ("string", "\u200b譯\u0301")}
         self.assertEqual(translation_coverage({}, {"key": fields}), ([], []))
+
+    # Scenario：英文原文加入不可見字元，或加入會改變字形的重音符號。
+    # Purpose：判定英文原文時略過不可見格式，但保留會改變文字的字元。
+    def test_UnitT51_strips_invisible_formatting_from_english_copy(self):
+        for english, translation, is_copy in (
+            ("Item", "Item\u200b", True),
+            ("I\u2065tem", "\u115fItem\uffa0", True),
+            ("Item", "I\u0000tem", True),
+            ("Item name", "Item\nname", False),
+            ("Item", "Ite\u0301m", False),
+        ):
+            with self.subTest(english=english, translation=translation):
+                fields = {EN: ("string", english), TW: ("string", translation)}
+                expected = [f"key 欄位 {TW}：繁中與英文完全相同"] if is_copy else []
+                self.assertEqual(translation_coverage({}, {"key": fields}), (expected, []))
 
     # Scenario：舊詞條英文不變，原有的繁中被替換成不可見字元。
     # Purpose：英文未異動的豁免仍保留，新增的無效繁中會被拒絕。
@@ -250,6 +281,37 @@ class ChangedTranslationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
 
+    # Scenario：新檔案從本機輔助表迴圈產生已有翻譯的回傳詞條。
+    # Purpose：覆蓋率只檢查回傳值中可達的詞條。
+    def test_InterT51_diff_accepts_generated_translations_with_local_ids(self):
+        (self.repo / ADDED).write_text(
+            'local ids = {"item"}\n'
+            'local entries = {}\n'
+            'for _, id in ipairs(ids) do\n'
+            '    entries[id] = {en="Item", ["zh-tw"]="物品"}\n'
+            'end\n'
+            'return entries\n',
+            encoding="utf-8",
+        )
+        result = self.run_diff(self.commit("新增迴圈生成的詞條"))
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    # Scenario：將 debuff_indicator 的實際 localization 當成全新檔案。
+    # Purpose：options 等本機輔助表可參與產生詞條而不會被要求翻譯。
+    def test_InterT52_diff_checks_only_returned_debuff_indicator_entries(self):
+        (self.repo / ADDED).write_bytes((FIXTURES / "debuff_indicator_localization.lua").read_bytes())
+        result = self.run_diff(self.commit("新增 debuff_indicator 樣本"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn('local["options"]', result.stderr)
+        self.assertIn(f'{ADDED}: return["stagger"] 欄位 ["zh-tw"]：缺少繁中翻譯', result.stderr)
+        self.assertTrue(all(line.startswith(f'{ADDED}: return[') for line in result.stderr.splitlines()))
+
+    # Scenario：巢狀群組內以 en 作為詞條名稱。
+    # Purpose：依巢狀表格的形狀找到英文欄位並檢查譯文。
+    def test_InterT53_diff_checks_nested_entry_named_en(self):
+        self.write(ADDED, 'group = {en={en="English"}}')
+        self.assert_diff_rejected(f'{ADDED}: return["group"]["en"] 欄位 ["zh-tw"]：缺少繁中翻譯')
+
     # Scenario：新增詞條的英文或繁中來自遊戲動態 API。
     # Purpose：CI 在 stderr 列出未驗證欄位與來源，讓這些欄位通過。
     def test_InterT60_diff_reports_proxies_without_failing(self):
@@ -280,6 +342,75 @@ class ChangedTranslationTests(unittest.TestCase):
         self.git("add", "--", ADDED)
         self.write(ADDED, 'new_key = {en="New key"}')
         lint_changes(self.git, self.base)
+
+    # Scenario：三行舊檔改名，舊列加上逗號並接上一筆新列，Git 無法辨識改名。
+    # Purpose：PR 和 index 都透過 key 配對，只要求新列有翻譯。
+    def test_InterT81_low_similarity_rename_uses_key_overlap(self):
+        self.assertEqual(len((self.repo / EXISTING).read_bytes().splitlines()), 3)
+        (self.repo / EXISTING).unlink()
+        self.write(ADDED, LEGACY, 'new_entry = {en="A newly added row", ["zh-tw"]="新加的詞條"}')
+        self.git("add", "--all")
+        status = self.git("diff", "--cached", "--name-status", "-M20%", self.base).splitlines()
+        self.assertFalse(any(line.startswith("R") for line in status), status)
+        lint_changes(self.git, self.base)
+        result = self.run_diff(self.commit("改名並加入已翻譯的詞條"))
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+        self.write(ADDED, LEGACY, 'new_entry = {en="A newly added row still requiring translation"}')
+        self.git("add", "--all")
+        expected = f'{ADDED}: return["new_entry"] 欄位 ["zh-tw"]：缺少繁中翻譯'
+        with self.assertRaises(LocalizationSyntaxError) as context:
+            lint_changes(self.git, self.base)
+        self.assertEqual(str(context.exception), expected)
+        self.assert_diff_rejected(expected)
+
+    # Scenario：新檔移到不同父目錄並改名，只有 Git 的較低門檻能配對。
+    # Purpose：PR 和 index 都採用 20% 的改名門檻。
+    def test_InterT82_uses_lower_git_rename_threshold(self):
+        moved = ADDED.replace("Example Mod", "Renamed Mod")
+        (self.repo / EXISTING).unlink()
+        self.write(moved, 'new_entry = {en="Newly added English label", ["zh-tw"]="新詞條"}', LEGACY)
+        self.git("add", "--all")
+        for threshold, found in (("-M50%", False), ("-M20%", True)):
+            status = self.git("diff", "--cached", "--name-status", threshold, self.base).splitlines()
+            self.assertEqual(any(line.startswith("R") for line in status), found, status)
+        lint_changes(self.git, self.base)
+        result = self.run_diff(self.commit("跨目錄改名並新增譯文"))
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    # Scenario：兩個被刪除的檔案都與同一新檔的路徑及 key 相符。
+    # Purpose：配對歧義時拒絕變更，並指出所有相關來源與目的檔案。
+    def test_InterT83_rejects_ambiguous_rename_key_overlaps(self):
+        self.write(DELETED, LEGACY)
+        self.base = self.commit("建立兩筆重複的基準")
+        for path in (EXISTING, DELETED):
+            (self.repo / path).unlink()
+        self.write(ADDED, LEGACY, 'new_entry = {en="A newly added row", ["zh-tw"]="新加的詞條"}')
+        result = self.run_diff(self.commit("加入有兩個可能基準的檔案"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("改名配對不明確", result.stderr)
+        for path in (ADDED, DELETED, EXISTING):
+            self.assertIn(path, result.stderr)
+
+    # Scenario：跨目錄移動同檔名檔案時，候選版本先保留一半舊 key，再少留一個。
+    # Purpose：以舊檔的 key 數量計算門檻，恰好一半可配對，低於一半按新檔檢查。
+    def test_InterT84_rename_by_file_stem_requires_half_of_old_keys(self):
+        self.write(EXISTING, LEGACY, 'second = {en="Second"}',
+                   'third = {en="Third"}', 'fourth = {en="Fourth"}')
+        self.base = self.commit("建立四筆舊詞條")
+        (self.repo / EXISTING).unlink()
+        moved = EXISTING.replace("Example Mod", "Renamed Mod")
+        renamed = self.repo / moved
+        renamed.parent.mkdir(parents=True)
+        renamed.write_bytes(f'return {{ {LEGACY}, second = {{en="Second"}} }}\n'.encode())
+        self.git("add", "--all")
+        status = self.git("diff", "--cached", "--name-status", "-M20%", self.base).splitlines()
+        self.assertFalse(any(line.startswith("R") for line in status), status)
+        result = self.run_diff(self.commit("改名後保留一半的 key"))
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+        renamed.write_bytes(f'return {{ {LEGACY} }}\n'.encode())
+        self.assert_diff_rejected(f'{moved}: return["legacy"] 欄位 ["zh-tw"]：缺少繁中翻譯')
 
     # Scenario：index 新增缺譯檔案，工作目錄隨後補上翻譯。
     # Purpose：新增檔案仍以暫存的版本判定。
@@ -387,14 +518,31 @@ class ChangedTranslationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(f"{ALLOWLIST}: schemaVersion 必須為 1", result.stderr)
 
-    # Scenario：新增檔案只有空白、非字串或缺少英文的詞條。
-    # Purpose：各詞條均有 NOT CHECKED 診斷，整體檢查仍成功。
-    def test_InterT94_diff_accepts_only_nontranslatable_rows(self):
+    # Scenario：無可辨識英文的詞條中，有一筆明示非字串繁中。
+    # Purpose：型別錯誤優先於 NOT CHECKED，其他詞條仍會略過覆蓋率。
+    def test_InterT94_diff_rejects_malformed_tw_even_without_english(self):
         self.write(ADDED, 'blank = {en="", ["zh-tw"]=false}',
                    'number = {en=42}', 'absent = {}')
         result = self.run_diff(self.commit("新增無英文文字的詞條"))
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stderr.splitlines(), [
-            f'{ADDED}: NOT CHECKED：return["{key}"]：缺少非空的英文文字'
-            for key in ("absent", "blank", "number")
+            f'{ADDED}: NOT CHECKED：return["absent"]：缺少非空的英文文字',
+            f'{ADDED}: NOT CHECKED：return["number"]：缺少非空的英文文字',
+            f'{ADDED}: return["blank"] 欄位 ["zh-tw"] 必須是字串',
         ])
+
+    # Scenario：允許清單在頂層或 entries 物件重複宣告同一成員。
+    # Purpose：讀取時拒絕重複欄位，避免 JSON 解析靜默覆寫先前的值。
+    def test_InterT95_diff_rejects_duplicate_allowlist_members(self):
+        self.write(ADDED, 'first = {en="First", ["zh-tw"]="第一"}')
+        self.write_allowlist({})
+        path = json.dumps(ADDED)
+        for source, duplicate in (
+            ('{"schemaVersion":1,"schemaVersion":1,"entries":{}}', "schemaVersion"),
+            ('{"schemaVersion":1,"entries":{' + path + ':[], ' + path + ':[]}}', ADDED),
+        ):
+            with self.subTest(duplicate=duplicate):
+                (self.repo / ALLOWLIST).write_text(source, encoding="utf-8")
+                result = self.run_diff(self.commit("引入重複的允許清單成員"))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"{ALLOWLIST}: JSON 無效：重複的物件成員 {duplicate}", result.stderr)

@@ -7,15 +7,19 @@ PR 與索引比對要求新增詞條及英文有變動的詞條提供可見的�
 import json
 import subprocess
 import sys
-from pathlib import Path
+from functools import cache
+from pathlib import Path, PurePosixPath
 
 from scripts.test_env import resolve_luajit
 from .runtime import (LocalizationValidationError, compare_localizations, dynamic_diagnostics,
-                      load_localization, resolve_mood_types, translation_coverage)
+                      load_localization, resolve_mood_types, returned_entries, translation_coverage)
 
 SUFFIX = "_localization.lua"
 MOD_ROOT = "Warhammer 40,000 DARKTIDE/mods/"
 ENGLISH_OK_PATH = "scripts/localization_lint/english_ok.json"
+MOD_ROOT_BYTES = MOD_ROOT.encode("ascii")
+SUFFIX_BYTES = SUFFIX.encode("ascii")
+ENGLISH_OK_BYTES = ENGLISH_OK_PATH.encode("ascii")
 COMPILE_LUA = """\
 local source = assert(io.stdin:read('*a'))
 local chunk, diagnostic = load(source, '=stdin', 't')
@@ -66,8 +70,9 @@ def _lint_paths(paths, *, read, mood_types, read_baseline=None, english_ok=None)
             if moods is None:
                 moods = resolve_mood_types(mood_types)
             entries = load_localization(source, mood_types=moods, allow_invalid_tw=read_baseline is not None)
+            returned = returned_entries(entries)
             allowed_keys = english_ok.get(path, frozenset())
-            for key in sorted(allowed_keys - entries.keys()):
+            for key in sorted(allowed_keys - returned.keys()):
                 errors.append(f"{ENGLISH_OK_PATH}: {path} 找不到詞條 {key}")
             if path not in changed:
                 continue
@@ -77,7 +82,7 @@ def _lint_paths(paths, *, read, mood_types, read_baseline=None, english_ok=None)
                 continue
             before = read_baseline(path)
             old = load_localization(before, mood_types=moods) if before is not None else {}
-            coverage_errors, diagnostics = translation_coverage(old, entries, english_ok=allowed_keys)
+            coverage_errors, diagnostics = translation_coverage(old, returned, english_ok=allowed_keys)
             errors.extend(f"{path}: {error}" for error in coverage_errors)
             for diagnostic in diagnostics:
                 print(f"{path}: {diagnostic}", file=sys.stderr)
@@ -95,23 +100,93 @@ def _is_mod_localization(path):
     return path.startswith(MOD_ROOT) and path.endswith(SUFFIX)
 
 
-def _baseline_paths(names):
+def _git_path_records(git, *args):
+    try:
+        records = git(*args, raw=True)
+    except TypeError as error:
+        if not str(error).endswith("unexpected keyword argument 'raw'"):
+            raise
+        # 既有的文字清單介面仍可供呼叫端使用。
+        records = git(*args)
+    return records.encode("utf-8", errors="surrogateescape") if isinstance(records, str) else records
+
+
+def _changed_localizations(names):
     paths = {}
-    records = iter(names.split("\0")[:-1])
+    added, deleted = [], []
+    records = iter(names.split(b"\0")[:-1])
     for status in records:
         path = source = next(records)
-        if status.startswith(("R", "C")):
+        if status.startswith((b"R", b"C")):
             path = next(records)
-        if _is_mod_localization(path):
-            paths[path] = source if status[0] not in "AC" and source.endswith(SUFFIX) else None
-    return paths
+        if status == b"D":
+            if path.endswith(SUFFIX_BYTES):
+                deleted.append(path.decode("utf-8", errors="surrogateescape"))
+            continue
+        if path.startswith(MOD_ROOT_BYTES) and path.endswith(SUFFIX_BYTES):
+            name = path.decode("utf-8", errors="surrogateescape")
+            if status == b"A":
+                added.append(name)
+            paths[name] = (
+                source.decode("utf-8", errors="surrogateescape")
+                if not status.startswith((b"A", b"C")) and source.endswith(SUFFIX_BYTES)
+                else None
+            )
+    return paths, added, deleted
+
+
+def _pair_renames(added, deleted, *, read, read_old, mood_types):
+    if not added or not deleted:
+        return {}
+
+    @cache
+    def keys(reader, path):
+        try:
+            entries = load_localization(reader(path), mood_types=mood_types, allow_invalid_tw=True)
+        except LocalizationValidationError:
+            # 載入失敗時沒有 key 可用於配對，候選檔仍會走一般 lint。
+            return set()
+        return returned_entries(entries).keys() - {"return"}
+
+    sources = {path: PurePosixPath(path) for path in deleted}
+    matches = {}
+    destinations = {}
+    for path in added:
+        target = PurePosixPath(path)
+        for source, original in sources.items():
+            if target.parent.name != original.parent.name and target.stem != original.stem:
+                continue
+            old_keys = keys(read_old, source)
+            if old_keys and len(old_keys & keys(read, path)) * 2 >= len(old_keys):
+                matches.setdefault(path, []).append(source)
+                destinations.setdefault(source, []).append(path)
+
+    ambiguous = sorted(
+        (source, path)
+        for path, originals in matches.items()
+        for source in originals
+        if len(originals) > 1 or len(destinations[source]) > 1
+    )
+    if ambiguous:
+        pairs = "\n".join(f"{source} → {path}" for source, path in ambiguous)
+        raise LocalizationSyntaxError(f"localization 改名配對不明確：\n{pairs}")
+    return {path: originals[0] for path, originals in matches.items()}
+
+
+def _unique_json_members(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"重複的物件成員 {key}")
+        result[key] = value
+    return result
 
 
 def _read_english_ok(read, tracked):
     if ENGLISH_OK_PATH not in tracked:
         return {}
     try:
-        data = json.loads(read(ENGLISH_OK_PATH))
+        data = json.loads(read(ENGLISH_OK_PATH), object_pairs_hook=_unique_json_members)
     except ValueError as error:
         raise LocalizationSyntaxError(f"{ENGLISH_OK_PATH}: JSON 無效：{error}") from error
     if not isinstance(data, dict) or type(data.get("schemaVersion")) is not int or data["schemaVersion"] != 1:
@@ -131,9 +206,15 @@ def lint_changes(git, base, head=None, *, mood_types=None):
     """比對 PR 的 base...head，或比對 base 與待發布的 index。"""
     revisions = (f"{base}...{head}",) if head else ("--cached", base)
     # 先讓 Git 配對改名，以涵蓋從 MOD 目錄外移入的 localization。
-    paths = _baseline_paths(git("diff", "--name-status", "-M", "--diff-filter=d", "-z", *revisions, "--"))
+    changes = _git_path_records(git, "diff", "--name-status", "-M20%", "-z", *revisions,
+                                "--", f":(glob)**/*{SUFFIX}")
+    paths, added, deleted = _changed_localizations(changes)
     snapshot = ("ls-tree", "-r", "--name-only", "-z", head) if head else ("ls-files", "--cached", "-z")
-    tracked = set(git(*snapshot, "--", MOD_ROOT, ENGLISH_OK_PATH).split("\0"))
+    tracked = {
+        path.decode("utf-8", errors="surrogateescape")
+        for path in _git_path_records(git, *snapshot, "--", MOD_ROOT, ENGLISH_OK_PATH).split(b"\0")
+        if path == ENGLISH_OK_BYTES or (path.startswith(MOD_ROOT_BYTES) and path.endswith(SUFFIX_BYTES))
+    }
 
     def read(path):
         return git("cat-file", "blob", f"{head or ''}:{path}", raw=True)
@@ -144,9 +225,14 @@ def lint_changes(git, base, head=None, *, mood_types=None):
     # 與三點 diff 使用同一基準；index 模式沿用呼叫端傳入的 tree/commit。
     baseline = git("merge-base", base, head).strip() if head and paths else base
 
+    def read_old(path):
+        return git("cat-file", "blob", f"{baseline}:{path}", raw=True)
+
+    paths.update(_pair_renames(added, deleted, read=read, read_old=read_old, mood_types=mood_types))
+
     def read_baseline(path):
         source = paths[path]
         if source is not None:
-            return git("cat-file", "blob", f"{baseline}:{source}", raw=True)
+            return read_old(source)
 
     _lint_paths(paths, read=read, mood_types=mood_types, read_baseline=read_baseline, english_ok=english_ok)

@@ -42,7 +42,13 @@ EN = '["en"]'
 POSITIONAL_EN = "[1]"
 MISSING = (None, "")
 INVISIBLE_CATEGORIES = {"Cf", "Cc", "Zs", "Zl", "Zp", "Mn"}
-INVISIBLE_FILLERS = {"\u2800", "\u3164"}
+# Unicode 17.0 DerivedCoreProperties.txt 的 Default_Ignorable_Code_Point，另含點字空白。
+INVISIBLE_FORMAT = re.compile(
+    r"[\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180b-\u180f"
+    r"\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f"
+    r"\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
+    r"\U000e0000-\U000e0fff]"
+)
 FORMAT_TOKEN = re.compile(
     r"%%|%[-+ #0]*[0-9]*(?:\.[0-9]+)?[cdiouxXeEfgGaAqs]"
     r"|\{(?:[A-Za-z_][A-Za-z_0-9]*|[0-9]+)\}"
@@ -117,14 +123,29 @@ def _translation_type_error(key, fields):
 
 
 def _has_visible_text(text):
-    return any(char not in INVISIBLE_FILLERS and unicodedata.category(char) not in INVISIBLE_CATEGORIES
+    return any(unicodedata.category(char) not in INVISIBLE_CATEGORIES and not INVISIBLE_FORMAT.fullmatch(char)
                for char in text)
+
+
+def _copy_comparison_text(text):
+    return "".join(
+        char for char in INVISIBLE_FORMAT.sub("", text)
+        if char.isspace() or unicodedata.category(char) not in {"Cf", "Cc"}
+    ).strip()
+
+
+def returned_entries(entries):
+    return {key: fields for key, fields in entries.items() if key == "return" or key.startswith("return[")}
 
 
 def translation_coverage(old, new, *, english_ok=()):
     """回傳候選版本的繁中錯誤與覆蓋率診斷。"""
     errors, diagnostics = [], []
     for key, fields in sorted(new.items()):
+        type_error = _translation_type_error(key, fields)
+        if type_error:
+            errors.append(type_error)
+            continue
         is_new = key not in old
         previous = old.get(key, {})
         field = EN if EN in fields else POSITIONAL_EN
@@ -135,10 +156,6 @@ def translation_coverage(old, new, *, english_ok=()):
         if is_new and kind != "proxy" and (kind != "string" or not value):
             if fields or key != "return":
                 diagnostics.append(f"NOT CHECKED：{key}：缺少非空的英文文字")
-            continue
-        type_error = _translation_type_error(key, fields)
-        if type_error:
-            errors.append(type_error)
             continue
         needs_coverage = (kind == "string" and bool(value)
                           and (old_kind != "string" or value != old_value.strip()))
@@ -155,14 +172,15 @@ def translation_coverage(old, new, *, english_ok=()):
             continue
         # 第三欄起的存續保護不指定語系，繁中覆蓋率須有具名欄位。
         if field == POSITIONAL_EN and TW not in fields:
-            if is_new:
-                errors.append(f"{key}：無法判定繁中欄位（位置式）")
+            errors.append(f"{key}：無法判定繁中欄位（位置式）")
             continue
         if tw_kind is None:
             errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
-        elif (tw_kind == "string" and key not in english_ok and translation.strip() == value
-              and re.search(r"[A-Za-z]", FORMAT_TOKEN.sub("", value))):
-            errors.append(f"{key} 欄位 {TW}：繁中與英文完全相同")
+        elif tw_kind == "string" and key not in english_ok:
+            english = _copy_comparison_text(value)
+            if (_copy_comparison_text(translation) == english
+                    and re.search(r"[A-Za-z]", FORMAT_TOKEN.sub("", english))):
+                errors.append(f"{key} 欄位 {TW}：繁中與英文完全相同")
     return errors, diagnostics
 
 
