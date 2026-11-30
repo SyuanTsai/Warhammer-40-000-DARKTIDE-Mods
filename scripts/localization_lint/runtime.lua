@@ -13,8 +13,8 @@ end
 -- concatenation; the wire format exports the source, never a guessed game value.
 local proxy_sources, proxy_cache, marker_sources = {}, {}, {}
 local global_entries, unverified_calls, proxy_iterations = {}, {}, {}
-local function site_line()
-    local level = 2
+local function site_line(level)
+    level = level or 2
     while true do
         local frame = debug.getinfo(level, 'Sl')
         if not frame then return -1 end
@@ -64,27 +64,32 @@ local function contains_localization(value, seen)
     end
     return false
 end
-local function check_call(name, ...)
-    for i = 1, select('#', ...) do
-        if contains_localization(select(i, ...), {}) then
-            record_site(unverified_calls, name, site_line())
-            return
-        end
+local function check_call(name, value)
+    if type(value) ~= 'table' or proxy_sources[value] then return end
+    -- 略過載入器的兩層呼叫，從呼叫端所在的堆疊框架開始找。
+    local line = site_line(4)
+    -- 表格可被修改，只略過已成功回報的呼叫位置。
+    local reported = unverified_calls[name]
+    if reported and reported[line] then return end
+    if contains_localization(value, {}) then
+        record_site(unverified_calls, name, line)
     end
 end
 local proxy_mt = {
     __index = function(t, key) return proxy(proxy_sources[t] .. '.' .. describe(key)) end,
     __call = function(t, ...)
-        -- proxy 回呼無法得知呼叫端是否使用回傳值，保守回報可能的副作用。
-        check_call(proxy_sources[t], ...)
+        local name = proxy_sources[t]
         local args = {}
         for i = 1, select('#', ...) do
             local value = select(i, ...)
             local kind = type(value)
-            args[#args + 1] = provenance(value) or
+            local origin = provenance(value)
+            -- proxy 回呼無法得知呼叫端是否使用回傳值，保守回報可能的副作用。
+            if kind == 'table' and not origin then check_call(name, value) end
+            args[i] = origin or
                 ((kind == 'string' or kind == 'number' or kind == 'boolean') and tostring(value) or kind)
         end
-        return proxy(proxy_sources[t] .. '(' .. table.concat(args, ', ') .. ')')
+        return proxy(name .. '(' .. table.concat(args, ', ') .. ')')
     end,
     __tostring = function(t)
         marker_sources[#marker_sources + 1] = proxy_sources[t]
@@ -256,12 +261,13 @@ local function is_nested_entry(t)
     end
     return false
 end
-local function flatten(t, path, positional_only, ancestors, depth)
-    if proxy_sources[t] then return end
+local function flatten(t, path, positional_only, ancestors, depth, returned_tables)
+    if proxy_sources[t] or (positional_only and returned_tables[t]) then return end
     nodes = nodes + 1
     assert(nodes <= 100000, '表格數量超出限制')
     assert(depth < 40 and not ancestors[t], '循環表格或巢狀深度超出限制：' .. path)
     ancestors[t] = true
+    if not positional_only then returned_tables[t] = true end
     -- 巢狀詞條可使用 en 作為名稱；已具名繁中的詞條則把 en 表格視為型別不符。
     local en = rawget(t, 'en')
     local english_table = not positional_only and depth > 0 and type(en) == 'table' and not provenance(en)
@@ -289,7 +295,7 @@ local function flatten(t, path, positional_only, ancestors, depth)
     end
     for k, v in pairs(t) do
         if k ~= 'zh-tw' and not (k == 'en' and english_table) and type(v) == 'table' and not proxy_sources[v] then
-            flatten(v, path .. component(k), positional_only, ancestors, depth + 1)
+            flatten(v, path .. component(k), positional_only, ancestors, depth + 1, returned_tables)
         end
     end
     ancestors[t] = nil
@@ -323,8 +329,11 @@ debug.sethook()
 local function flatten_result(result)
     if result == nil and next(global_entries) then result = {} end
     assert(type(result) == 'table' and not proxy_sources[result], 'localization 必須回傳 table')
+    local returned_tables = {}
+    flatten(result, 'return', false, {}, 0, returned_tables)
+    if next(global_entries) then flatten(global_entries, 'return[global]', false, {}, 0, returned_tables) end
     for name, value in pairs(locals) do
-        flatten(value, 'local' .. component(name), true, {}, 0)
+        flatten(value, 'local' .. component(name), true, {}, 0, returned_tables)
         -- 名稱明示繁中的標籤映射也需保護，否則英文 fallback 會掩蓋缺譯。
         if string.find(name, 'zh_tw') then
             for key, label in pairs(value) do
@@ -336,8 +345,6 @@ local function flatten_result(result)
             end
         end
     end
-    flatten(result, 'return', false, {}, 0)
-    if next(global_entries) then flatten(global_entries, 'return[global]', false, {}, 0) end
 end
 local function emit_sites(kind, sites)
     for name, locations in pairs(sites) do

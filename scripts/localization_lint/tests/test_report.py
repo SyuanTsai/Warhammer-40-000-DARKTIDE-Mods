@@ -28,20 +28,19 @@ class LintReportTests(unittest.TestCase):
         ])
 
     # Scenario：Actions 以 ASCII 編碼接收含繁中的警告。
-    # Purpose：無法編碼的字元可替代輸出，且同來源的兩個 key 可以區分。
+    # Purpose：不同的繁中路徑和 key 在 ASCII 註解中仍可區分。
     def test_UnitT20_actions_annotations_support_non_utf8_stdout(self):
         report = LintReport()
-        for key in ("first", "second"):
-            report.record_unverified("a_localization.lua", Unverified(key, "動態來源"))
+        for path, key in (("甲", "甲"), ("甲", "乙"), ("乙", "乙")):
+            report.record_unverified(f"{path}_localization.lua", Unverified(key, "動態來源"))
         buffer = io.BytesIO()
         with io.TextIOWrapper(buffer, encoding="ascii", errors="strict") as stdout, \
                 patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": ""}), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
             report.emit()
             warnings = buffer.getvalue().decode("ascii").splitlines()
-        self.assertEqual(len(warnings), 2)
-        self.assertIn("first", warnings[0])
-        self.assertIn("second", warnings[1])
+        self.assertEqual(len(warnings), 3)
+        self.assertEqual(len(set(warnings)), 3)
 
     # Scenario：既有步驟摘要以 Markdown 表格結尾，且沒有換行。
     # Purpose：附加結果前先插入空白行，使新表格獨立呈現。

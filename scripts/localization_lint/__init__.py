@@ -65,7 +65,8 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
             result = subprocess.run([luajit, "-E", "-e", COMPILE_LUA], input=source,
                                     capture_output=True, timeout=10)
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise LocalizationSyntaxError(f"無法執行 LuaJIT：{error}") from error
+            errors.append(f"{path}: 無法執行 LuaJIT：{error}")
+            break
         if result.returncode:
             diagnostic = result.stderr.decode("utf-8", errors="replace").strip()
             _, separator, detail = diagnostic.partition("stdin:")
@@ -90,11 +91,18 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
                     before = read_baseline(path)
                     if before is not None:
                         old = load_localization(before, mood_types=moods)
+                        if check_dynamic:
+                            for item in dynamic_diagnostics(old):
+                                report.record_unverified(path, item, revision="OLD")
                 except (LocalizationValidationError, OSError, subprocess.CalledProcessError) as error:
                     errors.append(f"{path}: {error}")
+                    if check_dynamic and isinstance(error, LocalizationValidationError):
+                        for item in error.unverified:
+                            report.record_unverified(path, item, revision="OLD")
                     old = None
             if not compare:
-                report.verified += sum(fields.get(TW, (None,))[0] == "string" for fields in entries.values())
+                if path in changed:
+                    report.verified += sum(fields.get(TW, (None,))[0] == "string" for fields in entries.values())
                 continue
             if old is None:
                 continue
@@ -149,14 +157,11 @@ def _changed_localizations(names):
     paths = {}
     added, deleted = [], []
     full_similarity_renames = set()
-    allowlist_changed = False
     records = iter(names.split(b"\0")[:-1])
     for status in records:
         path = source = next(records)
         if status.startswith((b"R", b"C")):
             path = next(records)
-        if path == ENGLISH_OK_BYTES or source == ENGLISH_OK_BYTES:
-            allowlist_changed = True
         if status == b"D":
             if path.endswith(SUFFIX_BYTES):
                 deleted.append(path.decode("utf-8", errors="surrogateescape"))
@@ -172,7 +177,7 @@ def _changed_localizations(names):
                 if not status.startswith((b"A", b"C")) and source.endswith(SUFFIX_BYTES)
                 else None
             )
-    return paths, added, deleted, full_similarity_renames, allowlist_changed
+    return paths, added, deleted, full_similarity_renames
 
 
 def _pair_renames(added, deleted, *, read, read_old, mood_types):
@@ -255,7 +260,7 @@ def _lint_changes(git, base, head, *, mood_types, report):
     # 先讓 Git 配對改名，以涵蓋從 MOD 目錄外移入的 localization。
     changes = _git_path_records(git, "diff", "--no-relative", "--name-status", "-M20%", "-z", *revisions,
                                 "--", f":(top,glob)**/*{SUFFIX}", f":(top,literal){ENGLISH_OK_PATH}")
-    paths, added, deleted, full_similarity_renames, allowlist_changed = _changed_localizations(changes)
+    paths, added, deleted, full_similarity_renames = _changed_localizations(changes)
     snapshot = ("ls-tree", "-r", "--full-tree", "--name-only", "-z", head) if head else (
         "ls-files", "--cached", "--full-name", "-z"
     )
@@ -274,8 +279,6 @@ def _lint_changes(git, base, head, *, mood_types, report):
         return read_blob(head or "", path)
 
     english_ok = _read_english_ok(read, tracked)
-    if not allowlist_changed:
-        english_ok = {path: keys for path, keys in english_ok.items() if path in paths}
     if not paths and not english_ok:
         return
     # 與三點 diff 使用同一基準；index 模式沿用呼叫端傳入的 tree/commit。

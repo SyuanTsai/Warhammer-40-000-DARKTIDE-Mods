@@ -486,11 +486,12 @@ return {
         self.env["LOCALIZATION_LINT_STRICT_DYNAMIC"] = "1"
         result = self.run_diff(head)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("NOT VERIFIED 2 項；失敗 2 項", result.stderr)
+        self.assertIn("NOT VERIFIED 4 項；失敗 4 項", result.stderr)
         self.assertIn('嚴格動態檢查：NOT VERIFIED', result.stderr)
+        self.assertIn(f'NOT VERIFIED OLD {ADDED} return["dynamic"]', result.stderr)
 
     # Scenario：另一檔案有既有動態詞條，也列在未修改的英文例外清單。
-    # Purpose：只修改其他檔案的 PR 不應載入或報告未變更的 localization。
+    # Purpose：驗證例外參考時，未變更檔案的翻譯和動態診斷不納入摘要。
     def test_InterT63_strict_dynamic_skips_untouched_localization(self):
         self.write(UNTOUCHED, 'dynamic = {en=Unknown.label, ["zh-tw"]="標籤"}')
         self.write_allowlist({UNTOUCHED: ['return["dynamic"]']})
@@ -498,6 +499,22 @@ return {
         (self.repo / "notes.txt").write_text("修改說明", encoding="utf-8")
         result = self.run_diff(self.commit("只修改說明"), "--strict-dynamic")
         self.assertEqual((result.returncode, result.stderr), (0, self.static_summary(0)))
+
+    def test_InterT631_diff_reports_old_dynamic_calls_removed_from_candidate(self):
+        (self.repo / EXISTING).write_text(
+            'Unknown.register({a = {en="A", ["zh-tw"]="譯"}}); return {}', encoding="utf-8",
+        )
+        self.base = self.commit("建立動態註冊基準")
+        self.write(EXISTING)
+        head = self.commit("移除動態註冊")
+        self.env["GITHUB_ACTIONS"] = "true"
+        for options, status in (((), 0), (("--strict-dynamic",), 1)):
+            with self.subTest(options=options):
+                result = self.run_diff(head, *options)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(f"NOT VERIFIED 1 項；失敗 {status} 項", result.stderr)
+                self.assertIn(f"NOT VERIFIED OLD {EXISTING} 第 1 行 global.Unknown.register", result.stderr)
+                self.assertIn(f"::warning title=NOT VERIFIED::OLD {EXISTING}:", result.stdout)
 
     # Scenario：pairs、ipairs 和 next 讀取代理來源，同檔也有正常的 table 迴圈。
     # Purpose：零列來源保留診斷，靜態迴圈仍產生並驗證譯文。
@@ -523,7 +540,7 @@ return loc
         (self.repo / ADDED).write_text(source.replace("靜態", "固定"), encoding="utf-8")
         changed = self.run_diff(self.commit("保留舊迭代來源"), "--strict-dynamic")
         self.assertEqual(changed.returncode, 1, changed.stderr)
-        self.assertIn("NOT VERIFIED 3 項；失敗 3 項", changed.stderr)
+        self.assertIn("NOT VERIFIED 6 項；失敗 6 項", changed.stderr)
 
     # Scenario：proxy 表有實存的英文詞條，透過 pairs、ipairs 或 next 複製至回傳表。
     # Purpose：動態來源仍列為未驗證，三種迭代方式都保留可驗證的缺譯詞條。
@@ -557,7 +574,7 @@ return loc
         result = self.run_diff(self.commit("移除既有靜態譯文"), "--strict-dynamic")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('return["plain"] 欄位 ["zh-tw"]：繁中遺失', result.stderr)
-        self.assertIn("NOT VERIFIED 2 項；失敗 4 項", result.stderr)
+        self.assertIn("NOT VERIFIED 4 項；失敗 6 項", result.stderr)
 
     # Scenario：Actions 收到超過 50 筆未驗證項目，來源含百分號及換行。
     # Purpose：終端及 annotation 各限 50 筆，Actions 轉義安全且步驟摘要保留總數。
@@ -745,7 +762,7 @@ return loc
                 contextlib.redirect_stderr(stderr), \
                 self.assertRaisesRegex(LocalizationSyntaxError, r"嚴格動態檢查：.*Unknown.label"):
             lint_changes(self.git, self.base)
-        self.assertIn("NOT VERIFIED 1 項；失敗 1 項", stderr.getvalue())
+        self.assertIn("NOT VERIFIED 2 項；失敗 2 項", stderr.getvalue())
 
     # Scenario：在不同 MOD 目錄下改名，並分別檢查 index 和 PR 提交。
     # Purpose：純改名保留舊詞條豁免，小幅編輯只阻擋真正的新詞條。
@@ -804,7 +821,7 @@ return loc
         self.assertEqual(self.git("diff", "--name-status", "-M20%", self.base, head).split()[0], "R100")
         edited = self.run_diff(head, "--strict-dynamic")
         self.assertEqual(edited.returncode, 1, edited.stderr)
-        self.assertIn("NOT VERIFIED 1 項；失敗 1 項", edited.stderr)
+        self.assertIn("NOT VERIFIED 2 項；失敗 2 項", edited.stderr)
 
     # Scenario：新增詞條含位置式英文、空白英文、非字串英文或缺少英文。
     # Purpose：阻擋繁中欄位不明的位置式詞條，其他列逐筆標記 NOT CHECKED。
@@ -858,6 +875,19 @@ return loc
                 result = self.run_diff(self.commit("新增失效的允許項目"))
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(f"{ALLOWLIST}: {error}", result.stderr)
+
+    def test_InterT911_validates_unchanged_allowlist_references(self):
+        self.write_allowlist({UNTOUCHED: ['return["missing"]']})
+        self.base = self.commit("基準清單含失效的詞條參照")
+        self.write(EXISTING, LEGACY, 'added = {en="Added", ["zh-tw"]="新增"}')
+        head = self.commit("只修改其他本地化檔案")
+        expected = f'{ALLOWLIST}: {UNTOUCHED} 找不到詞條 return["missing"]'
+        result = self.run_diff(head)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(expected, result.stderr)
+        with self.assertRaises(LocalizationSyntaxError) as context:
+            lint_changes(self.git, self.base)
+        self.assertEqual(str(context.exception), expected)
 
     # Scenario：index 的允許清單保留品牌名稱，工作目錄的清單隨後清空。
     # Purpose：暫存的清單與暫存的 localization 必須使用同一份快照。

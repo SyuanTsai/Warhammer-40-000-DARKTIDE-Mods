@@ -38,6 +38,21 @@ class LocalizationLintTests(unittest.TestCase):
         # Then
         read.assert_not_called()
 
+    def test_UnitT021_compile_timeout_counts_previous_failures(self):
+        paths = ["first_localization.lua", "second_localization.lua", "timeout_localization.lua"]
+        syntax_error = subprocess.CompletedProcess([], 1, stderr=b"stdin:1: unexpected symbol")
+        timeout = subprocess.TimeoutExpired("luajit", 10)
+        stderr = io.StringIO()
+        with patch("scripts.localization_lint.resolve_luajit", return_value="luajit"), \
+                patch("scripts.localization_lint.subprocess.run", side_effect=[syntax_error, syntax_error, timeout]), \
+                patch("scripts.localization_lint.Path.read_bytes", return_value=b"return {}"), \
+                contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(paths), 1)
+        for path in paths:
+            self.assertIn(path, stderr.getvalue())
+        self.assertIn("無法執行 LuaJIT", stderr.getvalue())
+        self.assertIn("NOT VERIFIED 0 項；失敗 3 項", stderr.getvalue())
+
     # Scenario: Git 變更清單使用 NUL 分隔，且 MOD 目錄含空白。
     # Purpose: 完整傳遞路徑至檢查器。
     def test_UnitT03_reads_nul_separated_paths(self):

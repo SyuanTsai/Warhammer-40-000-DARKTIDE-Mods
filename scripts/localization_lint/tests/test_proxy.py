@@ -91,6 +91,20 @@ return {[settings.Enable]={en="Enable", ["zh-tw"]="TW"}}''')
         self.assertIn("NOT VERIFIED 1 項；失敗 1 項", stderr.getvalue())
         self.assertIn("return[proxy:global.Unknown.key]", stderr.getvalue())
 
+    def test_InterT321_returned_tables_are_counted_once_under_return_path(self):
+        source = '''local row = {en="A", ["zh-tw"]="譯文"}
+local t = {a=row, [Unknown.key]={en="B", ["zh-tw"]=Unknown.tw}}
+local alias = t
+return alias
+'''.encode()
+        stderr = io.StringIO()
+        with patch("scripts.localization_lint.Path.read_bytes", return_value=source), \
+                contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(["--strict-dynamic", "example_localization.lua"]), 1)
+        self.assertIn("已驗證 1 個欄位；NOT VERIFIED 2 項；失敗 2 項", stderr.getvalue())
+        self.assertNotIn('local["', stderr.getvalue())
+        self.assertIn('return[proxy:global.Unknown.key] 欄位 ["zh-tw"]', stderr.getvalue())
+
     # Scenario：table.merge 與 table.append 分別接收 proxy 作為來源或目標。
     # Purpose：兩個參數位置的動態內容都須列入未驗證診斷。
     def test_InterT34_table_helpers_report_proxy_arguments(self):
@@ -116,6 +130,29 @@ for i = 1, 150000 do next(t) end
 return t''')
         self.assertEqual(loaded['return["label"]']['["en"]'], ("string", "A"))
         self.assertEqual(loaded.unverified_sites, [])
+
+    def test_InterT361_repeated_unknown_registration_fits_instruction_budget(self):
+        source = '''local x = {a = {en="A", ["zh-tw"]="譯文"}}
+for i = 1, 20 do x = {nested = x} end
+for i = 1, 5000 do Unknown.register(x) end
+Unknown.register(x)
+return {}
+'''.encode()
+        loaded = load_localization(source)
+        self.assertEqual(sorted(loaded.unverified_sites), [
+            ("unverified_call", "global.Unknown.register", 3),
+            ("unverified_call", "global.Unknown.register", 4),
+        ])
+
+    def test_InterT362_unknown_registration_rechecks_mutated_argument(self):
+        loaded = load_localization(b'''local x = {}
+for i = 1, 2 do
+    Unknown.register(x)
+    x.label = {en="A"}
+end
+return {}
+''')
+        self.assertEqual(loaded.unverified_sites, [("unverified_call", "global.Unknown.register", 3)])
 
     # Scenario：列舉 proxy 之後，執行期或回傳表的型別驗證失敗。
     # Purpose：直接檔案模式仍須彙整失敗前已收集的 proxy 診斷。

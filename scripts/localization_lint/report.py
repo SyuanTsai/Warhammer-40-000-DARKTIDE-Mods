@@ -31,8 +31,9 @@ class LintReport:
         self.unverified = []
         self.failed = 0
 
-    def record_unverified(self, path, item):
-        self.unverified.append((path, item))
+    def record_unverified(self, path, item, *, revision=None):
+        location = f"{revision} {path}" if revision else path
+        self.unverified.append((location, item))
         if self.strict_dynamic:
             self.failed += 1
 
@@ -57,7 +58,7 @@ class LintReport:
             for path, item in details:
                 message = _actions_message(f"{path}: {item.subject}：{item.reason}")
                 annotation = f"::warning title=NOT VERIFIED::{message}"
-                print(annotation.encode(encoding, errors="replace").decode(encoding), flush=True)
+                print(annotation.encode(encoding, errors="backslashreplace").decode(encoding), flush=True)
             if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
                 try:
                     with Path(summary_path).open("a", encoding="utf-8") as summary:
