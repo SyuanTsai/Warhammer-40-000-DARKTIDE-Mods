@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -5,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.localization_lint import LocalizationSyntaxError, lint_changes
 from scripts.localization_lint.runtime import EN, TW, load_localization, translation_coverage
@@ -110,8 +113,8 @@ class TranslationCoverageTests(unittest.TestCase):
         errors, unverified = translation_coverage(old, new)
         self.assertEqual(errors, [])
         self.assertEqual(len(unverified), 1)
-        self.assertTrue(unverified[0].startswith(f"NOT VERIFIED：key 舊版欄位 {EN}"))
-        self.assertIn("global.Unknown.label", unverified[0])
+        self.assertEqual(unverified[0].subject, f"key 舊版欄位 {EN}")
+        self.assertIn("global.Unknown.label", unverified[0].reason)
 
     # Scenario：新增詞條的繁中值只含不可見字元，或同時含可見文字。
     # Purpose：辨識格式、控制、分隔、組合字元及空白填充字元。
@@ -181,6 +184,8 @@ class ChangedTranslationTests(unittest.TestCase):
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
         }
+        for name in ("GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "LOCALIZATION_LINT_STRICT_DYNAMIC"):
+            self.env.pop(name, None)
         self.git("init", "--quiet")
         self.git("config", "core.autocrlf", "false")
         self.git("config", "core.excludesFile", os.devnull)
@@ -209,11 +214,15 @@ class ChangedTranslationTests(unittest.TestCase):
                  "commit", "--quiet", "-m", message)
         return self.git("rev-parse", "HEAD").strip()
 
-    def run_diff(self, head, *, cwd=None):
+    def run_diff(self, head, *options, cwd=None):
         return subprocess.run(
-            [sys.executable, "-m", "scripts.localization_lint", "--diff", self.base, head],
+            [sys.executable, "-m", "scripts.localization_lint", "--diff", self.base, head, *options],
             cwd=cwd or self.repo, env=self.env, capture_output=True, encoding="utf-8", timeout=60,
         )
+
+    @staticmethod
+    def static_summary(verified, failed=0):
+        return f"存續驗證摘要：已驗證 {verified} 個欄位；NOT VERIFIED 0 項；失敗 {failed} 項\n"
 
     def assert_diff_rejected(self, *lines):
         head = self.commit("候選版本")
@@ -222,7 +231,8 @@ class ChangedTranslationTests(unittest.TestCase):
         self.assertEqual(str(context.exception).splitlines(), list(lines))
         result = self.run_diff(head)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stderr.splitlines(), list(lines))
+        self.assertEqual(result.stderr.splitlines()[:-1], list(lines))
+        self.assertTrue(result.stderr.splitlines()[-1].endswith(f"失敗 {len(lines)} 項"), result.stderr)
 
     # Scenario：PR 新增一個含兩筆純英文詞條的檔案。
     # Purpose：直接呼叫與 CI 指令都回報每筆新詞條的檔案、key 與缺譯原因。
@@ -289,15 +299,16 @@ class ChangedTranslationTests(unittest.TestCase):
             result = subprocess.check_output(["git", *args], cwd=subdirectory, env=self.env)
             return result if raw else result.decode("utf-8")
 
-        for translation, expected in (("", (1, expected_error)),
-                                      (', ["zh-tw"]="已更新"', (0, ""))):
+        for translation, status, errors, verified in (("", 1, expected_error, 2),
+                                                       (', ["zh-tw"]="已更新"', 0, "", 4)):
             with self.subTest(translation=translation):
                 self.write(ADDED, 'brand = {en="Brand", ["zh-tw"]="Brand"}')
                 self.write(EXISTING, f'legacy = {{en="Updated"{translation}}}')
                 head = self.commit("檢查子目錄的路徑解析")
                 for cwd in (self.repo, subdirectory):
                     result = self.run_diff(head, cwd=cwd)
-                    self.assertEqual((result.returncode, result.stderr), expected, cwd)
+                    self.assertEqual(result.returncode, status, cwd)
+                    self.assertEqual(result.stderr, errors + self.static_summary(verified, status), cwd)
                 if translation:
                     lint_changes(git_in_subdirectory, self.base)
                 else:
@@ -317,7 +328,7 @@ class ChangedTranslationTests(unittest.TestCase):
         lint_changes(self.git, self.base, head)
         result = self.run_diff(head)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stderr, self.static_summary(6))
 
     # Scenario：新檔案從本機輔助表迴圈產生已有翻譯的回傳詞條。
     # Purpose：覆蓋率只檢查回傳值中可達的詞條。
@@ -332,7 +343,7 @@ class ChangedTranslationTests(unittest.TestCase):
             encoding="utf-8",
         )
         result = self.run_diff(self.commit("新增迴圈生成的詞條"))
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual((result.returncode, result.stderr), (0, self.static_summary(2)))
 
     # Scenario：將 debuff_indicator 的實際 localization 當成全新檔案。
     # Purpose：options 等本機輔助表可參與產生詞條而不會被要求翻譯。
@@ -347,7 +358,7 @@ class ChangedTranslationTests(unittest.TestCase):
         result = self.run_diff(self.commit("新增 debuff_indicator 樣本"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('local["options"]', result.stderr)
-        self.assertIn(f'{ADDED}: NOT VERIFIED：return["stagger"]', result.stderr)
+        self.assertIn(f'NOT VERIFIED {ADDED} return["stagger"]', result.stderr)
 
     # Scenario：巢狀群組內以 en 作為詞條名稱。
     # Purpose：依巢狀表格的形狀找到英文欄位並檢查譯文。
@@ -365,6 +376,19 @@ assert(result == loc)
 return loc
 ''', encoding="utf-8")
         self.assert_diff_rejected(f'{ADDED}: return["merged"] 欄位 ["zh-tw"]：缺少繁中翻譯')
+
+    # Scenario：就地合併將具體的純英文詞條加入 localization。
+    # Purpose：PR 檢查須回報兩種合併方式加入的缺譯詞條。
+    def test_InterT53_diff_rejects_untranslated_in_place_merge_rows(self):
+        (self.repo / ADDED).write_text('''local loc = {group={}}
+table.merge_recursive(loc, {group={nested={en="Nested"}}})
+table.add_missing(loc, {plain={en="Plain"}})
+return loc
+''', encoding="utf-8")
+        self.assert_diff_rejected(
+            f'{ADDED}: return["group"]["nested"] 欄位 ["zh-tw"]：缺少繁中翻譯',
+            f'{ADDED}: return["plain"] 欄位 ["zh-tw"]：缺少繁中翻譯',
+        )
 
     # Scenario：table.append 擴充選項陣列，ipairs 再依選項產生詞條。
     # Purpose：保留陣列順序及原表身分，並驗證新增選項衍生的翻譯。
@@ -403,11 +427,12 @@ local api = require("game")
 api:register_nested({group={label={en="Nested"}}})
 return {}
 ''', encoding="utf-8")
-        result = self.run_diff(self.commit("呼叫動態註冊方法"))
+        head = self.commit("呼叫動態註冊方法")
+        result = self.run_diff(head)
         self.assertEqual(result.returncode, 0, result.stderr)
-        lines = result.stderr.splitlines()
+        lines = result.stderr.splitlines()[1:]
         self.assertEqual(len(lines), 2, lines)
-        self.assertTrue(all(line.startswith(f"{ADDED}: NOT VERIFIED：") for line in lines), lines)
+        self.assertTrue(all(line.startswith(f"NOT VERIFIED {ADDED} ") for line in lines), lines)
         for call in ("get_mod(Example).register_other", "require(game).register_nested"):
             self.assertIn(call, result.stderr)
 
@@ -419,8 +444,8 @@ return {}
                    'only_game_tw = {en="Stagger", ["zh-tw"]=Localize("loc_stagger")}')
         result = self.run_diff(self.commit("沿用遊戲詞條"))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr.splitlines(), [
-            f'{ADDED}: NOT VERIFIED：return["only_english"]：由遊戲解析詞條 loc_stagger，無法驗證繁中',
+        self.assertEqual(result.stderr.splitlines()[1:], [
+            f'NOT VERIFIED {ADDED} return["only_english"]：由遊戲解析詞條 loc_stagger，無法驗證繁中',
         ])
 
     # Scenario：AutoBlitz 式的 cf 包裝讓英文成為 proxy，繁中欄位確定缺少。
@@ -432,20 +457,179 @@ return {new_setting={en=cf("New setting", "ui_ogryn")}}
 ''', encoding="utf-8")
         result = self.run_diff(self.commit("加入動態英文的設定"))
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn(f'{ADDED}: NOT VERIFIED：return["new_setting"] 欄位 ["en"]', result.stderr)
+        self.assertIn(f'NOT VERIFIED {ADDED} return["new_setting"] 欄位 ["en"]', result.stderr)
         self.assertIn(f'{ADDED}: return["new_setting"] 欄位 ["zh-tw"]：缺少繁中翻譯', result.stderr)
 
     # Scenario：新增詞條的英文或繁中來自遊戲動態 API。
-    # Purpose：CI 在 stderr 列出未驗證欄位與來源，讓這些欄位通過。
+    # Purpose：CI 在 stderr 明示略過的欄位，預設相容於動態詞條。
     def test_InterT60_diff_reports_proxies_without_failing(self):
         self.write(ADDED, 'english = {en=Unknown.english, ["zh-tw"]="英文"}',
                    'translation = {en="Translate", ["zh-tw"]=Unknown.translation}')
         result = self.run_diff(self.commit("動態詞條"))
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("NOT VERIFIED 2 項；失敗 0 項", result.stderr)
         for key, field in (("english", "en"), ("translation", "zh-tw")):
             with self.subTest(key=key):
-                self.assertIn(f'{ADDED}: NOT VERIFIED：return["{key}"] 欄位 ["{field}"]', result.stderr)
+                self.assertIn(f'NOT VERIFIED {ADDED} return["{key}"] 欄位 ["{field}"]', result.stderr)
                 self.assertIn(f"來源：global.Unknown.{key}", result.stderr)
+
+    # Scenario：PR 新增 AutoBlitz 式動態詞條，下一個 PR 只調整同檔的縮排。
+    # Purpose：只要檔案有變更，嚴格模式就會對其中每個未驗證項目報錯。
+    def test_InterT62_strict_dynamic_checks_formatting_only_changes(self):
+        source = '''local mod = get_mod("AutoBlitz")
+local cf = mod:io_dofile("AutoBlitz/ColorFunctions").color_text
+return {
+    dynamic = {en=cf("Setting", Color["blue"]), ["zh-tw"]=cf("設定", Color["blue"])},
+    stable = {en="Stable", ["zh-tw"]="穩定"},
+}
+'''
+        (self.repo / ADDED).write_text(source, encoding="utf-8")
+        head = self.commit("新增動態詞條")
+        for options, status in (((), 0), (("--strict-dynamic",), 1)):
+            result = self.run_diff(head, *options)
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertIn(f"NOT VERIFIED 2 項；失敗 {status * 2} 項", result.stderr)
+            self.assertEqual(sum(line.startswith(f"NOT VERIFIED {ADDED} ")
+                                 for line in result.stderr.splitlines()), 2)
+            self.assertIn("ColorFunctions", result.stderr)
+            self.assertIn("Color.blue", result.stderr)
+        self.base = head
+        (self.repo / ADDED).write_text(source.replace("    dynamic", "  dynamic"), encoding="utf-8")
+        head = self.commit("只調整既有詞條的縮排")
+        self.env["LOCALIZATION_LINT_STRICT_DYNAMIC"] = "1"
+        result = self.run_diff(head)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NOT VERIFIED 4 項；失敗 4 項", result.stderr)
+        self.assertIn('嚴格動態檢查：NOT VERIFIED', result.stderr)
+        self.assertIn(f'NOT VERIFIED OLD {ADDED} return["dynamic"]', result.stderr)
+
+    # Scenario：另一檔案有既有動態詞條，也列在未修改的英文例外清單。
+    # Purpose：驗證例外參考時，未變更檔案的翻譯和動態診斷不納入摘要。
+    def test_InterT63_strict_dynamic_skips_untouched_localization(self):
+        self.write(UNTOUCHED, 'dynamic = {en=Unknown.label, ["zh-tw"]="標籤"}')
+        self.write_allowlist({UNTOUCHED: ['return["dynamic"]']})
+        self.base = self.commit("保留既有動態詞條和例外清單")
+        (self.repo / "notes.txt").write_text("修改說明", encoding="utf-8")
+        result = self.run_diff(self.commit("只修改說明"), "--strict-dynamic")
+        self.assertEqual((result.returncode, result.stderr), (0, self.static_summary(0)))
+
+    def test_InterT631_diff_reports_old_dynamic_calls_removed_from_candidate(self):
+        (self.repo / EXISTING).write_text(
+            'Unknown.register({a = {en="A", ["zh-tw"]="譯"}}); return {}', encoding="utf-8",
+        )
+        self.base = self.commit("建立動態註冊基準")
+        self.write(EXISTING)
+        head = self.commit("移除動態註冊")
+        self.env["GITHUB_ACTIONS"] = "true"
+        for options, status in (((), 0), (("--strict-dynamic",), 1)):
+            with self.subTest(options=options):
+                result = self.run_diff(head, *options)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(f"NOT VERIFIED 1 項；失敗 {status} 項", result.stderr)
+                self.assertIn(f"NOT VERIFIED OLD {EXISTING} 第 1 行 global.Unknown.register", result.stderr)
+                self.assertIn(f"::warning title=NOT VERIFIED::OLD {EXISTING}:", result.stdout)
+
+    # Scenario：pairs、ipairs 和 next 讀取代理來源，同檔也有正常的 table 迴圈。
+    # Purpose：零列來源保留診斷，靜態迴圈仍產生並驗證譯文。
+    def test_InterT64_proxy_iterations_are_reported(self):
+        source = '''local loc = {}
+for key in pairs(Breeds) do loc[key] = {} end
+for _, key in ipairs(Unknown.options) do loc[key] = {} end
+assert(next(Unknown.items) == nil)
+for key, entry in pairs({static={en="Static", ["zh-tw"]="靜態"}}) do loc[key] = entry end
+return loc
+'''
+        (self.repo / ADDED).write_text(source, encoding="utf-8")
+        head = self.commit("動態產生來源")
+        result = self.run_diff(head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("NOT VERIFIED 3 項；失敗 0 項", result.stderr)
+        for origin in ("global.Breeds", "global.Unknown.options", "global.Unknown.items"):
+            self.assertIn(f"動態來源被迭代，產生的 key 無法列舉：{origin}", result.stderr)
+        strict = self.run_diff(head, "--strict-dynamic")
+        self.assertEqual(strict.returncode, 1, strict.stderr)
+        self.assertIn("NOT VERIFIED 3 項；失敗 3 項", strict.stderr)
+        self.base = head
+        (self.repo / ADDED).write_text(source.replace("靜態", "固定"), encoding="utf-8")
+        changed = self.run_diff(self.commit("保留舊迭代來源"), "--strict-dynamic")
+        self.assertEqual(changed.returncode, 1, changed.stderr)
+        self.assertIn("NOT VERIFIED 6 項；失敗 6 項", changed.stderr)
+
+    # Scenario：proxy 表有實存的英文詞條，透過 pairs、ipairs 或 next 複製至回傳表。
+    # Purpose：動態來源仍列為未驗證，三種迭代方式都保留可驗證的缺譯詞條。
+    def test_InterT65_proxy_iterations_keep_concrete_rows(self):
+        for operation, key, loop, path in (
+            ("pairs", ".label", "for k, row in pairs(rows) do result[k] = row end", 'return["label"]'),
+            ("ipairs", "[1]", "for k, row in ipairs(rows) do result[k] = row end", "return[1]"),
+            ("next", ".label", "for k, row in next, rows do result[k] = row end", 'return["label"]'),
+        ):
+            with self.subTest(operation=operation):
+                (self.repo / ADDED).write_text(
+                    f'local rows = Unknown.rows; rows{key} = {{en="Needs translation"}}\n'
+                    f'local result = {{}}\n{loop}\nreturn result\n', encoding="utf-8",
+                )
+                result = self.run_diff(self.commit(f"列舉 {operation} 的實存詞條"))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f'{ADDED}: {path} 欄位 ["zh-tw"]：缺少繁中翻譯', result.stderr)
+                self.assertIn("NOT VERIFIED 1 項；失敗 1 項", result.stderr)
+
+    # Scenario：靜態詞條新增，鄰近的動態詞條在下一版保留但靜態翻譯被移除。
+    # Purpose：確認全靜態摘要的計數，且動態項目永遠無法掩蓋靜態缺譯。
+    def test_InterT66_static_counts_and_static_loss(self):
+        self.write(ADDED, 'plain = {en="Plain", ["zh-tw"]="靜態"}')
+        result = self.run_diff(self.commit("新增靜態譯文"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, self.static_summary(2))
+        dynamic = 'dynamic = {en=Unknown.en, ["zh-tw"]=Unknown.tw}'
+        self.write(ADDED, dynamic, 'plain = {en="Plain", ["zh-tw"]="靜態"}')
+        self.base = self.commit("加入動態詞條至基準")
+        self.write(ADDED, dynamic, 'plain = {en="Plain"}')
+        result = self.run_diff(self.commit("移除既有靜態譯文"), "--strict-dynamic")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('return["plain"] 欄位 ["zh-tw"]：繁中遺失', result.stderr)
+        self.assertIn("NOT VERIFIED 4 項；失敗 6 項", result.stderr)
+
+    # Scenario：Actions 收到超過 50 筆未驗證項目，來源含百分號及換行。
+    # Purpose：終端及 annotation 各限 50 筆，Actions 轉義安全且步驟摘要保留總數。
+    def test_InterT68_actions_annotations_and_output_cap(self):
+        self.write(ADDED, *(f'key_{i:02} = {{en="Label", ["zh-tw"]=Unknown["x%\\r\\ny"]}}'
+                            for i in range(52)))
+        summary_path = self.repo / "step-summary.md"
+        head = self.commit("大量動態欄位")
+        previous = "| 前一個摘要 |\n| --- |\n| 原有內容 |"
+        summary_path.write_text(previous, encoding="utf-8")
+        self.env["GITHUB_STEP_SUMMARY"] = str(summary_path)
+        local = self.run_diff(head)
+        self.assertNotIn("::warning", local.stdout + local.stderr)
+        self.assertEqual(summary_path.read_text(encoding="utf-8"), previous)
+        self.env["GITHUB_ACTIONS"] = "true"
+        result = self.run_diff(head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("NOT VERIFIED 52 項；失敗 0 項", result.stderr)
+        self.assertEqual(sum(line.startswith(f"NOT VERIFIED {ADDED} ")
+                             for line in result.stderr.splitlines()), 50)
+        self.assertIn("共 52 項", result.stderr)
+        warnings = result.stdout.splitlines()
+        self.assertEqual(len(warnings), 50, warnings)
+        self.assertTrue(all(line.startswith(f"::warning title=NOT VERIFIED::{ADDED}: ") for line in warnings))
+        self.assertIn("%25%0D%0A", warnings[0])
+        self.assertIn('return["key_00"]', warnings[0])
+        self.assertIn('return["key_01"]', warnings[1])
+        rendered = summary_path.read_text(encoding="utf-8")
+        self.assertTrue(rendered.startswith(previous + "\n\n| 存續驗證結果"), rendered)
+        for row in ("| 已驗證欄位 | 0 |", "| NOT VERIFIED | 52 |", "| 失敗 | 0 |"):
+            self.assertIn(row, rendered)
+
+    # Scenario：嚴格模式遇到超過 50 個未驗證項目。
+    # Purpose：完整計入失敗總數，限制明細並標註省略數量。
+    def test_InterT69_strict_failure_details_are_capped(self):
+        self.write(ADDED, *(f'key_{i:02} = {{en="Label", ["zh-tw"]=Unknown.label}}' for i in range(52)))
+        result = self.run_diff(self.commit("加入大量動態欄位"), "--strict-dynamic")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NOT VERIFIED 52 項；失敗 52 項", result.stderr)
+        lines = result.stderr.splitlines()
+        self.assertEqual(sum(line.startswith("嚴格動態檢查：NOT VERIFIED") for line in lines), 50)
+        self.assertIn("嚴格動態檢查共 52 項，另有 2 項未列出", lines)
 
     # Scenario：暫存區的新增 key 缺譯，工作目錄已補譯。
     # Purpose：以暫存區內容為準，阻擋仍缺譯的版本。
@@ -477,7 +661,7 @@ return {new_setting={en=cf("New setting", "ui_ogryn")}}
         self.assertFalse(any(line.startswith("R") for line in status), status)
         lint_changes(self.git, self.base)
         result = self.run_diff(self.commit("改名並加入已翻譯的詞條"))
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual((result.returncode, result.stderr), (0, self.static_summary(2)))
 
         self.write(ADDED, LEGACY, 'new_entry = {en="A newly added row still requiring translation"}')
         self.git("add", "--all")
@@ -499,7 +683,7 @@ return {new_setting={en=cf("New setting", "ui_ogryn")}}
             self.assertEqual(any(line.startswith("R") for line in status), found, status)
         lint_changes(self.git, self.base)
         result = self.run_diff(self.commit("跨目錄改名並新增譯文"))
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual((result.returncode, result.stderr), (0, self.static_summary(2)))
 
     # Scenario：兩個被刪除的檔案都與同一新檔的路徑及 key 相符。
     # Purpose：配對歧義時拒絕變更，並指出所有相關來源與目的檔案。
@@ -530,7 +714,7 @@ return {new_setting={en=cf("New setting", "ui_ogryn")}}
         status = self.git("diff", "--cached", "--name-status", "-M20%", self.base).splitlines()
         self.assertFalse(any(line.startswith("R") for line in status), status)
         result = self.run_diff(self.commit("改名後保留一半的 key"))
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual((result.returncode, result.stderr), (0, self.static_summary(0)))
 
         renamed.write_bytes(f'return {{ {LEGACY} }}\n'.encode())
         self.assert_diff_rejected(f'{moved}: return["legacy"] 欄位 ["zh-tw"]：缺少繁中翻譯')
@@ -578,6 +762,21 @@ return {new_setting={en=cf("New setting", "ui_ogryn")}}
         self.assertEqual(str(context.exception),
                          f'{ADDED}: return["new_key"] 欄位 ["zh-tw"]：缺少繁中翻譯')
 
+    # Scenario：index 只修改含既有動態詞條的檔案格式，工作目錄另外改成靜態值。
+    # Purpose：lint_changes 對暫存快照中的所有未驗證項目執行嚴格檢查。
+    def test_InterT76_index_strict_dynamic_checks_staged_content(self):
+        self.write(EXISTING, 'label = {en=Unknown.label, ["zh-tw"]="標籤"}')
+        self.base = self.commit("建立動態詞條基準")
+        self.write(EXISTING, '    label = {en=Unknown.label, ["zh-tw"]="標籤"}')
+        self.git("add", "--", EXISTING)
+        self.write(EXISTING, 'label = {en="Label", ["zh-tw"]="標籤"}')
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {"LOCALIZATION_LINT_STRICT_DYNAMIC": "1"}), \
+                contextlib.redirect_stderr(stderr), \
+                self.assertRaisesRegex(LocalizationSyntaxError, r"嚴格動態檢查：.*Unknown.label"):
+            lint_changes(self.git, self.base)
+        self.assertIn("NOT VERIFIED 2 項；失敗 2 項", stderr.getvalue())
+
     # Scenario：在不同 MOD 目錄下改名，並分別檢查 index 和 PR 提交。
     # Purpose：純改名保留舊詞條豁免，小幅編輯只阻擋真正的新詞條。
     def test_InterT77_git_rename_uses_source_baseline(self):
@@ -592,7 +791,7 @@ return {new_setting={en=cf("New setting", "ui_ogryn")}}
         pure = self.commit("移動檔案")
         with self.subTest(mode="diff", changed=False):
             result = self.run_diff(pure)
-            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            self.assertEqual((result.returncode, result.stderr), (0, self.static_summary(0)))
         self.write(moved, *legacy, 'new_key = {en="New key"}')
         self.git("add", "--", moved)
         expected = f'{moved}: return["new_key"] 欄位 ["zh-tw"]：缺少繁中翻譯'
@@ -602,6 +801,40 @@ return {new_setting={en=cf("New setting", "ui_ogryn")}}
             self.assertEqual(str(context.exception), expected)
         with self.subTest(mode="diff", changed=True):
             self.assert_diff_rejected(expected)
+
+    # Scenario：既有動態 localization 先原樣改名，再於改名後調整格式。
+    # Purpose：純改名通過，改名且編輯時檢查目的路徑內的所有動態項目。
+    def test_InterT78_strict_dynamic_checks_rename_with_edits(self):
+        dynamic = 'label = {en=Unknown.label, ["zh-tw"]="標籤"}'
+        static = 'stable = {en="Stable translation", ["zh-tw"]="穩定譯文"}'
+        self.write(EXISTING, dynamic, static)
+        self.base = self.commit("建立動態詞條基準")
+        self.git("mv", "--", EXISTING, ADDED)
+        pure = self.run_diff(self.commit("原樣改名"), "--strict-dynamic")
+        self.assertEqual(pure.returncode, 0, pure.stderr)
+        self.write(ADDED, "  " + dynamic, static)
+        head = self.commit("編輯已改名的檔案")
+        status = self.git("diff", "--name-status", "-M20%", self.base, head).split()[0]
+        self.assertRegex(status, r"^R0[2-9][0-9]$")
+        edited = self.run_diff(head, "--strict-dynamic")
+        self.assertEqual(edited.returncode, 1, edited.stderr)
+        self.assertIn(f'嚴格動態檢查：NOT VERIFIED {ADDED} return["label"]', edited.stderr)
+
+    # Scenario：改名時互換兩個詞條的順序，Git 仍將相似度標為 100%。
+    # Purpose：純改名須以檔案內容判定，避免改名且修改的檔案逃過嚴格檢查。
+    def test_InterT79_strict_dynamic_checks_edited_rename_with_full_similarity(self):
+        dynamic = 'label = {en=Unknown.label, ["zh-tw"]="標籤"}'
+        static = 'stable = {en="Stable translation", ["zh-tw"]="穩定譯文"}'
+        # 每列的逗號都保留，讓 Git 在重排行後仍計為 R100。
+        self.write(EXISTING, dynamic, static + ",")
+        self.base = self.commit("建立動態詞條基準")
+        self.git("mv", "--", EXISTING, ADDED)
+        self.write(ADDED, static, dynamic + ",")
+        head = self.commit("改名並調整詞條順序")
+        self.assertEqual(self.git("diff", "--name-status", "-M20%", self.base, head).split()[0], "R100")
+        edited = self.run_diff(head, "--strict-dynamic")
+        self.assertEqual(edited.returncode, 1, edited.stderr)
+        self.assertIn("NOT VERIFIED 2 項；失敗 2 項", edited.stderr)
 
     # Scenario：新增詞條含位置式英文、空白英文、非字串英文或缺少英文。
     # Purpose：阻擋繁中欄位不明的位置式詞條，其他列逐筆標記 NOT CHECKED。
@@ -627,7 +860,7 @@ return {new_setting={en=cf("New setting", "ui_ogryn")}}
         self.base = self.commit("建立 CRLF 基準")
         self.write(EXISTING, 'legacy = {en=" Legacy "}', 'pos = {en="Alpha"}', newline="\r\n")
         result = self.run_diff(self.commit("調整英文欄位與空白"))
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual((result.returncode, result.stderr), (0, self.static_summary(0)))
 
     # Scenario：CRLF 檔案新增的詞條缺少繁中。
     # Purpose：用原始 CRLF blob 仍可精準指出缺譯詞條。
@@ -655,6 +888,19 @@ return {new_setting={en=cf("New setting", "ui_ogryn")}}
                 result = self.run_diff(self.commit("新增失效的允許項目"))
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(f"{ALLOWLIST}: {error}", result.stderr)
+
+    def test_InterT911_validates_unchanged_allowlist_references(self):
+        self.write_allowlist({UNTOUCHED: ['return["missing"]']})
+        self.base = self.commit("基準清單含失效的詞條參照")
+        self.write(EXISTING, LEGACY, 'added = {en="Added", ["zh-tw"]="新增"}')
+        head = self.commit("只修改其他本地化檔案")
+        expected = f'{ALLOWLIST}: {UNTOUCHED} 找不到詞條 return["missing"]'
+        result = self.run_diff(head)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(expected, result.stderr)
+        with self.assertRaises(LocalizationSyntaxError) as context:
+            lint_changes(self.git, self.base)
+        self.assertEqual(str(context.exception), expected)
 
     # Scenario：index 的允許清單保留品牌名稱，工作目錄的清單隨後清空。
     # Purpose：暫存的清單與暫存的 localization 必須使用同一份快照。
@@ -684,6 +930,7 @@ return {new_setting={en=cf("New setting", "ui_ogryn")}}
             f'{ADDED}: NOT CHECKED：return["absent"]：缺少非空的英文文字',
             f'{ADDED}: NOT CHECKED：return["number"]：缺少非空的英文文字',
             f'{ADDED}: return["blank"] 欄位 ["zh-tw"] 必須是字串',
+            self.static_summary(0, 1).rstrip(),
         ])
 
     # Scenario：允許清單在頂層或 entries 物件重複宣告同一成員。

@@ -12,7 +12,37 @@ end
 -- Provenance is kept outside sandbox tables. String markers survive tostring and
 -- concatenation; the wire format exports the source, never a guessed game value.
 local proxy_sources, proxy_cache, marker_sources = {}, {}, {}
-local global_entries, unverified_calls = {}, {}
+local global_entries, unverified_calls, proxy_iterations = {}, {}, {}
+local function site_line(level)
+    level = level or 2
+    while true do
+        local frame = debug.getinfo(level, 'Sl')
+        if not frame then return -1 end
+        if frame.source == '=stdin' then return frame.currentline end
+        level = level + 1
+    end
+end
+
+local function record_site(sites, name, line)
+    if not sites[name] then sites[name] = {} end
+    sites[name][line] = true
+end
+
+local function safe_pairs(t)
+    local origin = proxy_sources[t]
+    if origin then record_site(proxy_iterations, 'pairs(' .. origin .. ')', site_line()) end
+    return pairs(t)
+end
+local function safe_ipairs(t)
+    local origin = proxy_sources[t]
+    if origin then record_site(proxy_iterations, 'ipairs(' .. origin .. ')', site_line()) end
+    return ipairs(t)
+end
+local function safe_next(t, key)
+    local origin = proxy_sources[t]
+    if origin then record_site(proxy_iterations, 'next(' .. origin .. ')', site_line()) end
+    return next(t, key)
+end
 local function provenance(value)
     if type(value) == 'table' then return proxy_sources[value] end
     if type(value) == 'string' then
@@ -34,28 +64,32 @@ local function contains_localization(value, seen)
     end
     return false
 end
-local function check_call(name, ...)
-    if unverified_calls[name] then return end
-    for i = 1, select('#', ...) do
-        if contains_localization(select(i, ...), {}) then
-            unverified_calls[name] = true
-            return
-        end
+local function check_call(name, value)
+    if type(value) ~= 'table' or proxy_sources[value] then return end
+    -- 略過載入器的兩層呼叫，從呼叫端所在的堆疊框架開始找。
+    local line = site_line(4)
+    -- 表格可被修改，只略過已成功回報的呼叫位置。
+    local reported = unverified_calls[name]
+    if reported and reported[line] then return end
+    if contains_localization(value, {}) then
+        record_site(unverified_calls, name, line)
     end
 end
 local proxy_mt = {
     __index = function(t, key) return proxy(proxy_sources[t] .. '.' .. describe(key)) end,
     __call = function(t, ...)
-        -- proxy 回呼無法得知呼叫端是否使用回傳值，保守回報可能的副作用。
-        check_call(proxy_sources[t], ...)
+        local name = proxy_sources[t]
         local args = {}
         for i = 1, select('#', ...) do
             local value = select(i, ...)
             local kind = type(value)
-            args[#args + 1] = provenance(value) or
+            local origin = provenance(value)
+            -- proxy 回呼無法得知呼叫端是否使用回傳值，保守回報可能的副作用。
+            if kind == 'table' and not origin then check_call(name, value) end
+            args[i] = origin or
                 ((kind == 'string' or kind == 'number' or kind == 'boolean') and tostring(value) or kind)
         end
-        return proxy(proxy_sources[t] .. '(' .. table.concat(args, ', ') .. ')')
+        return proxy(name .. '(' .. table.concat(args, ', ') .. ')')
     end,
     __tostring = function(t)
         marker_sources[#marker_sources + 1] = proxy_sources[t]
@@ -110,16 +144,55 @@ local function require_stub(name)
 end
 local safe_table = fallback(copy(table), 'table')
 safe_table.clone = function(t) return proxy_sources[t] and t or copy(t) end
+local function check_table_operation(name, target, source)
+    local target_origin, source_origin = proxy_sources[target], proxy_sources[source]
+    if target_origin then
+        record_site(unverified_calls, name .. '(' .. target_origin .. ')', site_line())
+    end
+    if source_origin and source_origin ~= target_origin then
+        record_site(unverified_calls, name .. '(' .. source_origin .. ')', site_line())
+    end
+end
 safe_table.append = function(t, other)
+    check_table_operation('table.append', t, other)
     local length = #t
     for i = 1, #other do t[length + i] = other[i] end
     return t
 end
 local function merge(a, b)
+    check_table_operation('table.merge', a, b)
     for key, value in pairs(b) do a[key] = value end
     return a
 end
 safe_table.merge = merge
+local function merge_recursive(dst, src)
+    check_table_operation('table.merge_recursive', dst, src)
+    for key, value in pairs(src) do
+        if value == src then
+            dst[key] = dst
+        elseif type(value) == 'table' then
+            local current = rawget(dst, key)
+            if type(current) == 'table' then
+                merge_recursive(current, value)
+            elseif proxy_sources[value] then
+                dst[key] = value
+            else
+                dst[key] = merge_recursive({}, value)
+            end
+        else
+            dst[key] = value
+        end
+    end
+    return dst
+end
+safe_table.merge_recursive = merge_recursive
+safe_table.add_missing = function(dst, src)
+    check_table_operation('table.add_missing', dst, src)
+    for key, value in pairs(src) do
+        if dst[key] == nil then dst[key] = value end
+    end
+    return dst
+end
 safe_table.concat = function(t, separator, first, last)
     if provenance(t) then return t end
     local sources = {}
@@ -145,7 +218,7 @@ safe_string.rep = function(value, count)
     return string.rep(value, count)
 end
 local env = {
-    assert = assert, error = error, ipairs = ipairs, pairs = pairs, next = next, pcall = pcall,
+    assert = assert, error = error, ipairs = safe_ipairs, pairs = safe_pairs, next = safe_next, pcall = pcall,
     tonumber = tonumber, tostring = tostring, type = type, select = select,
     unpack = unpack, math = safe_math, string = safe_string, table = safe_table,
     Localize = localize,
@@ -153,8 +226,10 @@ local env = {
         if key == 'language_id' then return 'en' end
         return proxy('Application.user_setting(' .. describe(key) .. ')')
     end}, 'Application'),
-    Mods = fallback({lua = fallback({io = fallback({open = function() return nil end},
-        'Mods.lua.io')}, 'Mods.lua')}, 'Mods'),
+    Mods = fallback({lua = fallback({io = fallback({open = function()
+        record_site(unverified_calls, 'Mods.lua.io.open', site_line())
+        return nil
+    end}, 'Mods.lua.io')}, 'Mods.lua')}, 'Mods'),
     require = require_stub,
     get_mod = function(name)
         if not mods[name] then
@@ -170,16 +245,13 @@ local env = {
             end
             mods[name].io_dofile = function(_, path)
                 check_call(origin .. '.io_dofile', path)
-                if path == 'LoadoutMonitor/scripts/mods/LoadoutMonitor/LoadoutMonitor_lookup' then
-                    return {class_index = {}}
-                end
                 return proxy('io_dofile(' .. describe(path) .. ')')
             end
             mods[name].add_global_localize_strings = function(_, entries)
                 if type(entries) == 'table' and not proxy_sources[entries] then
                     merge(global_entries, entries)
                 else
-                    unverified_calls[origin .. '.add_global_localize_strings'] = true
+                    record_site(unverified_calls, origin .. '.add_global_localize_strings', site_line())
                 end
             end
         end
@@ -216,18 +288,21 @@ local function is_nested_entry(t)
     end
     return false
 end
-local function flatten(t, path, positional_only, ancestors, depth)
-    if proxy_sources[t] then return end
+local function flatten(t, path, positional_only, ancestors, depth, returned_tables)
+    if proxy_sources[t] or (positional_only and returned_tables[t]) then return end
     nodes = nodes + 1
     assert(nodes <= 100000, '表格數量超出限制')
     assert(depth < 40 and not ancestors[t], '循環表格或巢狀深度超出限制：' .. path)
     ancestors[t] = true
+    if not positional_only then returned_tables[t] = true end
     -- 巢狀詞條可使用 en 作為名稱；已具名繁中的詞條則把 en 表格視為型別不符。
     local en = rawget(t, 'en')
     local english_table = not positional_only and depth > 0 and type(en) == 'table' and not provenance(en)
         and (rawget(t, 'zh-tw') ~= nil or not is_nested_entry(en))
     local leaf = english_table
     for k, v in pairs(t) do
+        local origin = provenance(k)
+        if origin then emit(path .. component(k), '', origin, 'proxy_key') end
         if k == 'zh-tw' or type(v) ~= 'table' or provenance(v) then leaf = true end
     end
     if (not positional_only and (leaf or next(t) == nil))
@@ -247,18 +322,24 @@ local function flatten(t, path, positional_only, ancestors, depth)
     end
     for k, v in pairs(t) do
         if k ~= 'zh-tw' and not (k == 'en' and english_table) and type(v) == 'table' and not proxy_sources[v] then
-            flatten(v, path .. component(k), positional_only, ancestors, depth + 1)
+            flatten(v, path .. component(k), positional_only, ancestors, depth + 1, returned_tables)
         end
     end
     ancestors[t] = nil
 end
 
 local ticks, locals = 0, {}
+local runtime_main = debug.getinfo(1, 'f').func
 debug.sethook(function()
+    local current = debug.getinfo(2, 'f').func
+    -- 原生迭代只多了一層固定分派。主程式也須在達到上限後清掉 hook 並輸出診斷。
+    if current == safe_next or current == safe_pairs or current == safe_ipairs or current == runtime_main then
+        return
+    end
     ticks = ticks + 1
     if ticks > 1000000 then error('Lua 執行指令超出限制', 0) end
     -- 指令事件也觀察 locals，避免單行宣告緊接 return 時沒有下一個行事件。
-    if debug.getinfo(2, 'f').func == chunk then
+    if current == chunk then
         local i = 1
         while true do
             local name, value = debug.getlocal(2, i)
@@ -272,26 +353,33 @@ debug.sethook(function()
 end, '', 1)
 local ok, result = pcall(chunk)
 debug.sethook()
-if not ok then error(result, 0) end
-if result == nil and next(global_entries) then result = {} end
-assert(type(result) == 'table' and not proxy_sources[result], 'localization 必須回傳 table')
-for name, value in pairs(locals) do
-    flatten(value, 'local' .. component(name), true, {}, 0)
-    -- 名稱明示繁中的標籤映射也需保護，否則英文 fallback 會掩蓋缺譯。
-    if string.find(name, 'zh_tw') then
-        for key, label in pairs(value) do
-            if type(key) == 'string' and type(label) == 'string' then
-                local path = 'mapping' .. component(name) .. component(key)
-                emit(path, '["en"]', key)
-                emit(path, '["zh-tw"]', label)
+local function flatten_result(result)
+    if result == nil and next(global_entries) then result = {} end
+    assert(type(result) == 'table' and not proxy_sources[result], 'localization 必須回傳 table')
+    local returned_tables = {}
+    flatten(result, 'return', false, {}, 0, returned_tables)
+    if next(global_entries) then flatten(global_entries, 'return[global]', false, {}, 0, returned_tables) end
+    for name, value in pairs(locals) do
+        flatten(value, 'local' .. component(name), true, {}, 0, returned_tables)
+        -- 名稱明示繁中的標籤映射也需保護，否則英文 fallback 會掩蓋缺譯。
+        if string.find(name, 'zh_tw') then
+            for key, label in pairs(value) do
+                if type(key) == 'string' and type(label) == 'string' then
+                    local path = 'mapping' .. component(name) .. component(key)
+                    emit(path, '["en"]', key)
+                    emit(path, '["zh-tw"]', label)
+                end
             end
         end
     end
 end
-flatten(result, 'return', false, {}, 0)
-if next(global_entries) then flatten(global_entries, 'return[global]', false, {}, 0) end
-local calls = {}
-for name in pairs(unverified_calls) do calls[#calls + 1] = name end
-table.sort(calls)
-for _, name in ipairs(calls) do emit('', '', name, 'unverified_call') end
+local function emit_sites(kind, sites)
+    for name, locations in pairs(sites) do
+        for line in pairs(locations) do emit('', line, name, kind) end
+    end
+end
+emit_sites('unverified_call', unverified_calls)
+emit_sites('proxy_iteration', proxy_iterations)
+if ok then ok, result = pcall(flatten_result, result) end
 io.stdout:write(table.concat(lines, '\n'))
+if not ok then error(result, 0) end

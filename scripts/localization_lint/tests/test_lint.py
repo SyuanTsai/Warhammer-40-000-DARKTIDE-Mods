@@ -20,10 +20,13 @@ class LocalizationLintTests(unittest.TestCase):
     def test_UnitT01_empty_input_succeeds(self):
         # Given
         paths = []
+        stderr = io.StringIO()
         # When
-        status = main(paths)
+        with contextlib.redirect_stderr(stderr):
+            status = main(paths)
         # Then
         self.assertEqual(status, 0)
+        self.assertEqual(stderr.getvalue(), "存續驗證摘要：已驗證 0 個欄位；NOT VERIFIED 0 項；失敗 0 項\n")
 
     # Scenario: 輸入清單有其他 Lua 檔、文字檔與副檔名相近的檔案。
     # Purpose: 確認只讀取指定後綴的檔案。
@@ -34,6 +37,21 @@ class LocalizationLintTests(unittest.TestCase):
         lint_paths(["mod.lua", "mod-localization.lua", "mod_localization.lua.bak"], read=read)
         # Then
         read.assert_not_called()
+
+    def test_UnitT021_compile_timeout_counts_previous_failures(self):
+        paths = ["first_localization.lua", "second_localization.lua", "timeout_localization.lua"]
+        syntax_error = subprocess.CompletedProcess([], 1, stderr=b"stdin:1: unexpected symbol")
+        timeout = subprocess.TimeoutExpired("luajit", 10)
+        stderr = io.StringIO()
+        with patch("scripts.localization_lint.resolve_luajit", return_value="luajit"), \
+                patch("scripts.localization_lint.subprocess.run", side_effect=[syntax_error, syntax_error, timeout]), \
+                patch("scripts.localization_lint.Path.read_bytes", return_value=b"return {}"), \
+                contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(paths), 1)
+        for path in paths:
+            self.assertIn(path, stderr.getvalue())
+        self.assertIn("無法執行 LuaJIT", stderr.getvalue())
+        self.assertIn("NOT VERIFIED 0 項；失敗 3 項", stderr.getvalue())
 
     # Scenario: Git 變更清單使用 NUL 分隔，且 MOD 目錄含空白。
     # Purpose: 完整傳遞路徑至檢查器。
@@ -49,7 +67,8 @@ class LocalizationLintTests(unittest.TestCase):
             content = lint.call_args.kwargs["read"](next(iter(paths)))
         # Then
         self.assertEqual(list(paths), [path])
-        lint.assert_called_once_with(paths, read=ANY, mood_types=None, read_baseline=ANY, english_ok={})
+        lint.assert_called_once_with(paths, read=ANY, mood_types=None, read_baseline=ANY, english_ok={}, report=ANY,
+                                     unchanged_renames=set())
         self.assertEqual(content, b"return {}")
         self.assertIn("base...head", git.call_args_list[0].args)
         git.assert_called_with("cat-file", "blob", f"head:{path}", raw=True)
