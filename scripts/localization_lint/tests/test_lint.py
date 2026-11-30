@@ -41,13 +41,13 @@ class LocalizationLintTests(unittest.TestCase):
         # Given
         path = "My Mod/example_localization.lua"
         git = Mock(side_effect=[path + "\0", "merge-base", "", b"return {}"])
-        with patch("scripts.localization_lint.lint_paths") as lint:
+        with patch("scripts.localization_lint._lint_paths") as lint:
             # When
             lint_changes(git, "base", "head")
             paths, = lint.call_args.args
             content = lint.call_args.kwargs["read"](paths[0])
         # Then
-        lint.assert_called_once_with([path], read=ANY)
+        lint.assert_called_once_with([path], read=ANY, mood_types=None, read_baseline=ANY)
         self.assertEqual(content, b"return {}")
         self.assertIn("base...head", git.call_args_list[0].args)
         git.assert_called_with("cat-file", "blob", f"head:{path}", raw=True)

@@ -68,7 +68,7 @@ def dynamic_diagnostics(entries):
                 yield f"{key} 欄位 {field}：動態內容無法驗證；來源：{value}"
 
 
-def load_localization(source, *, mood_types=None):
+def load_localization(source, *, mood_types=None, allow_invalid_tw=False):
     """以獨立行程執行白名單環境，回傳 key → 欄位 → (型別, 值)。"""
     executable = luajit_command()
     if len(source) > 4_000_000:
@@ -93,10 +93,48 @@ def load_localization(source, *, mood_types=None):
                 entry[field] = (kind, value)
     except (ValueError, UnicodeError) as error:
         raise LocalizationValidationError("LuaJIT 攤平結果無效") from error
-    for key, fields in entries.items():
-        if TW in fields and fields[TW][0] not in ("string", "proxy"):
-            raise LocalizationValidationError(f"{key} 欄位 {TW} 必須是字串")
+    if not allow_invalid_tw:
+        for key, fields in entries.items():
+            error = _translation_type_error(key, fields)
+            if error:
+                raise LocalizationValidationError(error)
     return entries
+
+
+def _translation_type_error(key, fields):
+    if TW in fields and fields[TW][0] not in ("string", "proxy"):
+        return f"{key} 欄位 {TW} 必須是字串"
+
+
+def translation_coverage(old, new):
+    """回傳候選版本的繁中錯誤與無法比對的舊版英文。"""
+    errors, unverified = [], []
+    missing = (None, "")
+    for key, fields in sorted(new.items()):
+        type_error = _translation_type_error(key, fields)
+        if type_error:
+            errors.append(type_error)
+            continue
+        previous = old.get(key, {})
+        # 有具名繁中欄位才以 [1] 為備用英文欄位，避免誤判一般 Lua 陣列。
+        fallback = "[1]" if TW in fields or TW in previous else EN
+        english = fields.get(EN, fields.get(fallback, missing))
+        before = previous.get(EN, previous.get(fallback, missing))
+        kind, value = english
+        if kind != "string" or not value.strip() or english == before:
+            continue
+        if before[0] == "proxy":
+            field = EN if EN in previous else fallback
+            unverified.append(f"{key} 舊版欄位 {field}：動態內容無法比對；來源：{before[1]}")
+            continue
+        kind, translation = fields.get(TW, missing)
+        if kind is None:
+            errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
+        elif kind == "string" and not translation.strip():
+            errors.append(f"{key} 欄位 {TW}：繁中翻譯為空白")
+        elif kind == "string" and translation == value and re.search(r"[A-Za-z]", value):
+            errors.append(f"{key} 欄位 {TW}：繁中與英文完全相同")
+    return errors, unverified
 
 
 def _protected(fields):

@@ -1,12 +1,19 @@
-"""檢查 localization 的 LuaJIT 語法、受控載入與 OLD 繁中存續。"""
+"""檢查 localization 的 LuaJIT 語法、受控載入、繁中存續與新詞條覆蓋。
+
+PR 與索引比對要求新增詞條及英文有變動的詞條提供非空繁中。英文字串含
+ASCII 字母且與繁中逐字相同時視為缺譯。純數字、符號及不含 ASCII 字母的
+格式佔位符（例如 {0}）可共用原文。具名繁中可搭配 [1] 英文，純位置式資料
+缺乏固定的語系順序，沿用既有的存續檢查。動態 proxy 會在 stderr 標示
+NOT VERIFIED，該標記本身不會使檢查失敗。
+"""
 
 import subprocess
 import sys
 from pathlib import Path
 
 from scripts.test_env import resolve_luajit
-from .runtime import (LocalizationValidationError, dynamic_diagnostics, load_localization,
-                      validate_survival)
+from .runtime import (LocalizationValidationError, compare_localizations, dynamic_diagnostics,
+                      load_localization, resolve_mood_types, translation_coverage)
 
 SUFFIX = "_localization.lua"
 MOD_PATHSPEC = f":(top,glob)Warhammer 40,000 DARKTIDE/mods/**/*{SUFFIX}"
@@ -25,8 +32,14 @@ class LocalizationSyntaxError(RuntimeError):
 
 
 def lint_paths(paths, *, read=lambda path: Path(path).read_bytes(), mood_types=None):
+    _lint_paths(paths, read=read, mood_types=mood_types)
+
+
+def _lint_paths(paths, *, read, mood_types, read_baseline=None):
     errors = []
     luajit = None
+    moods = None
+    status = "NOT VERIFIED：" if read_baseline is not None else ""
     for path in paths:
         if not path.endswith(SUFFIX):
             continue
@@ -48,9 +61,23 @@ def lint_paths(paths, *, read=lambda path: Path(path).read_bytes(), mood_types=N
             errors.append(f"{path}:{detail}" if separator else f"{path}: {diagnostic}")
             continue
         try:
-            entries = load_localization(source, mood_types=mood_types)
+            if moods is None:
+                moods = resolve_mood_types(mood_types)
+            entries = load_localization(source, mood_types=moods, allow_invalid_tw=read_baseline is not None)
             for diagnostic in dynamic_diagnostics(entries):
-                print(f"{path}: {diagnostic}", file=sys.stderr)
+                print(f"{path}: {status}{diagnostic}", file=sys.stderr)
+            if read_baseline is None:
+                continue
+            before = read_baseline(path)
+            old = load_localization(before, mood_types=moods) if before is not None else {}
+            coverage_errors, unverified = translation_coverage(old, entries)
+            errors.extend(f"{path}: {error}" for error in coverage_errors)
+            for diagnostic in unverified:
+                print(f"{path}: {status}{diagnostic}", file=sys.stderr)
+            if before is not None:
+                deleted = compare_localizations(old, entries, old_source=before, new_source=source)
+                for key in deleted:
+                    print(f"{path}: 已刪除本地化 key：{key}")
         except LocalizationValidationError as error:
             errors.append(f"{path}: {error}")
     if errors:
@@ -63,25 +90,18 @@ def lint_changes(git, base, head=None, *, mood_types=None):
     names = git("diff", "--name-only", "--no-renames", "--diff-filter=d", "-z",
                 *revisions, "--", MOD_PATHSPEC)
     paths = list(filter(None, names.split("\0")))
-    read = lambda path: git("cat-file", "blob", f"{head or ''}:{path}", raw=True)
-    options = {"mood_types": mood_types} if mood_types is not None else {}
-    lint_paths(paths, read=read, **options)
     if not paths:
         return
     # 與三點 diff 使用同一基準；index 模式沿用呼叫端傳入的 tree/commit。
     baseline = git("merge-base", base, head).strip() if head else base
     existing = set(filter(None, git("ls-tree", "-r", "--name-only", "-z", baseline,
                                    "--", "Warhammer 40,000 DARKTIDE/mods/").split("\0")))
-    errors = []
-    for path in paths:
-        if path not in existing:
-            continue
-        try:
-            deleted = validate_survival(git("cat-file", "blob", f"{baseline}:{path}", raw=True), read(path),
-                                        **options)
-            for key in deleted:
-                print(f"{path}: 已刪除本地化 key：{key}")
-        except LocalizationValidationError as error:
-            errors.append(f"{path}: {error}")
-    if errors:
-        raise LocalizationSyntaxError("\n".join(errors))
+
+    def read(path):
+        return git("cat-file", "blob", f"{head or ''}:{path}", raw=True)
+
+    def read_baseline(path):
+        if path in existing:
+            return git("cat-file", "blob", f"{baseline}:{path}", raw=True)
+
+    _lint_paths(paths, read=read, mood_types=mood_types, read_baseline=read_baseline)

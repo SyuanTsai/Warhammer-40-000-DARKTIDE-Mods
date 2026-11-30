@@ -167,18 +167,19 @@ local function flatten(t, path, positional_only, ancestors, depth)
     assert(nodes <= 100000, '表格數量超出限制')
     assert(depth < 40 and not ancestors[t], '循環表格或巢狀深度超出限制：' .. path)
     ancestors[t] = true
-    assert(rawget(t, 'zh-tw') == nil or type(t['zh-tw']) == 'string' or provenance(t['zh-tw']),
-           path .. ' 欄位 ["zh-tw"] 必須是字串')
     local leaf = false
     for k, v in pairs(t) do
-        if type(v) ~= 'table' or provenance(v) then leaf = true end
+        if k == 'zh-tw' or type(v) ~= 'table' or provenance(v) then leaf = true end
     end
     if (not positional_only and (leaf or next(t) == nil))
         or (positional_only and (rawget(t, 'zh-tw') ~= nil or
             type(t[1]) == 'string')) then
         emit(path, '', '')
         for k, v in pairs(t) do
-            if type(v) ~= 'table' or provenance(v) then
+            -- 繁中欄位的型別交由 Python 檢查，以便彙整同檔案的錯誤。
+            if k == 'zh-tw' then
+                emit(path, component(k), v)
+            elseif type(v) ~= 'table' or provenance(v) then
                 assert(type(v) == 'string' or type(v) == 'number' or type(v) == 'boolean' or provenance(v),
                        '不支援的欄位型別：' .. path .. component(k))
                 emit(path, component(k), v)
@@ -186,7 +187,7 @@ local function flatten(t, path, positional_only, ancestors, depth)
         end
     end
     for k, v in pairs(t) do
-        if type(v) == 'table' and not proxy_sources[v] then
+        if k ~= 'zh-tw' and type(v) == 'table' and not proxy_sources[v] then
             flatten(v, path .. component(k), positional_only, ancestors, depth + 1)
         end
     end

@@ -17,7 +17,7 @@ from scripts.localization_lint.runtime import (
 
 
 MOODS = ("corruption", "critical_health")
-SOURCE = Path(__file__).with_name("fixtures").joinpath("survival_moods.lua").read_bytes()
+SOURCE = Path(__file__).with_name("fixtures").joinpath("survival_moods.lua").read_bytes().replace(b"\r\n", b"\n")
 
 
 class ControlledLoadTests(unittest.TestCase):
@@ -107,7 +107,7 @@ class ControlledLoadTests(unittest.TestCase):
         path = "My Mod/example_localization.lua"
         before = b'return { title = { en = "Title", ["zh-tw"] = "TW" } }'
         after = b'return { title = { en = "Title" } }'
-        git = Mock(side_effect=[path + "\0", after, "ancestor", path + "\0", before, after])
+        git = Mock(side_effect=[path + "\0", "ancestor", path + "\0", after, before])
         stderr = io.StringIO()
         with patch("scripts.localization_lint.__main__.git", git), contextlib.redirect_stderr(stderr):
             self.assertEqual(main(["--diff", "base", "head"]), 1)
