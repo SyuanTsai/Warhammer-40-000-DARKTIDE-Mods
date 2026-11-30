@@ -7,7 +7,7 @@ from html import escape
 
 from .loc_layout import decode_lua_string
 
-SKILL_SHA = "b955d06cabfa51e26f0951d2302ba7d343fb7023"
+SKILL_SHA = "c04621f60d16ad61c817c23d5bc734dab10c6c0e"
 TERM_REVIEW_HEADING = "## 待審查術語"
 _TERM_REVIEW_COLUMNS = ("| 鍵值 | 英文原文 | 標記詞彙 | 採用譯文 |", "| --- | --- | --- | --- |")
 _TEXT_REVIEW_COLUMNS = ("| 鍵值 | 英文原文 | 原因 | 實際採用值 | 待確認詞 |", "| --- | --- | --- | --- | --- |")
