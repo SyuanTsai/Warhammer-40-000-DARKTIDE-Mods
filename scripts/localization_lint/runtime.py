@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import unicodedata
 import warnings
 
 from scripts import test_env
@@ -23,6 +24,7 @@ class LocalizationEntries(dict):
     def __init__(self, mood_types):
         super().__init__()
         self.mood_types = frozenset(mood_types)
+        self.unverified_calls = []
 
 
 # 固定輸入使 OLD 與候選可重現；遊戲新增 mood 時可由呼叫端注入完整清單。
@@ -38,6 +40,23 @@ cryptic_grenade_ability_force_field syringe_ability syringe_power syringe_speed 
 story_echo spillway_nurgle_transition""".split())
 TW = '["zh-tw"]'
 EN = '["en"]'
+POSITIONAL_EN = "[1]"
+MISSING = (None, "")
+INVISIBLE_CATEGORIES = {"Cf", "Cc", "Cn", "Zs", "Zl", "Zp", "Mn"}
+# Unicode 17.0 DerivedCoreProperties.txt 的 Default_Ignorable_Code_Point，另含點字空白。
+INVISIBLE_FORMAT = re.compile(
+    r"[\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180b-\u180f"
+    r"\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f"
+    r"\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
+    r"\U000e0000-\U000e0fff]"
+)
+STYLE_MARKUP = re.compile(r"\{#[A-Za-z_][A-Za-z_0-9]*(?:\([^{}]*\))?\}")
+LOCALIZE_TOKEN = re.compile(r"<localize:([^<>\s]+)>")
+FORMAT_TOKEN = re.compile(
+    r"%%|%[-+ #0]*[0-9]*(?:\.[0-9]+)?[cdiouxXeEfgGaAqs]"
+    r"|\{(?:[A-Za-z_][A-Za-z_0-9]*|[0-9]+)\}"
+    rf"|{STYLE_MARKUP.pattern}|{LOCALIZE_TOKEN.pattern}"
+)
 
 
 def luajit_command():
@@ -62,13 +81,15 @@ def resolve_mood_types(mood_types=None):
 
 
 def dynamic_diagnostics(entries):
+    for call in getattr(entries, "unverified_calls", ()):
+        yield f"無法驗證呼叫對詞條表的影響：{call}"
     for key, fields in sorted(entries.items()):
         for field, (kind, value) in sorted(fields.items()):
             if kind == "proxy":
                 yield f"{key} 欄位 {field}：動態內容無法驗證；來源：{value}"
 
 
-def load_localization(source, *, mood_types=None):
+def load_localization(source, *, mood_types=None, allow_invalid_tw=False):
     """以獨立行程執行白名單環境，回傳 key → 欄位 → (型別, 值)。"""
     executable = luajit_command()
     if len(source) > 4_000_000:
@@ -88,15 +109,91 @@ def load_localization(source, *, mood_types=None):
         for row in result.stdout.decode("ascii").splitlines():
             path, field, kind, value = row.split("\t")
             path, field, value = (bytes.fromhex(part).decode("utf-8") for part in (path, field, value))
+            if kind == "unverified_call":
+                entries.unverified_calls.append(value)
+                continue
             entry = entries.setdefault(path, {})
             if field:
                 entry[field] = (kind, value)
     except (ValueError, UnicodeError) as error:
         raise LocalizationValidationError("LuaJIT 攤平結果無效") from error
-    for key, fields in entries.items():
-        if TW in fields and fields[TW][0] not in ("string", "proxy"):
-            raise LocalizationValidationError(f"{key} 欄位 {TW} 必須是字串")
+    if not allow_invalid_tw:
+        for key, fields in entries.items():
+            error = _translation_type_error(key, fields)
+            if error:
+                raise LocalizationValidationError(error)
     return entries
+
+
+def _translation_type_error(key, fields):
+    if TW in fields and fields[TW][0] not in ("string", "proxy"):
+        return f"{key} 欄位 {TW} 必須是字串"
+
+
+def _has_visible_text(text):
+    return any(unicodedata.category(char) not in INVISIBLE_CATEGORIES and not INVISIBLE_FORMAT.fullmatch(char)
+               for char in STYLE_MARKUP.sub("", text))
+
+
+def _copy_comparison_text(text):
+    return "".join(
+        char for char in INVISIBLE_FORMAT.sub("", text)
+        if char.isspace() or unicodedata.category(char) not in {"Cf", "Cc"}
+    ).strip()
+
+
+def returned_entries(entries):
+    return {key: fields for key, fields in entries.items() if key == "return" or key.startswith("return[")}
+
+
+def translation_coverage(old, new, *, english_ok=()):
+    """回傳候選版本的繁中錯誤與覆蓋率診斷。"""
+    errors, diagnostics = [], []
+    for key, fields in sorted(new.items()):
+        type_error = _translation_type_error(key, fields)
+        if type_error:
+            errors.append(type_error)
+            continue
+        is_new = key not in old
+        previous = old.get(key, {})
+        field = EN if EN in fields else POSITIONAL_EN
+        old_field = EN if EN in previous else POSITIONAL_EN
+        kind, value = fields.get(field, MISSING)
+        old_kind, old_value = previous.get(old_field, MISSING)
+        value = value.strip()
+        needs_coverage = (kind == "string" and bool(value)
+                          and (old_kind != "string" or value != old_value.strip()))
+        tw = fields.get(TW, MISSING)
+        tw_kind, translation = tw
+        if (tw_kind == "string" and (tw != previous.get(TW) or (needs_coverage and old_kind != "proxy"))
+                and not _has_visible_text(translation)):
+            errors.append(f"{key} 欄位 {TW}：繁中翻譯為空白")
+            continue
+        if not needs_coverage:
+            if is_new and kind == "proxy" and tw_kind is None:
+                errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
+            elif is_new and kind != "proxy" and (fields or key != "return"):
+                diagnostics.append(f"NOT CHECKED：{key}：缺少非空的英文文字")
+            continue
+        if old_kind == "proxy":
+            diagnostics.append(f"NOT VERIFIED：{key} 舊版欄位 {old_field}：動態內容無法比對；來源：{old_value}")
+            continue
+        game_key = LOCALIZE_TOKEN.fullmatch(value)
+        if tw_kind is None and game_key:
+            diagnostics.append(f"NOT VERIFIED：{key}：由遊戲解析詞條 {game_key[1]}，無法驗證繁中")
+            continue
+        # 第三欄起的存續保護不指定語系，繁中覆蓋率須有具名欄位。
+        if field == POSITIONAL_EN and TW not in fields:
+            errors.append(f"{key}：無法判定繁中欄位（位置式）")
+            continue
+        if tw_kind is None:
+            errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
+        elif tw_kind == "string" and key not in english_ok:
+            english = _copy_comparison_text(value)
+            if (_copy_comparison_text(translation) == english
+                    and re.search(r"[A-Za-z]", FORMAT_TOKEN.sub("", english))):
+                errors.append(f"{key} 欄位 {TW}：繁中與英文完全相同")
+    return errors, diagnostics
 
 
 def _protected(fields):
