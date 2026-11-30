@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import unicodedata
 import warnings
 
 from scripts import test_env
@@ -38,6 +39,15 @@ cryptic_grenade_ability_force_field syringe_ability syringe_power syringe_speed 
 story_echo spillway_nurgle_transition""".split())
 TW = '["zh-tw"]'
 EN = '["en"]'
+POSITIONAL_EN = "[1]"
+MISSING = (None, "")
+INVISIBLE_CATEGORIES = {"Cf", "Cc", "Zs", "Zl", "Zp", "Mn"}
+INVISIBLE_FILLERS = {"\u2800", "\u3164"}
+FORMAT_TOKEN = re.compile(
+    r"%%|%[-+ #0]*[0-9]*(?:\.[0-9]+)?[cdiouxXeEfgGaAqs]"
+    r"|\{(?:[A-Za-z_][A-Za-z_0-9]*|[0-9]+)\}"
+    r"|\{#[A-Za-z_][A-Za-z_0-9]*(?:\([^{}]*\))?\}"
+)
 
 
 def luajit_command():
@@ -106,35 +116,54 @@ def _translation_type_error(key, fields):
         return f"{key} 欄位 {TW} 必須是字串"
 
 
-def translation_coverage(old, new):
-    """回傳候選版本的繁中錯誤與無法比對的舊版英文。"""
-    errors, unverified = [], []
-    missing = (None, "")
+def _has_visible_text(text):
+    return any(char not in INVISIBLE_FILLERS and unicodedata.category(char) not in INVISIBLE_CATEGORIES
+               for char in text)
+
+
+def translation_coverage(old, new, *, english_ok=()):
+    """回傳候選版本的繁中錯誤與覆蓋率診斷。"""
+    errors, diagnostics = [], []
     for key, fields in sorted(new.items()):
+        is_new = key not in old
+        previous = old.get(key, {})
+        field = EN if EN in fields else POSITIONAL_EN
+        old_field = EN if EN in previous else POSITIONAL_EN
+        kind, value = fields.get(field, MISSING)
+        old_kind, old_value = previous.get(old_field, MISSING)
+        value = value.strip()
+        if is_new and kind != "proxy" and (kind != "string" or not value):
+            if fields or key != "return":
+                diagnostics.append(f"NOT CHECKED：{key}：缺少非空的英文文字")
+            continue
         type_error = _translation_type_error(key, fields)
         if type_error:
             errors.append(type_error)
             continue
-        previous = old.get(key, {})
-        # 有具名繁中欄位才以 [1] 為備用英文欄位，避免誤判一般 Lua 陣列。
-        fallback = "[1]" if TW in fields or TW in previous else EN
-        english = fields.get(EN, fields.get(fallback, missing))
-        before = previous.get(EN, previous.get(fallback, missing))
-        kind, value = english
-        if kind != "string" or not value.strip() or english == before:
-            continue
-        if before[0] == "proxy":
-            field = EN if EN in previous else fallback
-            unverified.append(f"{key} 舊版欄位 {field}：動態內容無法比對；來源：{before[1]}")
-            continue
-        kind, translation = fields.get(TW, missing)
-        if kind is None:
-            errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
-        elif kind == "string" and not translation.strip():
+        needs_coverage = (kind == "string" and bool(value)
+                          and (old_kind != "string" or value != old_value.strip()))
+        tw = fields.get(TW, MISSING)
+        tw_kind, translation = tw
+        if (tw_kind == "string" and (tw != previous.get(TW) or (needs_coverage and old_kind != "proxy"))
+                and not _has_visible_text(translation)):
             errors.append(f"{key} 欄位 {TW}：繁中翻譯為空白")
-        elif kind == "string" and translation == value and re.search(r"[A-Za-z]", value):
+            continue
+        if not needs_coverage:
+            continue
+        if old_kind == "proxy":
+            diagnostics.append(f"NOT VERIFIED：{key} 舊版欄位 {old_field}：動態內容無法比對；來源：{old_value}")
+            continue
+        # 第三欄起的存續保護不指定語系，繁中覆蓋率須有具名欄位。
+        if field == POSITIONAL_EN and TW not in fields:
+            if is_new:
+                errors.append(f"{key}：無法判定繁中欄位（位置式）")
+            continue
+        if tw_kind is None:
+            errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
+        elif (tw_kind == "string" and key not in english_ok and translation.strip() == value
+              and re.search(r"[A-Za-z]", FORMAT_TOKEN.sub("", value))):
             errors.append(f"{key} 欄位 {TW}：繁中與英文完全相同")
-    return errors, unverified
+    return errors, diagnostics
 
 
 def _protected(fields):

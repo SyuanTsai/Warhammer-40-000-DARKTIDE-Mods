@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'Warhammer 40,000 DARKTIDE/mods/**/*_localization.lua'
+      - 'scripts/localization_lint/english_ok.json'
 
 permissions:
   contents: read

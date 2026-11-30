@@ -39,15 +39,16 @@ class LocalizationLintTests(unittest.TestCase):
     # Purpose: 完整傳遞路徑至檢查器。
     def test_UnitT03_reads_nul_separated_paths(self):
         # Given
-        path = "My Mod/example_localization.lua"
-        git = Mock(side_effect=[path + "\0", "merge-base", "", b"return {}"])
+        path = "Warhammer 40,000 DARKTIDE/mods/My Mod/example_localization.lua"
+        git = Mock(side_effect=[f"A\0{path}\0", path + "\0", "merge-base", b"return {}"])
         with patch("scripts.localization_lint._lint_paths") as lint:
             # When
             lint_changes(git, "base", "head")
             paths, = lint.call_args.args
-            content = lint.call_args.kwargs["read"](paths[0])
+            content = lint.call_args.kwargs["read"](next(iter(paths)))
         # Then
-        lint.assert_called_once_with([path], read=ANY, mood_types=None, read_baseline=ANY)
+        self.assertEqual(list(paths), [path])
+        lint.assert_called_once_with(paths, read=ANY, mood_types=None, read_baseline=ANY, english_ok={})
         self.assertEqual(content, b"return {}")
         self.assertIn("base...head", git.call_args_list[0].args)
         git.assert_called_with("cat-file", "blob", f"head:{path}", raw=True)
@@ -75,7 +76,7 @@ class LocalizationLintTests(unittest.TestCase):
             # When
             lint_changes(tracked, base)
             # Then
-            self.assertEqual(tracked.call_count, 1)
+            self.assertTrue(all(call.args[0] != "cat-file" for call in tracked.call_args_list))
 
 
 class LuaParserTests(unittest.TestCase):

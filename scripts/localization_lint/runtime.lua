@@ -150,7 +150,9 @@ local function hex(s)
 end
 local function emit(path, key, value)
     local origin = provenance(value)
-    local line = hex(path) .. '\t' .. hex(key) .. '\t' .. (origin and 'proxy' or type(value)) .. '\t' .. hex(origin or value)
+    local kind = origin and 'proxy' or type(value)
+    local text = origin or (kind == 'table' and '' or value)
+    local line = hex(path) .. '\t' .. hex(key) .. '\t' .. kind .. '\t' .. hex(text)
     total = total + #line
     assert(total <= 16000000, '攤平結果超出限制')
     lines[#lines + 1] = line
@@ -167,7 +169,10 @@ local function flatten(t, path, positional_only, ancestors, depth)
     assert(nodes <= 100000, '表格數量超出限制')
     assert(depth < 40 and not ancestors[t], '循環表格或巢狀深度超出限制：' .. path)
     ancestors[t] = true
-    local leaf = false
+    -- 回傳的詞條可含型別不符的英文表格；最外層 en 也可能是詞條名稱。
+    local en = rawget(t, 'en')
+    local english_table = not positional_only and depth > 0 and type(en) == 'table' and not provenance(en)
+    local leaf = english_table
     for k, v in pairs(t) do
         if k == 'zh-tw' or type(v) ~= 'table' or provenance(v) then leaf = true end
     end
@@ -176,8 +181,8 @@ local function flatten(t, path, positional_only, ancestors, depth)
             type(t[1]) == 'string')) then
         emit(path, '', '')
         for k, v in pairs(t) do
-            -- 繁中欄位的型別交由 Python 檢查，以便彙整同檔案的錯誤。
-            if k == 'zh-tw' then
+            -- 語系欄位的型別交由 Python 分類，以便彙整同檔案的診斷。
+            if k == 'zh-tw' or (k == 'en' and english_table) then
                 emit(path, component(k), v)
             elseif type(v) ~= 'table' or provenance(v) then
                 assert(type(v) == 'string' or type(v) == 'number' or type(v) == 'boolean' or provenance(v),
@@ -187,7 +192,7 @@ local function flatten(t, path, positional_only, ancestors, depth)
         end
     end
     for k, v in pairs(t) do
-        if k ~= 'zh-tw' and type(v) == 'table' and not proxy_sources[v] then
+        if k ~= 'zh-tw' and not (k == 'en' and english_table) and type(v) == 'table' and not proxy_sources[v] then
             flatten(v, path .. component(k), positional_only, ancestors, depth + 1)
         end
     end
