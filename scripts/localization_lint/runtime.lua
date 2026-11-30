@@ -12,7 +12,41 @@ end
 -- Provenance is kept outside sandbox tables. String markers survive tostring and
 -- concatenation; the wire format exports the source, never a guessed game value.
 local proxy_sources, proxy_cache, marker_sources = {}, {}, {}
-local global_entries, unverified_calls = {}, {}
+local global_entries, unverified_calls, proxy_iterations = {}, {}, {}
+local function site_line()
+    local level = 2
+    while true do
+        local frame = debug.getinfo(level, 'Sl')
+        if not frame then return -1 end
+        if frame.source == '=stdin' then return frame.currentline end
+        level = level + 1
+    end
+end
+
+local function record_site(sites, name, line)
+    if not sites[name] then sites[name] = {} end
+    sites[name][line] = true
+end
+
+local function empty_iterator() end
+local function safe_pairs(t)
+    local origin = proxy_sources[t]
+    if not origin then return pairs(t) end
+    record_site(proxy_iterations, 'pairs(' .. origin .. ')', site_line())
+    return empty_iterator, t, nil
+end
+local function safe_ipairs(t)
+    local origin = proxy_sources[t]
+    if not origin then return ipairs(t) end
+    record_site(proxy_iterations, 'ipairs(' .. origin .. ')', site_line())
+    return empty_iterator, t, 0
+end
+local function safe_next(t, key)
+    local origin = proxy_sources[t]
+    if not origin then return next(t, key) end
+    record_site(proxy_iterations, 'next(' .. origin .. ')', site_line())
+    return nil
+end
 local function provenance(value)
     if type(value) == 'table' then return proxy_sources[value] end
     if type(value) == 'string' then
@@ -35,10 +69,9 @@ local function contains_localization(value, seen)
     return false
 end
 local function check_call(name, ...)
-    if unverified_calls[name] then return end
     for i = 1, select('#', ...) do
         if contains_localization(select(i, ...), {}) then
-            unverified_calls[name] = true
+            record_site(unverified_calls, name, site_line())
             return
         end
     end
@@ -145,7 +178,7 @@ safe_string.rep = function(value, count)
     return string.rep(value, count)
 end
 local env = {
-    assert = assert, error = error, ipairs = ipairs, pairs = pairs, next = next, pcall = pcall,
+    assert = assert, error = error, ipairs = safe_ipairs, pairs = safe_pairs, next = safe_next, pcall = pcall,
     tonumber = tonumber, tostring = tostring, type = type, select = select,
     unpack = unpack, math = safe_math, string = safe_string, table = safe_table,
     Localize = localize,
@@ -179,7 +212,7 @@ local env = {
                 if type(entries) == 'table' and not proxy_sources[entries] then
                     merge(global_entries, entries)
                 else
-                    unverified_calls[origin .. '.add_global_localize_strings'] = true
+                    record_site(unverified_calls, origin .. '.add_global_localize_strings', site_line())
                 end
             end
         end
@@ -290,8 +323,11 @@ for name, value in pairs(locals) do
 end
 flatten(result, 'return', false, {}, 0)
 if next(global_entries) then flatten(global_entries, 'return[global]', false, {}, 0) end
-local calls = {}
-for name in pairs(unverified_calls) do calls[#calls + 1] = name end
-table.sort(calls)
-for _, name in ipairs(calls) do emit('', '', name, 'unverified_call') end
+local function emit_sites(kind, sites)
+    for name, locations in pairs(sites) do
+        for line in pairs(locations) do emit('', line, name, kind) end
+    end
+end
+emit_sites('unverified_call', unverified_calls)
+emit_sites('proxy_iteration', proxy_iterations)
 io.stdout:write(table.concat(lines, '\n'))

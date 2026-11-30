@@ -11,7 +11,8 @@ from functools import cache
 from pathlib import Path, PurePosixPath
 
 from scripts.test_env import resolve_luajit
-from .runtime import (LocalizationValidationError, compare_localizations, dynamic_diagnostics,
+from .report import Unverified, lint_reporting
+from .runtime import (TW, LocalizationValidationError, compare_survival, dynamic_diagnostics,
                       load_localization, resolve_mood_types, returned_entries, translation_coverage)
 
 SUFFIX = "_localization.lua"
@@ -34,16 +35,17 @@ class LocalizationSyntaxError(RuntimeError):
     pass
 
 
-def lint_paths(paths, *, read=lambda path: Path(path).read_bytes(), mood_types=None):
-    _lint_paths(paths, read=read, mood_types=mood_types)
+def lint_paths(paths, *, read=lambda path: Path(path).read_bytes(), mood_types=None, report=None):
+    with lint_reporting(report) as report:
+        _lint_paths(paths, read=read, mood_types=mood_types, report=report)
 
 
-def _lint_paths(paths, *, read, mood_types, read_baseline=None, english_ok=None):
+def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_ok=None):
     errors = []
     luajit = None
     moods = None
     english_ok = english_ok or {}
-    paths = tuple(paths)
+    paths = tuple(dict.fromkeys(paths))
     changed = set(paths)
     for path in (*paths, *sorted(english_ok.keys() - changed)):
         if not path.endswith(SUFFIX):
@@ -54,7 +56,11 @@ def _lint_paths(paths, *, read, mood_types, read_baseline=None, english_ok=None)
                 raise LocalizationSyntaxError(
                     "找不到 LuaJIT，請執行 python -m scripts.test_env 檢查"
                 )
-        source = read(path)
+        try:
+            source = read(path)
+        except (OSError, subprocess.CalledProcessError) as error:
+            errors.append(f"{path}: {error}")
+            continue
         try:
             result = subprocess.run([luajit, "-E", "-e", COMPILE_LUA], input=source,
                                     capture_output=True, timeout=10)
@@ -73,25 +79,53 @@ def _lint_paths(paths, *, read, mood_types, read_baseline=None, english_ok=None)
             allowed_keys = english_ok.get(path, frozenset())
             for key in sorted(allowed_keys - returned.keys()):
                 errors.append(f"{ENGLISH_OK_PATH}: {path} 找不到詞條 {key}")
-            if path not in changed:
+            compare = read_baseline is not None and path in changed
+            before, old = None, {}
+            if compare:
+                try:
+                    before = read_baseline(path)
+                    if before is not None:
+                        old = load_localization(before, mood_types=moods)
+                except (LocalizationValidationError, OSError, subprocess.CalledProcessError) as error:
+                    errors.append(f"{path}: {error}")
+                    old = None
+            for item, dynamic_changed in dynamic_diagnostics(entries, source, old, before or b""):
+                failure = report.record_unverified(
+                    path, item, changed=path in changed and old is not None and dynamic_changed,
+                )
+                if failure:
+                    errors.append(failure)
+            if not compare:
+                report.verified += sum(fields.get(TW, (None,))[0] == "string" for fields in entries.values())
                 continue
-            for diagnostic in dynamic_diagnostics(entries):
-                print(f"{path}: NOT VERIFIED：{diagnostic}", file=sys.stderr)
-            if read_baseline is None:
+            if old is None:
                 continue
-            before = read_baseline(path)
-            old = load_localization(before, mood_types=moods) if before is not None else {}
-            coverage_errors, diagnostics = translation_coverage(old, returned, english_ok=allowed_keys)
+            verified = set()
+            survival_errors, deleted = [], []
+            if before is not None:
+                survival_errors, deleted = compare_survival(old, entries, old_source=before, new_source=source,
+                                                            verified=verified)
+            coverage_errors, diagnostics = translation_coverage(old, returned, english_ok=allowed_keys,
+                                                                verified=verified)
+            report.verified += len(verified)
             errors.extend(f"{path}: {error}" for error in coverage_errors)
             for diagnostic in diagnostics:
-                print(f"{path}: {diagnostic}", file=sys.stderr)
-            if before is not None:
-                deleted = compare_localizations(old, entries, old_source=before, new_source=source)
+                if isinstance(diagnostic, Unverified):
+                    failure = report.record_unverified(path, diagnostic, changed=True)
+                    if failure:
+                        errors.append(failure)
+                else:
+                    print(f"{path}: {diagnostic}", file=sys.stderr)
+            if survival_errors:
+                first, *remaining = survival_errors
+                errors.extend([f"{path}: OLD 繁中存續檢查失敗：\n{first}", *remaining])
+            else:
                 for key in deleted:
                     print(f"{path}: 已刪除本地化 key：{key}")
         except LocalizationValidationError as error:
             errors.append(f"{path}: {error}")
     if errors:
+        report.failed += len(errors)
         raise LocalizationSyntaxError("\n".join(errors))
 
 
@@ -203,8 +237,13 @@ def _read_english_ok(read, tracked):
     return {path: frozenset(keys) for path, keys in entries.items()}
 
 
-def lint_changes(git, base, head=None, *, mood_types=None):
+def lint_changes(git, base, head=None, *, mood_types=None, report=None):
     """比對 PR 的 base...head，或比對 base 與待發布的 index。"""
+    with lint_reporting(report) as report:
+        _lint_changes(git, base, head, mood_types=mood_types, report=report)
+
+
+def _lint_changes(git, base, head, *, mood_types, report):
     revisions = (f"{base}...{head}",) if head else ("--cached", base)
     # 先讓 Git 配對改名，以涵蓋從 MOD 目錄外移入的 localization。
     changes = _git_path_records(git, "diff", "--no-relative", "--name-status", "-M20%", "-z", *revisions,
@@ -243,4 +282,5 @@ def lint_changes(git, base, head=None, *, mood_types=None):
         if source is not None:
             return read_old(source)
 
-    _lint_paths(paths, read=read, mood_types=mood_types, read_baseline=read_baseline, english_ok=english_ok)
+    _lint_paths(paths, read=read, mood_types=mood_types, read_baseline=read_baseline, english_ok=english_ok,
+                report=report)

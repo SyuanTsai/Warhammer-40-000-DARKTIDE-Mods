@@ -1,5 +1,6 @@
 """不依賴排版 parser 的 LuaJIT 繁中存續驗證。"""
 
+from collections import Counter
 import os
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ import unicodedata
 import warnings
 
 from scripts import test_env
+from .report import Unverified
 
 
 class LocalizationValidationError(ValueError):
@@ -24,7 +26,7 @@ class LocalizationEntries(dict):
     def __init__(self, mood_types):
         super().__init__()
         self.mood_types = frozenset(mood_types)
-        self.unverified_calls = []
+        self.unverified_sites = []
 
 
 # 固定輸入使 OLD 與候選可重現；遊戲新增 mood 時可由呼叫端注入完整清單。
@@ -80,13 +82,35 @@ def resolve_mood_types(mood_types=None):
     return tuple(dict.fromkeys(mood_types))
 
 
-def dynamic_diagnostics(entries):
-    for call in getattr(entries, "unverified_calls", ()):
-        yield f"無法驗證呼叫對詞條表的影響：{call}"
+def _site_identity(site, lines):
+    kind, name, line = site
+    text = lines[line - 1].strip() if 0 < line <= len(lines) else b""
+    return kind, name, text
+
+
+def dynamic_diagnostics(entries, source=b"", old=None, old_source=b""):
+    """列出候選的動態證據，以及相對基準是否有異動。"""
+    old = old if old is not None else {}
+    old_lines = old_source.splitlines()
+    old_sites = Counter(_site_identity(site, old_lines) for site in getattr(old, "unverified_sites", ()))
+    lines = source.splitlines()
+    for site in sorted(getattr(entries, "unverified_sites", ())):
+        kind, name, line = site
+        identity = _site_identity(site, lines)
+        changed = old_sites[identity] == 0
+        if not changed:
+            old_sites[identity] -= 1
+        if kind == "proxy_iteration":
+            origin = name.partition("(")[2][:-1]
+            reason = f"動態來源被迭代，產生的 key 無法列舉：{origin}"
+        else:
+            reason = f"無法驗證呼叫對詞條表的影響：{name}"
+        yield Unverified(f"第 {line} 行 {name}" if line > 0 else name, reason), changed
     for key, fields in sorted(entries.items()):
+        changed = fields != old.get(key)
         for field, (kind, value) in sorted(fields.items()):
             if kind == "proxy":
-                yield f"{key} 欄位 {field}：動態內容無法驗證；來源：{value}"
+                yield Unverified(f"{key} 欄位 {field}", f"動態內容無法驗證；來源：{value}"), changed
 
 
 def load_localization(source, *, mood_types=None, allow_invalid_tw=False):
@@ -109,8 +133,8 @@ def load_localization(source, *, mood_types=None, allow_invalid_tw=False):
         for row in result.stdout.decode("ascii").splitlines():
             path, field, kind, value = row.split("\t")
             path, field, value = (bytes.fromhex(part).decode("utf-8") for part in (path, field, value))
-            if kind == "unverified_call":
-                entries.unverified_calls.append(value)
+            if kind in ("unverified_call", "proxy_iteration"):
+                entries.unverified_sites.append((kind, value, int(field)))
                 continue
             entry = entries.setdefault(path, {})
             if field:
@@ -146,13 +170,15 @@ def returned_entries(entries):
     return {key: fields for key, fields in entries.items() if key == "return" or key.startswith("return[")}
 
 
-def translation_coverage(old, new, *, english_ok=()):
+def translation_coverage(old, new, *, english_ok=(), verified=None):
     """回傳候選版本的繁中錯誤與覆蓋率診斷。"""
+    verified = verified if verified is not None else set()
     errors, diagnostics = [], []
     for key, fields in sorted(new.items()):
         type_error = _translation_type_error(key, fields)
         if type_error:
             errors.append(type_error)
+            verified.discard((key, TW))
             continue
         is_new = key not in old
         previous = old.get(key, {})
@@ -165,10 +191,12 @@ def translation_coverage(old, new, *, english_ok=()):
                           and (old_kind != "string" or value != old_value.strip()))
         tw = fields.get(TW, MISSING)
         tw_kind, translation = tw
-        if (tw_kind == "string" and (tw != previous.get(TW) or (needs_coverage and old_kind != "proxy"))
-                and not _has_visible_text(translation)):
-            errors.append(f"{key} 欄位 {TW}：繁中翻譯為空白")
-            continue
+        if tw_kind == "string" and (tw != previous.get(TW) or (needs_coverage and old_kind != "proxy")):
+            if not _has_visible_text(translation):
+                errors.append(f"{key} 欄位 {TW}：繁中翻譯為空白")
+                verified.discard((key, TW))
+                continue
+            verified.add((key, TW))
         if not needs_coverage:
             if is_new and kind == "proxy" and tw_kind is None:
                 errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
@@ -176,11 +204,11 @@ def translation_coverage(old, new, *, english_ok=()):
                 diagnostics.append(f"NOT CHECKED：{key}：缺少非空的英文文字")
             continue
         if old_kind == "proxy":
-            diagnostics.append(f"NOT VERIFIED：{key} 舊版欄位 {old_field}：動態內容無法比對；來源：{old_value}")
+            diagnostics.append(Unverified(f"{key} 舊版欄位 {old_field}", f"動態內容無法比對；來源：{old_value}"))
             continue
         game_key = LOCALIZE_TOKEN.fullmatch(value)
         if tw_kind is None and game_key:
-            diagnostics.append(f"NOT VERIFIED：{key}：由遊戲解析詞條 {game_key[1]}，無法驗證繁中")
+            diagnostics.append(Unverified(key, f"由遊戲解析詞條 {game_key[1]}，無法驗證繁中"))
             continue
         # 第三欄起的存續保護不指定語系，繁中覆蓋率須有具名欄位。
         if field == POSITIONAL_EN and TW not in fields:
@@ -193,6 +221,10 @@ def translation_coverage(old, new, *, english_ok=()):
             if (_copy_comparison_text(translation) == english
                     and re.search(r"[A-Za-z]", FORMAT_TOKEN.sub("", english))):
                 errors.append(f"{key} 欄位 {TW}：繁中與英文完全相同")
+                verified.discard((key, TW))
+                continue
+        if tw_kind == "string":
+            verified.add((key, field))
     return errors, diagnostics
 
 
@@ -203,7 +235,18 @@ def _protected(fields):
 
 
 def compare_localizations(old, new, *, old_source=b"", new_source=b""):
+    for label, entries in (("OLD", old), ("NEW", new)):
+        for item, _ in dynamic_diagnostics(entries):
+            warnings.warn(f"{label} {item.subject}：{item.reason}", DynamicLocalizationWarning, stacklevel=2)
+    errors, deleted = compare_survival(old, new, old_source=old_source, new_source=new_source)
+    if errors:
+        raise LocalizationValidationError("OLD 繁中存續檢查失敗：\n" + "\n".join(errors))
+    return deleted
+
+
+def compare_survival(old, new, *, old_source=b"", new_source=b"", verified=None):
     """英文改變可重新翻譯；靜態 key 刪除回報，仍存在的衍生資料不可漏譯。"""
+    verified = verified if verified is not None else set()
     errors, deleted = [], []
     # 相同動態產生式仍在時，漏掉其中一個實例不是上游刪除整個 key。
     prefix_pattern = rb'\[\s*[\"\']([^\"\']+)[\"\']\s*\.\.'
@@ -219,9 +262,6 @@ def compare_localizations(old, new, *, old_source=b"", new_source=b""):
         if old_keys != new_keys:
             errors.append(f"動態 key 清單改變（來源前綴 {prefix.decode('utf-8')}）："
                           f"移除 {sorted(old_keys - new_keys)}；新增 {sorted(new_keys - old_keys)}")
-    for label, entries in (("OLD", old), ("NEW", new)):
-        for diagnostic in dynamic_diagnostics(entries):
-            warnings.warn(f"{label} {diagnostic}", DynamicLocalizationWarning, stacklevel=2)
     for key, fields in sorted(old.items()):
         positions = _protected(fields)
         if key not in new:
@@ -260,9 +300,9 @@ def compare_localizations(old, new, *, old_source=b"", new_source=b""):
             if (position not in current or current[position][0] != "string"
                     or not current[position][1].strip()):
                 errors.append(f"{key} 欄位 {position}：繁中遺失／欄位數減少")
-    if errors:
-        raise LocalizationValidationError("OLD 繁中存續檢查失敗：\n" + "\n".join(errors))
-    return deleted
+            elif fields[position][0] != "proxy":
+                verified.add((key, position))
+    return errors, deleted
 
 
 def validate_survival(before, after, *, mood_types=None, old_mood_types=None, new_mood_types=None):

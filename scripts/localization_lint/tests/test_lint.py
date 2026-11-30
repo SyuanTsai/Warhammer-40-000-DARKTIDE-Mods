@@ -20,10 +20,13 @@ class LocalizationLintTests(unittest.TestCase):
     def test_UnitT01_empty_input_succeeds(self):
         # Given
         paths = []
+        stderr = io.StringIO()
         # When
-        status = main(paths)
+        with contextlib.redirect_stderr(stderr):
+            status = main(paths)
         # Then
         self.assertEqual(status, 0)
+        self.assertEqual(stderr.getvalue(), "存續驗證摘要：已驗證 0 個欄位；NOT VERIFIED 0 項；失敗 0 項\n")
 
     # Scenario: 輸入清單有其他 Lua 檔、文字檔與副檔名相近的檔案。
     # Purpose: 確認只讀取指定後綴的檔案。
@@ -49,7 +52,7 @@ class LocalizationLintTests(unittest.TestCase):
             content = lint.call_args.kwargs["read"](next(iter(paths)))
         # Then
         self.assertEqual(list(paths), [path])
-        lint.assert_called_once_with(paths, read=ANY, mood_types=None, read_baseline=ANY, english_ok={})
+        lint.assert_called_once_with(paths, read=ANY, mood_types=None, read_baseline=ANY, english_ok={}, report=ANY)
         self.assertEqual(content, b"return {}")
         self.assertIn("base...head", git.call_args_list[0].args)
         git.assert_called_with("cat-file", "blob", f"head:{path}", raw=True)
