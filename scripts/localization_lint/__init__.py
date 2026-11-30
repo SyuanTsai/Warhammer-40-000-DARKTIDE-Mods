@@ -40,7 +40,7 @@ def lint_paths(paths, *, read=lambda path: Path(path).read_bytes(), mood_types=N
         _lint_paths(paths, read=read, mood_types=mood_types, report=report)
 
 
-def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_ok=None):
+def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_ok=None, unchanged_renames=()):
     errors = []
     luajit = None
     moods = None
@@ -71,10 +71,14 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
             _, separator, detail = diagnostic.partition("stdin:")
             errors.append(f"{path}:{detail}" if separator else f"{path}: {diagnostic}")
             continue
+        check_dynamic = path in changed and path not in unchanged_renames
         try:
             if moods is None:
                 moods = resolve_mood_types(mood_types)
             entries = load_localization(source, mood_types=moods, allow_invalid_tw=read_baseline is not None)
+            if check_dynamic:
+                for item in dynamic_diagnostics(entries):
+                    report.record_unverified(path, item)
             returned = returned_entries(entries)
             allowed_keys = english_ok.get(path, frozenset())
             for key in sorted(allowed_keys - returned.keys()):
@@ -89,12 +93,6 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
                 except (LocalizationValidationError, OSError, subprocess.CalledProcessError) as error:
                     errors.append(f"{path}: {error}")
                     old = None
-            for item, dynamic_changed in dynamic_diagnostics(entries, source, old, before or b""):
-                failure = report.record_unverified(
-                    path, item, changed=path in changed and old is not None and dynamic_changed,
-                )
-                if failure:
-                    errors.append(failure)
             if not compare:
                 report.verified += sum(fields.get(TW, (None,))[0] == "string" for fields in entries.values())
                 continue
@@ -111,9 +109,8 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
             errors.extend(f"{path}: {error}" for error in coverage_errors)
             for diagnostic in diagnostics:
                 if isinstance(diagnostic, Unverified):
-                    failure = report.record_unverified(path, diagnostic, changed=True)
-                    if failure:
-                        errors.append(failure)
+                    if check_dynamic:
+                        report.record_unverified(path, diagnostic)
                 else:
                     print(f"{path}: {diagnostic}", file=sys.stderr)
             if survival_errors:
@@ -124,8 +121,12 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
                     print(f"{path}: 已刪除本地化 key：{key}")
         except LocalizationValidationError as error:
             errors.append(f"{path}: {error}")
+            if check_dynamic:
+                for item in error.unverified:
+                    report.record_unverified(path, item)
+    report.failed += len(errors)
+    errors.extend(report.strict_errors())
     if errors:
-        report.failed += len(errors)
         raise LocalizationSyntaxError("\n".join(errors))
 
 
@@ -147,11 +148,15 @@ def _git_path_records(git, *args):
 def _changed_localizations(names):
     paths = {}
     added, deleted = [], []
+    full_similarity_renames = set()
+    allowlist_changed = False
     records = iter(names.split(b"\0")[:-1])
     for status in records:
         path = source = next(records)
         if status.startswith((b"R", b"C")):
             path = next(records)
+        if path == ENGLISH_OK_BYTES or source == ENGLISH_OK_BYTES:
+            allowlist_changed = True
         if status == b"D":
             if path.endswith(SUFFIX_BYTES):
                 deleted.append(path.decode("utf-8", errors="surrogateescape"))
@@ -160,12 +165,14 @@ def _changed_localizations(names):
             name = path.decode("utf-8", errors="surrogateescape")
             if status == b"A":
                 added.append(name)
+            if status == b"R100" and source.startswith(MOD_ROOT_BYTES) and source.endswith(SUFFIX_BYTES):
+                full_similarity_renames.add(name)
             paths[name] = (
                 source.decode("utf-8", errors="surrogateescape")
                 if not status.startswith((b"A", b"C")) and source.endswith(SUFFIX_BYTES)
                 else None
             )
-    return paths, added, deleted
+    return paths, added, deleted, full_similarity_renames, allowlist_changed
 
 
 def _pair_renames(added, deleted, *, read, read_old, mood_types):
@@ -247,8 +254,8 @@ def _lint_changes(git, base, head, *, mood_types, report):
     revisions = (f"{base}...{head}",) if head else ("--cached", base)
     # 先讓 Git 配對改名，以涵蓋從 MOD 目錄外移入的 localization。
     changes = _git_path_records(git, "diff", "--no-relative", "--name-status", "-M20%", "-z", *revisions,
-                                "--", f":(top,glob)**/*{SUFFIX}")
-    paths, added, deleted = _changed_localizations(changes)
+                                "--", f":(top,glob)**/*{SUFFIX}", f":(top,literal){ENGLISH_OK_PATH}")
+    paths, added, deleted, full_similarity_renames, allowlist_changed = _changed_localizations(changes)
     snapshot = ("ls-tree", "-r", "--full-tree", "--name-only", "-z", head) if head else (
         "ls-files", "--cached", "--full-name", "-z"
     )
@@ -267,6 +274,8 @@ def _lint_changes(git, base, head, *, mood_types, report):
         return read_blob(head or "", path)
 
     english_ok = _read_english_ok(read, tracked)
+    if not allowlist_changed:
+        english_ok = {path: keys for path, keys in english_ok.items() if path in paths}
     if not paths and not english_ok:
         return
     # 與三點 diff 使用同一基準；index 模式沿用呼叫端傳入的 tree/commit。
@@ -282,5 +291,7 @@ def _lint_changes(git, base, head, *, mood_types, report):
         if source is not None:
             return read_old(source)
 
+    # Git 也可能把行序變動標成 R100，純改名須比對 blob 內容。
+    unchanged_renames = {path for path in full_similarity_renames if read(path) == read_baseline(path)}
     _lint_paths(paths, read=read, mood_types=mood_types, read_baseline=read_baseline, english_ok=english_ok,
-                report=report)
+                report=report, unchanged_renames=unchanged_renames)

@@ -1,6 +1,5 @@
 """不依賴排版 parser 的 LuaJIT 繁中存續驗證。"""
 
-from collections import Counter
 import os
 from pathlib import Path
 import re
@@ -15,6 +14,10 @@ from .report import Unverified
 class LocalizationValidationError(ValueError):
     """語法、受控載入或繁中存續無法驗證；呼叫端必須停止發布。"""
 
+    def __init__(self, message, *, unverified=()):
+        super().__init__(message)
+        self.unverified = unverified
+
 
 class DynamicLocalizationWarning(UserWarning):
     """只有列出的動態欄位無法驗證；其他靜態欄位仍會檢查。"""
@@ -27,6 +30,7 @@ class LocalizationEntries(dict):
         super().__init__()
         self.mood_types = frozenset(mood_types)
         self.unverified_sites = []
+        self.unverified_keys = []
 
 
 # 固定輸入使 OLD 與候選可重現；遊戲新增 mood 時可由呼叫端注入完整清單。
@@ -82,35 +86,21 @@ def resolve_mood_types(mood_types=None):
     return tuple(dict.fromkeys(mood_types))
 
 
-def _site_identity(site, lines):
-    kind, name, line = site
-    text = lines[line - 1].strip() if 0 < line <= len(lines) else b""
-    return kind, name, text
-
-
-def dynamic_diagnostics(entries, source=b"", old=None, old_source=b""):
-    """列出候選的動態證據，以及相對基準是否有異動。"""
-    old = old if old is not None else {}
-    old_lines = old_source.splitlines()
-    old_sites = Counter(_site_identity(site, old_lines) for site in getattr(old, "unverified_sites", ()))
-    lines = source.splitlines()
-    for site in sorted(getattr(entries, "unverified_sites", ())):
-        kind, name, line = site
-        identity = _site_identity(site, lines)
-        changed = old_sites[identity] == 0
-        if not changed:
-            old_sites[identity] -= 1
+def dynamic_diagnostics(entries):
+    """列出載入時觀察到的動態來源。"""
+    for kind, name, line in sorted(getattr(entries, "unverified_sites", ())):
         if kind == "proxy_iteration":
             origin = name.partition("(")[2][:-1]
             reason = f"動態來源被迭代，產生的 key 無法列舉：{origin}"
         else:
             reason = f"無法驗證呼叫對詞條表的影響：{name}"
-        yield Unverified(f"第 {line} 行 {name}" if line > 0 else name, reason), changed
+        yield Unverified(f"第 {line} 行 {name}" if line > 0 else name, reason)
+    for key, origin in sorted(getattr(entries, "unverified_keys", ())):
+        yield Unverified(key, f"動態 key 無法驗證；來源：{origin}")
     for key, fields in sorted(entries.items()):
-        changed = fields != old.get(key)
         for field, (kind, value) in sorted(fields.items()):
             if kind == "proxy":
-                yield Unverified(f"{key} 欄位 {field}", f"動態內容無法驗證；來源：{value}"), changed
+                yield Unverified(f"{key} 欄位 {field}", f"動態內容無法驗證；來源：{value}")
 
 
 def load_localization(source, *, mood_types=None, allow_invalid_tw=False):
@@ -126,8 +116,6 @@ def load_localization(source, *, mood_types=None, allow_invalid_tw=False):
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise LocalizationValidationError(f"LuaJIT 受控載入失敗：{error}") from error
-    if result.returncode:
-        raise LocalizationValidationError(result.stderr.decode("utf-8", errors="replace").strip())
     entries = LocalizationEntries(mood_types)
     try:
         for row in result.stdout.decode("ascii").splitlines():
@@ -136,16 +124,24 @@ def load_localization(source, *, mood_types=None, allow_invalid_tw=False):
             if kind in ("unverified_call", "proxy_iteration"):
                 entries.unverified_sites.append((kind, value, int(field)))
                 continue
+            if kind == "proxy_key":
+                entries.unverified_keys.append((path, value))
+                continue
             entry = entries.setdefault(path, {})
             if field:
                 entry[field] = (kind, value)
     except (ValueError, UnicodeError) as error:
-        raise LocalizationValidationError("LuaJIT 攤平結果無效") from error
+        if not result.returncode:
+            raise LocalizationValidationError("LuaJIT 攤平結果無效",
+                                              unverified=tuple(dynamic_diagnostics(entries))) from error
+    if result.returncode:
+        raise LocalizationValidationError(result.stderr.decode("utf-8", errors="replace").strip(),
+                                          unverified=tuple(dynamic_diagnostics(entries)))
     if not allow_invalid_tw:
         for key, fields in entries.items():
             error = _translation_type_error(key, fields)
             if error:
-                raise LocalizationValidationError(error)
+                raise LocalizationValidationError(error, unverified=tuple(dynamic_diagnostics(entries)))
     return entries
 
 
@@ -236,7 +232,7 @@ def _protected(fields):
 
 def compare_localizations(old, new, *, old_source=b"", new_source=b""):
     for label, entries in (("OLD", old), ("NEW", new)):
-        for item, _ in dynamic_diagnostics(entries):
+        for item in dynamic_diagnostics(entries):
             warnings.warn(f"{label} {item.subject}：{item.reason}", DynamicLocalizationWarning, stacklevel=2)
     errors, deleted = compare_survival(old, new, old_source=old_source, new_source=new_source)
     if errors:

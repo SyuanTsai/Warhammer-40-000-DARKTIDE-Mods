@@ -19,7 +19,7 @@ def main(argv=None):
     parser.add_argument("paths", nargs="*")
     parser.add_argument("--diff", nargs=2, metavar=("BASE", "HEAD"))
     parser.add_argument("--mood-types", help="完整 mood 清單（逗號分隔）；優先於 SYP_MOOD_TYPES")
-    parser.add_argument("--strict-dynamic", action="store_true", help="新增或異動的未驗證項目使檢查失敗")
+    parser.add_argument("--strict-dynamic", action="store_true", help="變更檔案或明確指定檔案內的所有未驗證項目均視為失敗")
     args = parser.parse_args(argv)
     if args.diff and args.paths:
         parser.error("--diff 與檔案清單只能擇一")

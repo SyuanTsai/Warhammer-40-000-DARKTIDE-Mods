@@ -80,6 +80,60 @@ local settings=mod:io_dofile("settings")
 return {[settings.Enable]={en="Enable", ["zh-tw"]="TW"}}''')
         self.assertTrue(any("settings" in key and "Enable" in key for key in loaded))
 
+    # Scenario：詞條的 key 來自 proxy，英中欄位皆為靜態字串。
+    # Purpose：直接檢查也須列出動態 key，嚴格模式須計入這一項。
+    def test_InterT32_dynamic_key_is_unverified(self):
+        source = 'return {[Unknown.key] = {en="A", ["zh-tw"]="譯文"}}'.encode()
+        stderr = io.StringIO()
+        with patch("scripts.localization_lint.Path.read_bytes", return_value=source), \
+                contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(["--strict-dynamic", "example_localization.lua"]), 1)
+        self.assertIn("NOT VERIFIED 1 項；失敗 1 項", stderr.getvalue())
+        self.assertIn("return[proxy:global.Unknown.key]", stderr.getvalue())
+
+    # Scenario：table.merge 與 table.append 分別接收 proxy 作為來源或目標。
+    # Purpose：兩個參數位置的動態內容都須列入未驗證診斷。
+    def test_InterT34_table_helpers_report_proxy_arguments(self):
+        source = b'''table.merge({}, Unknown.merge_source)
+table.merge(Unknown.merge_target, {})
+table.append({}, Unknown.append_source)
+table.append(Unknown.append_target, {})
+return {}'''
+        stderr = io.StringIO()
+        with patch("scripts.localization_lint.Path.read_bytes", return_value=source), \
+                contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(["example_localization.lua"]), 0)
+        self.assertIn("NOT VERIFIED 4 項；失敗 0 項", stderr.getvalue())
+        for operation in ("merge", "append"):
+            for argument in ("source", "target"):
+                self.assertIn(f"table.{operation}(global.Unknown.{operation}_{argument})", stderr.getvalue())
+
+    # Scenario：一般表格在受控載入時執行 150000 次 next。
+    # Purpose：proxy 的分派開銷不應耗盡一般表格原有的指令預算。
+    def test_InterT36_native_next_fits_instruction_budget(self):
+        loaded = load_localization(b'''local t = {label = {en="A"}}
+for i = 1, 150000 do next(t) end
+return t''')
+        self.assertEqual(loaded['return["label"]']['["en"]'], ("string", "A"))
+        self.assertEqual(loaded.unverified_sites, [])
+
+    # Scenario：列舉 proxy 之後，執行期或回傳表的型別驗證失敗。
+    # Purpose：直接檔案模式仍須彙整失敗前已收集的 proxy 診斷。
+    def test_InterT38_direct_load_failure_retains_proxy_diagnostics(self):
+        for tail, error in (
+            ('error("測試中止")'.encode(), "測試中止"),
+            (b'return {broken = {en="A", ["zh-tw"]=false}}', "必須是字串"),
+        ):
+            source = b'local k = next(Unknown.rows)\n' + tail
+            stderr = io.StringIO()
+            with self.subTest(error=error), \
+                    patch("scripts.localization_lint.Path.read_bytes", return_value=source), \
+                    contextlib.redirect_stderr(stderr):
+                self.assertEqual(main(["example_localization.lua"]), 1)
+                self.assertIn(error, stderr.getvalue())
+                self.assertIn("NOT VERIFIED 1 項；失敗 1 項", stderr.getvalue())
+                self.assertIn("next(global.Unknown.rows)", stderr.getvalue())
+
     # Scenario: Environment, explicit arguments and the CLI supply complete moods.
     # Purpose: No hard-coded default silently discards newly introduced moods.
     def test_InterT40_moods_environment_argument_and_cli(self):

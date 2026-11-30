@@ -36,20 +36,24 @@ Git 的 NUL 分隔清單先以位元組篩選，其他檔案名稱的編碼不�
 `存續驗證摘要：已驗證 N 個欄位；NOT VERIFIED M 項；失敗 K 項`。
 「已驗證」計入通過靜態覆蓋率或存續檢查的欄位，同一欄位只計一次。直接傳入檔案路徑時，
 未提供 Git 基準，因此只計入通過載入型別檢查的靜態繁中欄位。「失敗」按錯誤項目計數。
+載入失敗時，摘要會保留中止前已收集的動態診斷。
 
-`NOT VERIFIED` 表示該項檢查已略過，繁中存續仍待確認。它涵蓋候選 proxy 欄位、
-受 proxy 影響而無法比對的舊英文、遊戲詞條回退、`pairs`、`ipairs` 或 `next` 讀取的 proxy 來源，
-以及無法驗證對詞條表有何影響的呼叫。逐項格式為 `NOT VERIFIED <路徑> <key 或來源>：<原因>`。
-明細最多列 50 項，超出時會列出總數與省略數。預設僅有 `NOT VERIFIED` 項目時仍以狀態碼 `0` 結束。
+`NOT VERIFIED` 表示該項檢查已略過，繁中存續仍待確認。它涵蓋候選 proxy 欄位和動態 key、
+受 proxy 影響而無法比對的舊英文、遊戲詞條回退，以及無法驗證對詞條表有何影響的呼叫，
+包括接收 proxy 參數的 `table.merge` 和 `table.append`。對 proxy 執行
+`pairs`、`ipairs` 或 `next` 時，原生迭代仍會讀取表中實際存放的資料。
+依 Lua 的規則，`ipairs` 從索引 `1` 開始，遇到缺項即停止。只有無法得知的動態資料會標記為未驗證。
+逐項格式為 `NOT VERIFIED <路徑> <key 或來源>：<原因>`。一般及嚴格模式的未驗證明細各列至多 50 項，
+超出時會列出總數與省略數。預設僅有 `NOT VERIFIED` 項目時仍以狀態碼 `0` 結束。
 
-GitHub Actions 中，最多 50 個未驗證項目會各發出一個標題為 `NOT VERIFIED` 的 warning annotation。
+GitHub Actions 中，最多 50 個未驗證項目會各發出一個標題為 `NOT VERIFIED` 的 warning annotation，
+內容包含 key 或呼叫位置。
 有設定 `GITHUB_STEP_SUMMARY` 時，三項計數也會附加到步驟摘要的 Markdown 表格。
 
-維護新詞條、調整動態產生器，或希望變更中的詞條都能驗證時，可使用
-`python -m scripts.localization_lint --diff BASE HEAD --strict-dynamic`，或設定
-`LOCALIZATION_LINT_STRICT_DYNAMIC=1`。嚴格模式對新增或異動的未驗證項目逐項報錯並以狀態碼 `1` 結束。
-未改動的既有動態詞條仍會列入摘要。Git 比對依攤平後的詞條欄位、proxy 來源，以及動態呼叫或迭代所在行
-辨識異動。直接傳入檔案路徑時，所有未驗證項目都視為新增。
+可使用 `python -m scripts.localization_lint --diff BASE HEAD --strict-dynamic`，或設定
+`LOCALIZATION_LINT_STRICT_DYNAMIC=1`。嚴格模式在 PR 比對和暫存區比對中，會將新增、修改或改名且修改的
+localization 內所有未驗證項目計為失敗，包含檔案只調整格式的情況。未變更的檔案及純改名不納入動態檢查。
+直接傳入檔案路徑時，指定檔案內的所有未驗證項目都計為失敗。有任何失敗時，命令以狀態碼 `1` 結束。
 
 ## 允許沿用英文原文
 
@@ -75,8 +79,7 @@ localization 路徑，使用 `/` 分隔。每個路徑對應完整詞條 key 的
 
 ## KNOWN LIMITATIONS（已知限制）
 
-- Lua 5.1／LuaJIT 對表格的 `#proxy` 無法攔截，可能靜默得到 `0`。proxy 迭代產生零列時，
-  執行時只能觀察迭代來源，迴圈內容的異動可能無法在嚴格模式中辨識。
+- Lua 5.1／LuaJIT 對表格的 `#proxy` 無法攔截，可能靜默得到 `0`。
 - `io_dofile` 讀取的輔助產生器不會執行。若沒有可觀察的 proxy 欄位、迭代或呼叫，
   這些來源產生的詞條可能略過且不出現在摘要中。
 - `*_localization.lua` 以外的本地化資料不在檢查範圍內。

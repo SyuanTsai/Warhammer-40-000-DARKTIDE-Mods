@@ -31,26 +31,37 @@ class LintReport:
         self.unverified = []
         self.failed = 0
 
-    def record_unverified(self, path, item, *, changed):
+    def record_unverified(self, path, item):
         self.unverified.append((path, item))
-        if self.strict_dynamic and changed:
-            return f"嚴格動態檢查：{self.detail(path, item)}"
+        if self.strict_dynamic:
+            self.failed += 1
 
     @staticmethod
     def detail(path, item):
         return _single_line(f"NOT VERIFIED {path} {item.subject}：{item.reason}")
 
+    def strict_errors(self):
+        if not self.strict_dynamic:
+            return []
+        errors = [f"嚴格動態檢查：{self.detail(path, item)}" for path, item in self.unverified[:DETAIL_LIMIT]]
+        total = len(self.unverified)
+        if total > DETAIL_LIMIT:
+            errors.append(f"嚴格動態檢查共 {total} 項，另有 {total - DETAIL_LIMIT} 項未列出")
+        return errors
+
     def emit(self):
         total = len(self.unverified)
         details = self.unverified[:DETAIL_LIMIT]
         if os.environ.get("GITHUB_ACTIONS") == "true":
+            encoding = sys.stdout.encoding or "utf-8"
             for path, item in details:
-                message = _actions_message(f"{path}: {item.reason}")
-                print(f"::warning title=NOT VERIFIED::{message}", flush=True)
+                message = _actions_message(f"{path}: {item.subject}：{item.reason}")
+                annotation = f"::warning title=NOT VERIFIED::{message}"
+                print(annotation.encode(encoding, errors="replace").decode(encoding), flush=True)
             if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
                 try:
                     with Path(summary_path).open("a", encoding="utf-8") as summary:
-                        summary.write("\n| 存續驗證結果 | 數量 |\n| --- | ---: |\n"
+                        summary.write("\n\n| 存續驗證結果 | 數量 |\n| --- | ---: |\n"
                                       f"| 已驗證欄位 | {self.verified} |\n| NOT VERIFIED | {total} |\n"
                                       f"| 失敗 | {self.failed} |\n")
                 except OSError as error:
