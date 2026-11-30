@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 
 
@@ -32,23 +33,50 @@ def _tool_root(config, environ):
 
 def resolve_luajit(config=None, environ=os.environ):
     """Resolve LuaJIT by explicit override, managed ToolRoot, then PATH."""
-    settings = _load_config(config)
+    executable, _ = _resolve_luajit(_load_config(config), environ)
+    return executable
+
+
+def _resolve_luajit(settings, environ):
     luajit = settings["luajit"]
     explicit = environ.get(luajit["environmentOverride"])
     if explicit:
         candidate = Path(explicit).expanduser()
         if candidate.is_file():
-            return str(candidate.resolve())
+            return str(candidate.resolve()), None
 
     tool_root = _tool_root(settings, environ)
     if tool_root is not None:
         executable = "luajit.exe" if os.name == "nt" else "luajit"
         candidate = tool_root / "luajit" / luajit["commit"] / executable
         if candidate.is_file():
-            return str(candidate.resolve())
+            return str(candidate.resolve()), candidate
 
     found = shutil.which("luajit", path=environ.get("PATH"))
-    return str(Path(found).resolve()) if found else None
+    return (str(Path(found).resolve()) if found else None), None
+
+
+def resolve_luajit_with_receipt(config=None, environ=os.environ):
+    """從同一次解析取得 LuaJIT 執行檔與可用的本機安裝收據。"""
+    executable, managed = _resolve_luajit(_load_config(config), environ)
+    if managed is not None:
+        try:
+            tool_root = managed.parents[2]
+            absolute_root = tool_root.resolve()
+            expected = absolute_root / managed.relative_to(tool_root)
+            if Path(executable).parent.name == managed.parent.name and os.path.samefile(executable, expected):
+                receipt = absolute_root / "install-receipt.json"
+                if stat.S_ISREG(receipt.lstat().st_mode):
+                    return executable, str(receipt)
+        except OSError:
+            pass
+    return executable, None
+
+
+def resolve_luajit_receipt(config=None, environ=os.environ):
+    """回傳受管理 LuaJIT 的絕對收據路徑（如有）。"""
+    _, receipt = resolve_luajit_with_receipt(config, environ)
+    return receipt
 
 
 def validate_skill_luajit_pin(skill_root, config=None):
@@ -78,7 +106,7 @@ def check(config=None, environ=os.environ, run=subprocess.run):
     """Return machine-readable evidence for the pinned LuaJIT environment."""
     settings = _load_config(config)
     expected = settings["luajit"]["expectedVersion"]
-    executable = resolve_luajit(settings, environ)
+    executable, receipt = resolve_luajit_with_receipt(settings, environ)
     actual = "找不到 LuaJIT"
     version = None
     status = "BLOCKED"
@@ -129,7 +157,13 @@ def check(config=None, environ=os.environ, run=subprocess.run):
         "environment": {
             "os": platform.platform(),
             "python": platform.python_version(),
-            "luajit": {"path": executable, "version": version},
+            "luajit": {
+                "path": executable,
+                "version": version,
+                "receipt": receipt,
+                "integrity": ("receipt available (not verified by this check)" if receipt
+                              else "no receipt (no integrity evidence)"),
+            },
             "toolRoot": str(tool_root.resolve()) if tool_root else None,
             "user": getpass.getuser(),
         },

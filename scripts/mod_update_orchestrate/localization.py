@@ -1,5 +1,6 @@
 """執行固定版 Skill 的工作集、核准、套用與收據驗證。"""
 
+import base64
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 
@@ -23,8 +25,61 @@ from .reviewed import (
 from .tree import is_localization
 
 
+_RECEIPT_PARAMETER_QUERY = (
+    "$ErrorActionPreference = 'Stop'; "
+    "$path = [Text.Encoding]::UTF8.GetString($args[0]); "
+    "$script = Get-Item -LiteralPath $path; "
+    "(Get-Command -Name $script.FullName -CommandType ExternalScript).Parameters.ContainsKey('LuaJitReceiptPath')"
+)
+
+
 class LocalizationError(ValueError):
     pass
+
+
+def _skill_script_path(skill_root, script):
+    return Path(skill_root) / "skills/auto-update-darktide-mod/scripts" / f"{script}.ps1"
+
+
+@lru_cache(maxsize=128)
+def _query_luajit_receipt_parameter(path, size, mtime_ns):
+    """依路徑、大小及修改時間快取查詢結果，支援時回傳 None。"""
+    # 使用 -EncodedArguments 傳入 CLI XML 位元組陣列，讓路徑維持獨立參數。
+    argument = base64.b64encode(path.encode("utf-8")).decode("ascii")
+    cli_xml = (
+        '<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+        f'<Obj RefId="0"><LST><BA>{argument}</BA></LST></Obj></Objs>'
+    )
+    encoded = base64.b64encode(cli_xml.encode("utf-16-le")).decode("ascii")
+    try:
+        result = subprocess.run(
+            ["pwsh", "-NoProfile", "-NonInteractive", "-EncodedArguments", encoded,
+             "-Command", _RECEIPT_PARAMETER_QUERY],
+            capture_output=True, timeout=20,
+        )
+    except subprocess.TimeoutExpired:
+        return "pwsh 查詢逾時"
+    except OSError:
+        return "無法啟動 pwsh"
+    if result.returncode:
+        return f"pwsh 查詢結束碼 {result.returncode}"
+    if result.stderr:
+        return "pwsh 查詢發生錯誤"
+    output = result.stdout.strip()
+    if output == b"True":
+        return None
+    if output == b"False":
+        return "入口未宣告參數"
+    return "pwsh 查詢未回傳有效結果"
+
+
+def _luajit_receipt_unsupported_reason(path):
+    try:
+        path = path.absolute()
+        info = path.stat()
+        return _query_luajit_receipt_parameter(str(path), info.st_size, info.st_mtime_ns)
+    except (OSError, UnicodeError):
+        return "無法讀取 Skill 入口路徑"
 
 
 def read_json(path):
@@ -103,20 +158,23 @@ class Localization:
         self.summary = workspace / "summary.json"
 
     def powershell(self, script, *args):
-        luajit = test_env.resolve_luajit()
+        luajit, receipt = test_env.resolve_luajit_with_receipt()
         if luajit is None:
             raise LocalizationError("找不到 LuaJIT，請執行 python -m scripts.test_env")
         try:
             test_env.validate_skill_luajit_pin(self.skill)
         except ValueError as error:
             raise LocalizationError(str(error)) from error
-        path = self.skill / "skills" / "auto-update-darktide-mod" / "scripts" / f"{script}.ps1"
+        path = _skill_script_path(self.skill, script)
+        command = ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(path), "-LuaJitPath", luajit]
+        if receipt:
+            reason = _luajit_receipt_unsupported_reason(path)
+            if reason is None:
+                command.extend(("-LuaJitReceiptPath", receipt))
+            else:
+                _log(f"Skill 版本不支援 -LuaJitReceiptPath，略過完整性檢查（{reason}）")
         try:
-            status, last = _run_skill(
-                ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(path),
-                 "-LuaJitPath", luajit, *map(str, args)],
-                self.root, f"Skill {script}",
-            )
+            status, last = _run_skill([*command, *map(str, args)], self.root, f"Skill {script}")
             if status == 0:
                 return json.loads(last.decode("utf-8-sig"))
         except (OSError, ValueError):
