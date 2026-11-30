@@ -36,7 +36,7 @@ class SkillOutputTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         loc = Localization(root, root / "run", root, root / "skill", "mods/Example",
                            "base", "nexus-123", root / "cache")
-        with (patch("scripts.test_env.resolve_luajit", return_value=None),
+        with (patch("scripts.test_env.resolve_luajit_with_receipt", return_value=(None, None)),
               patch.object(localization, "_run_skill") as run):
             for script in ("New-LocalizationWorkset", "Apply-LocalizationWorkset",
                            "Test-LocalizationWorksetReceipt"):
@@ -61,7 +61,7 @@ while not ack.is_file() and time.monotonic() < deadline:
     time.sleep(0.01)
 if not ack.is_file():
     sys.exit(1)
-print('{"result":"passed"}')
+print('{"result":"passed","luajitIntegrity":"none (no receipt supplied)"}')
 print('late diagnostic', file=sys.stderr)
 sys.exit(3)
 """
@@ -76,12 +76,118 @@ sys.exit(3)
             status, result = localization._run_skill([sys.executable, "-u", "-c", code, str(ack)],
                                                      Path.cwd(), "Skill test")
         lines = "\n".join(call.args[0] for call in logged.call_args_list)
-        self.assertEqual((status, json.loads(result)), (3, {"result": "passed"}))
+        self.assertEqual((status, json.loads(result)), (3, {
+            "result": "passed", "luajitIntegrity": "none (no receipt supplied)",
+        }))
+        self.assertIn('"luajitIntegrity":"none (no receipt supplied)"', lines)
         self.assertRegex(lines, r"\d{4}-\d{2}-\d{2}T[^ ]+ Skill test.*workset started")
         self.assertIn("late diagnostic", lines)
         self.assertIn("failure [已遮蔽]", lines)
         self.assertNotIn("fake-test-secret", lines)
         self.assertTrue(all(call.kwargs.get("flush") for call in logged.call_args_list))
+
+
+class SkillLuaJitReceiptTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.loc = Localization(root, root / "run", root, root / "skill", "mods/Example",
+                                "base", "nexus-123", root / "cache")
+        settings = json.loads(localization.test_env.CONFIG_PATH.read_text(encoding="utf-8"))
+        tool_root = root / "工具 目錄"
+        self.luajit = (tool_root / "luajit" / settings["luajit"]["commit"]
+                       / ("luajit.exe" if os.name == "nt" else "luajit"))
+        self.luajit.parent.mkdir(parents=True)
+        self.luajit.touch()
+        self.receipt = tool_root / "install-receipt.json"
+        self.receipt.touch()
+        self.skill_dir = self.loc.skill / "skills/auto-update-darktide-mod/scripts"
+        self.skill_dir.mkdir(parents=True)
+        self.env = self.enterContext(patch.dict(os.environ, {"AI_TEST_ENV_ROOT": str(tool_root), "LUAJIT": ""}))
+        self.enterContext(patch("scripts.test_env.validate_skill_luajit_pin"))
+        self.run = self.enterContext(patch.object(localization, "_run_skill", return_value=(0, b'{"result":"passed"}')))
+        self.log = self.enterContext(patch.object(localization, "_log"))
+        self.script = "Apply-LocalizationWorkset"
+        self.skill_script = self.skill_dir / f"{self.script}.ps1"
+        self.skill_script.write_text(
+            "#requires -Version 7.0\n[CmdletBinding()]\nparam(\n"
+            "    [Parameter(Mandatory)][string] $LuaJitPath,\n"
+            "    [ValidateNotNullOrEmpty()][string] $LuaJitReceiptPath\n)\n",
+            encoding="utf-8-sig",
+        )
+
+    # Scenario: 本機有可用收據，固定版 Skill 的入口宣告支援參數。
+    # Purpose: 附上收據的完整路徑，並原樣回傳 Skill 的完整性標記。
+    def test_UnitT10_passes_managed_receipt_to_supporting_skill(self):
+        expected = {"result": "passed", "luajitIntegrity": "fixture-skill-value"}
+        self.run.return_value = (0, json.dumps(expected).encode("utf-8"))
+
+        result = self.loc.powershell(self.script, "-WorksetPath", self.loc.workset)
+
+        self.assertEqual(result, expected)
+        self.assertEqual(self.run.call_args.args[0], [
+            "pwsh", "-NoProfile", "-NonInteractive", "-File", str(self.skill_script),
+            "-LuaJitPath", str(self.luajit.resolve()), "-LuaJitReceiptPath", str(self.receipt.resolve()),
+            "-WorksetPath", str(self.loc.workset),
+        ])
+        self.log.assert_not_called()
+
+    # Scenario: Skill 支援收據，但 ToolRoot 沒有安裝收據。
+    # Purpose: 保留原有呼叫參數、日誌及結果。
+    def test_UnitT20_no_receipt_preserves_existing_skill_invocation(self):
+        self.receipt.unlink()
+
+        result = self.loc.powershell(self.script)
+
+        self.assertEqual(result, {"result": "passed"})
+        self.assertNotIn("-LuaJitReceiptPath", self.run.call_args.args[0])
+        self.log.assert_not_called()
+
+    # Scenario: 只有其他入口支援收據，目標 Skill 腳本沒有宣告該參數。
+    # Purpose: 對舊版入口維持相容，並留下可辨識的略過訊息。
+    def test_UnitT30_unsupported_skill_omits_receipt_with_notice(self):
+        (self.skill_dir / "New-LocalizationWorkset.ps1").write_bytes(self.skill_script.read_bytes())
+        self.skill_script.write_text("param([string] $LuaJitPath)\n", encoding="utf-8")
+
+        self.loc.powershell(self.script)
+
+        self.assertNotIn("-LuaJitReceiptPath", self.run.call_args.args[0])
+        self.log.assert_called_once_with("Skill 版本不支援 -LuaJitReceiptPath，略過完整性檢查")
+
+    # Scenario: LUAJIT 覆寫已選定可執行檔，但 ToolRoot 有收據且 Skill 支援參數。
+    # Purpose: 只有由 ToolRoot 選中的執行檔可以附帶收據。
+    def test_UnitT40_override_does_not_pass_managed_receipt(self):
+        explicit = self.loc.root / "override.exe"
+        explicit.touch()
+
+        for executable in (explicit, self.luajit):
+            with self.subTest(executable=executable):
+                self.env["LUAJIT"] = str(executable)
+
+                self.loc.powershell(self.script)
+
+                command = self.run.call_args.args[0]
+                self.assertEqual(command[command.index("-LuaJitPath") + 1], str(executable.resolve()))
+                self.assertNotIn("-LuaJitReceiptPath", command)
+        self.log.assert_not_called()
+
+    # Scenario: 舊腳本用其他方式提到參數，或無法在大小上限內讀取有效 UTF-8。
+    # Purpose: 只採認腳本層級 param 區塊中的完整參數宣告。
+    def test_UnitT50_requires_exact_script_parameter_declaration(self):
+        for label, source in (
+            ("區塊註解", b"<#\nparam([string] $LuaJitReceiptPath)\n#>\nparam($LuaJitPath)"),
+            ("行內註解", b"param( # $LuaJitReceiptPath\n [string] $LuaJitPath)"),
+            ("名稱前綴", b"param($LuaJitReceiptPathBackup)"),
+            ("預設值", b"param($LuaJitPath = $LuaJitReceiptPath)"),
+            ("字串", b"param($LuaJitPath = '$LuaJitReceiptPath')"),
+            ("函式參數", b"param($LuaJitPath)\nfunction Test-Item { param($LuaJitReceiptPath) }"),
+            ("沒有腳本參數", b"function Test-Item {\nparam($LuaJitReceiptPath)\n}"),
+            ("編碼無效", b"param($LuaJitReceiptPath)\xff"),
+            ("超出大小上限", b"param($LuaJitReceiptPath)\n#" + b"a" * (1024 * 1024)),
+        ):
+            with self.subTest(label=label):
+                self.skill_script.write_bytes(source)
+
+                self.assertFalse(localization.skill_supports_luajit_receipt(self.loc.skill, self.script))
 
 
 class LocalizationQuoteTests(unittest.TestCase):

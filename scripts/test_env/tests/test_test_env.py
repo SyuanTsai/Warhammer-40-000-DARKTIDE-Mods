@@ -132,6 +132,94 @@ class TestEnvironmentTests(unittest.TestCase):
         self.assertEqual(report["result"], "BLOCKED")
         self.assertIn("luajit-pin.json", report["checks"][1]["actual"])
 
+    # Scenario: 受管理的 LuaJIT 已安裝，ToolRoot 下有安裝收據。
+    # Purpose: 解析出絕對路徑，讓預檢回報有收據可供驗證。
+    def test_UnitT46_managed_luajit_receipt_is_reported_without_verification(self):
+        from scripts.test_env import check, resolve_luajit_receipt
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        executable = root / "luajit" / COMMIT / ("luajit.exe" if os.name == "nt" else "luajit")
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        receipt = root / "install-receipt.json"
+        receipt.write_text("尚未驗證的收據", encoding="utf-8")
+        config, environ = configuration(root / "unused"), {"AI_TEST_ENV_ROOT": str(root)}
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=EXPECTED, stderr=""))
+
+        self.assertEqual(resolve_luajit_receipt(config, environ), str(receipt.resolve()))
+        report = check(config, environ, run=run)
+
+        self.assertEqual(report["result"], "READY")
+        self.assertEqual(report["environment"]["luajit"], {
+            "path": str(executable.resolve()), "version": EXPECTED, "receipt": str(receipt.resolve()),
+            "integrity": "receipt available (not verified by this check)",
+        })
+        self.assertEqual(receipt.read_text(encoding="utf-8"), "尚未驗證的收據")
+
+    # Scenario: 受管理的 LuaJIT 存在，但收據缺少或同名路徑是目錄。
+    # Purpose: 預檢保持 READY，且不建立收據或聲稱有完整性證據。
+    def test_UnitT47_missing_or_non_file_receipt_is_not_reported(self):
+        from scripts.test_env import check, resolve_luajit_receipt
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        executable = root / "luajit" / COMMIT / ("luajit.exe" if os.name == "nt" else "luajit")
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        receipt = root / "install-receipt.json"
+        config, environ = configuration(root), {"AI_TEST_ENV_ROOT": str(root)}
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=EXPECTED, stderr=""))
+
+        for non_file in (False, True):
+            with self.subTest(non_file=non_file):
+                if non_file:
+                    receipt.mkdir()
+                self.assertIsNone(resolve_luajit_receipt(config, environ))
+                report = check(config, environ, run=run)
+
+                self.assertEqual(report["result"], "READY")
+                self.assertIsNone(report["environment"]["luajit"]["receipt"])
+                self.assertEqual(report["environment"]["luajit"]["integrity"],
+                                 "no receipt (no integrity evidence)")
+                self.assertEqual(receipt.exists(), non_file)
+
+    # Scenario: 明確的 LUAJIT 設定優先於受管理安裝，甚至可能指定同一檔案。
+    # Purpose: 只有由 ToolRoot 解析的執行檔可搭配安裝收據。
+    def test_UnitT48_explicit_luajit_never_uses_managed_receipt(self):
+        from scripts.test_env import resolve_luajit, resolve_luajit_receipt
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        managed = root / "luajit" / COMMIT / ("luajit.exe" if os.name == "nt" else "luajit")
+        managed.parent.mkdir(parents=True)
+        managed.touch()
+        explicit = root / "explicit-luajit.exe"
+        explicit.touch()
+        (root / "install-receipt.json").touch()
+        config = configuration(root)
+
+        for executable in (explicit, managed):
+            with self.subTest(executable=executable):
+                environ = {"AI_TEST_ENV_ROOT": str(root), "LUAJIT": str(executable)}
+
+                self.assertEqual(resolve_luajit(config, environ), str(executable.resolve()))
+                self.assertIsNone(resolve_luajit_receipt(config, environ))
+        environ["LUAJIT"] = str(root / "missing-luajit.exe")
+        self.assertEqual(resolve_luajit_receipt(config, environ), str((root / "install-receipt.json").resolve()))
+
+    # Scenario: ToolRoot 有收據，但 LuaJIT 由 PATH 找到。
+    # Purpose: 避免將 ToolRoot 收據附到 PATH 提供的執行檔。
+    def test_UnitT49_path_luajit_never_uses_managed_receipt(self):
+        from scripts.test_env import resolve_luajit, resolve_luajit_receipt
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        executable = root / "path-luajit.exe"
+        executable.touch()
+        (root / "install-receipt.json").touch()
+        config, environ = configuration(root), {"AI_TEST_ENV_ROOT": str(root), "PATH": str(root)}
+
+        with patch("scripts.test_env.shutil.which", return_value=str(executable)):
+            self.assertEqual(resolve_luajit(config, environ), str(executable.resolve()))
+            self.assertIsNone(resolve_luajit_receipt(config, environ))
+
     # Scenario: A localization file is linted with no resolvable LuaJIT.
     # Purpose: Fail explicitly and direct the user to the environment preflight.
     def test_UnitT50_lint_paths_fails_when_luajit_is_missing(self):

@@ -23,8 +23,65 @@ from .reviewed import (
 from .tree import is_localization
 
 
+_SKILL_SCRIPT_LIMIT = 512 * 1024
+_PS_COMMENT = r"(?s:<#.*?#>)|#[^\r\n]*"
+_SCRIPT_PARAM = re.compile(
+    rf"(?:\s|{_PS_COMMENT}|\[CmdletBinding\s*\([^)]*\)\s*\])*param\s*\(",
+    re.IGNORECASE,
+)
+_PARAM_TOKEN = re.compile(
+    r"""(?s:@'[ \t]*\r?\n.*?^'@|@"[ \t]*\r?\n.*?^"@)"""
+    rf"|{_PS_COMMENT}|'(?:''|[^'])*'"
+    r'|"(?:`[\s\S]|[^"`])*"'
+    r"""|\$(?:\{[\w:?]+\}|[\w:?]+)|[()[\]{},=]""",
+    re.MULTILINE,
+)
+
+
 class LocalizationError(ValueError):
     pass
+
+
+def _skill_script_path(skill_root, script):
+    return Path(skill_root) / "skills/auto-update-darktide-mod/scripts" / f"{script}.ps1"
+
+
+def skill_supports_luajit_receipt(skill_root, script):
+    """從固定版 Skill 入口檢查腳本層級的收據參數宣告。"""
+    path = _skill_script_path(skill_root, script)
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as source:
+            content = source.read(_SKILL_SCRIPT_LIMIT + 1)
+        if len(content) > _SKILL_SCRIPT_LIMIT:
+            return False
+        text = content.decode("utf-8-sig")
+    except (OSError, UnicodeError):
+        return False
+
+    header = _SCRIPT_PARAM.match(text)
+    if header is None:
+        return False
+
+    # 僅在腳本層級讀取參數名稱，略過屬性與預設值內的內容。
+    depth, in_default, supported = 0, False, False
+    for match in _PARAM_TOKEN.finditer(text, header.end()):
+        token = match[0]
+        if token in ("(", "[", "{"):
+            depth += 1
+        elif token in (")", "]", "}"):
+            if depth == 0:
+                return token == ")" and supported
+            depth -= 1
+        elif depth == 0:
+            if token == ",":
+                in_default = False
+            elif token == "=":
+                in_default = True
+            elif not in_default and token in ("$LuaJitReceiptPath", "${LuaJitReceiptPath}"):
+                supported = True
+    return False
 
 
 def read_json(path):
@@ -103,20 +160,22 @@ class Localization:
         self.summary = workspace / "summary.json"
 
     def powershell(self, script, *args):
-        luajit = test_env.resolve_luajit()
+        luajit, receipt = test_env.resolve_luajit_with_receipt()
         if luajit is None:
             raise LocalizationError("找不到 LuaJIT，請執行 python -m scripts.test_env")
         try:
             test_env.validate_skill_luajit_pin(self.skill)
         except ValueError as error:
             raise LocalizationError(str(error)) from error
-        path = self.skill / "skills" / "auto-update-darktide-mod" / "scripts" / f"{script}.ps1"
+        path = _skill_script_path(self.skill, script)
+        command = ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(path), "-LuaJitPath", luajit]
+        if receipt:
+            if skill_supports_luajit_receipt(self.skill, script):
+                command.extend(("-LuaJitReceiptPath", receipt))
+            else:
+                _log("Skill 版本不支援 -LuaJitReceiptPath，略過完整性檢查")
         try:
-            status, last = _run_skill(
-                ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(path),
-                 "-LuaJitPath", luajit, *map(str, args)],
-                self.root, f"Skill {script}",
-            )
+            status, last = _run_skill([*command, *map(str, args)], self.root, f"Skill {script}")
             if status == 0:
                 return json.loads(last.decode("utf-8-sig"))
         except (OSError, ValueError):
