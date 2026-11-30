@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from scripts.localization_lint import LocalizationSyntaxError, lint_changes
-from scripts.localization_lint.runtime import EN, TW, translation_coverage
+from scripts.localization_lint.runtime import EN, TW, load_localization, translation_coverage
 from scripts.test_env import resolve_luajit
 
 
@@ -149,6 +149,16 @@ class TranslationCoverageTests(unittest.TestCase):
         new = {"key": {EN: ("string", "Alpha "), TW: ("string", "\u200b")}}
         self.assertEqual(translation_coverage(old, new), ([f"key 欄位 {TW}：繁中翻譯為空白"], []))
 
+    # Scenario：繁中只有樣式標記、未指派字元或零寬字元，英文也可能是空字串。
+    # Purpose：即使英文覆蓋率無法檢查，明示的繁中仍須有可見內容。
+    def test_UnitT56_rejects_invisible_translation_with_or_without_english(self):
+        for english, translation in (("Alpha", "{#color(255,0,0)}{#reset()}"),
+                                     ("Alpha", "\uffff"), ("", "\u200b")):
+            with self.subTest(english=english, translation=translation):
+                fields = {EN: ("string", english), TW: ("string", translation)}
+                self.assertEqual(translation_coverage({}, {"key": fields}),
+                                 ([f"key 欄位 {TW}：繁中翻譯為空白"], []))
+
 
 class ChangedTranslationTests(unittest.TestCase):
     @classmethod
@@ -199,10 +209,10 @@ class ChangedTranslationTests(unittest.TestCase):
                  "commit", "--quiet", "-m", message)
         return self.git("rev-parse", "HEAD").strip()
 
-    def run_diff(self, head):
+    def run_diff(self, head, *, cwd=None):
         return subprocess.run(
             [sys.executable, "-m", "scripts.localization_lint", "--diff", self.base, head],
-            cwd=self.repo, env=self.env, capture_output=True, encoding="utf-8", timeout=60,
+            cwd=cwd or self.repo, env=self.env, capture_output=True, encoding="utf-8", timeout=60,
         )
 
     def assert_diff_rejected(self, *lines):
@@ -267,6 +277,34 @@ class ChangedTranslationTests(unittest.TestCase):
         self.write(EXISTING, LEGACY, 'copied = {en="Copied", ["zh-tw"]="Copied"}')
         self.assert_diff_rejected(f'{EXISTING}: return["copied"] 欄位 ["zh-tw"]：繁中與英文完全相同')
 
+    # Scenario：從儲存庫根目錄和其他子目錄分別檢查同一份候選內容。
+    # Purpose：PR 與 index 均能找到根目錄下的變更、基準及英文例外清單。
+    def test_InterT46_git_paths_are_rooted_from_subdirectory(self):
+        subdirectory = self.repo / "other" / "nested"
+        subdirectory.mkdir(parents=True)
+        self.write_allowlist({ADDED: ['return["brand"]']})
+        expected_error = f'{EXISTING}: return["legacy"] 欄位 ["zh-tw"]：缺少繁中翻譯\n'
+
+        def git_in_subdirectory(*args, raw=False):
+            result = subprocess.check_output(["git", *args], cwd=subdirectory, env=self.env)
+            return result if raw else result.decode("utf-8")
+
+        for translation, expected in (("", (1, expected_error)),
+                                      (', ["zh-tw"]="已更新"', (0, ""))):
+            with self.subTest(translation=translation):
+                self.write(ADDED, 'brand = {en="Brand", ["zh-tw"]="Brand"}')
+                self.write(EXISTING, f'legacy = {{en="Updated"{translation}}}')
+                head = self.commit("檢查子目錄的路徑解析")
+                for cwd in (self.repo, subdirectory):
+                    result = self.run_diff(head, cwd=cwd)
+                    self.assertEqual((result.returncode, result.stderr), expected, cwd)
+                if translation:
+                    lint_changes(git_in_subdirectory, self.base)
+                else:
+                    with self.assertRaises(LocalizationSyntaxError) as context:
+                        lint_changes(git_in_subdirectory, self.base)
+                    self.assertEqual(str(context.exception), expected_error.rstrip("\n"))
+
     # Scenario：新檔案與新增 key 均有翻譯，既有詞條未改英文，另一檔案刪除。
     # Purpose：CI 接受新譯文、原有缺譯與檔案刪除。
     def test_InterT50_diff_accepts_translated_entries_and_legacy_gaps(self):
@@ -299,12 +337,17 @@ class ChangedTranslationTests(unittest.TestCase):
     # Scenario：將 debuff_indicator 的實際 localization 當成全新檔案。
     # Purpose：options 等本機輔助表可參與產生詞條而不會被要求翻譯。
     def test_InterT52_diff_checks_only_returned_debuff_indicator_entries(self):
-        (self.repo / ADDED).write_bytes((FIXTURES / "debuff_indicator_localization.lua").read_bytes())
+        source = (FIXTURES / "debuff_indicator_localization.lua").read_bytes()
+        (self.repo / ADDED).write_bytes(source)
+        loaded = load_localization(source)
+        for key, translation in (("enable_electrocuted", "切換"), ("color_electrocuted_arc", "顏色"),
+                                 ("group_electrocuted", "    電擊")):
+            with self.subTest(key=key):
+                self.assertEqual(loaded.get(f'return["{key}"]', {}).get(TW), ("string", translation))
         result = self.run_diff(self.commit("新增 debuff_indicator 樣本"))
-        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('local["options"]', result.stderr)
-        self.assertIn(f'{ADDED}: return["stagger"] 欄位 ["zh-tw"]：缺少繁中翻譯', result.stderr)
-        self.assertTrue(all(line.startswith(f'{ADDED}: return[') for line in result.stderr.splitlines()))
+        self.assertIn(f'{ADDED}: NOT VERIFIED：return["stagger"]', result.stderr)
 
     # Scenario：巢狀群組內以 en 作為詞條名稱。
     # Purpose：依巢狀表格的形狀找到英文欄位並檢查譯文。
@@ -312,10 +355,90 @@ class ChangedTranslationTests(unittest.TestCase):
         self.write(ADDED, 'group = {en={en="English"}}')
         self.assert_diff_rejected(f'{ADDED}: return["group"]["en"] 欄位 ["zh-tw"]：缺少繁中翻譯')
 
+    # Scenario：Lua 透過 Darktide 的 table.merge 加入缺譯詞條。
+    # Purpose：檢查器能看見合併結果，且 merge 回傳原表。
+    def test_InterT54_diff_checks_table_merge_entries(self):
+        (self.repo / ADDED).write_text('''local loc = {}
+local extra = {merged={en="Merged"}}
+local result = table.merge(loc, extra)
+assert(result == loc)
+return loc
+''', encoding="utf-8")
+        self.assert_diff_rejected(f'{ADDED}: return["merged"] 欄位 ["zh-tw"]：缺少繁中翻譯')
+
+    # Scenario：table.append 擴充選項陣列，ipairs 再依選項產生詞條。
+    # Purpose：保留陣列順序及原表身分，並驗證新增選項衍生的翻譯。
+    def test_InterT55_diff_checks_table_append_generated_entries(self):
+        (self.repo / ADDED).write_text('''local options = {"first"}
+local extra = {"second", "third"}
+assert(table.append(options, extra) == options)
+assert(options[2] == "second" and options[3] == "third")
+local loc = {}
+for _, id in ipairs(options) do
+    loc[id] = {en=id, ["zh-tw"]=id ~= "second" and "譯文" or nil}
+end
+return loc
+''', encoding="utf-8")
+        self.assert_diff_rejected(f'{ADDED}: return["second"] 欄位 ["zh-tw"]：缺少繁中翻譯')
+
+    # Scenario：MOD 在回傳 localization 表之前另行註冊全域詞條。
+    # Purpose：即使語句捨棄回傳值，仍能檢查全域詞條的缺譯。
+    def test_InterT56_diff_checks_globally_registered_entries(self):
+        source = '''local mod = get_mod("Example")
+mod:add_global_localize_strings({global_label={en="Global Label"}})
+'''
+        for returned in ("return {}\n", ""):
+            with self.subTest(returned=returned):
+                (self.repo / ADDED).write_text(source + returned, encoding="utf-8")
+                self.assert_diff_rejected(
+                    f'{ADDED}: return[global]["global_label"] 欄位 ["zh-tw"]：缺少繁中翻譯',
+                )
+
+    # Scenario：未知 MOD 方法與 proxy 方法都以語句形式收到詞條表。
+    # Purpose：列出可能改動 localization 的呼叫，避免靜默忽略。
+    def test_InterT57_diff_reports_unverified_localization_calls(self):
+        (self.repo / ADDED).write_text('''local mod = get_mod("Example")
+mod:register_other({label={en="Other"}})
+local api = require("game")
+api:register_nested({group={label={en="Nested"}}})
+return {}
+''', encoding="utf-8")
+        result = self.run_diff(self.commit("呼叫動態註冊方法"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stderr.splitlines()
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(all(line.startswith(f"{ADDED}: NOT VERIFIED：") for line in lines), lines)
+        for call in ("get_mod(Example).register_other", "require(game).register_nested"):
+            self.assertIn(call, result.stderr)
+
+    # Scenario：英文和繁中使用相同遊戲詞條，另有只宣告英文的遊戲詞條。
+    # Purpose：接受遊戲翻譯並明示無法驗證的語系回退。
+    def test_InterT58_diff_accepts_game_localization_passthrough(self):
+        self.write(ADDED, 'shared = {en=Localize("loc_stagger"), ["zh-tw"]=Localize("loc_stagger")}',
+                   'only_english = {en=Localize("loc_stagger")}',
+                   'only_game_tw = {en="Stagger", ["zh-tw"]=Localize("loc_stagger")}')
+        result = self.run_diff(self.commit("沿用遊戲詞條"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.splitlines(), [
+            f'{ADDED}: NOT VERIFIED：return["only_english"]：由遊戲解析詞條 loc_stagger，無法驗證繁中',
+        ])
+
+    # Scenario：AutoBlitz 式的 cf 包裝讓英文成為 proxy，繁中欄位確定缺少。
+    # Purpose：保留英文未驗證的診斷，同時拒絕可確認的缺譯。
+    def test_InterT59_diff_rejects_missing_translation_with_proxy_english(self):
+        (self.repo / ADDED).write_text('''local mod = get_mod("AutoBlitz")
+local cf = mod:io_dofile("AutoBlitz/scripts/mods/AutoBlitz/ColorFunctions").color_text
+return {new_setting={en=cf("New setting", "ui_ogryn")}}
+''', encoding="utf-8")
+        result = self.run_diff(self.commit("加入動態英文的設定"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f'{ADDED}: NOT VERIFIED：return["new_setting"] 欄位 ["en"]', result.stderr)
+        self.assertIn(f'{ADDED}: return["new_setting"] 欄位 ["zh-tw"]：缺少繁中翻譯', result.stderr)
+
     # Scenario：新增詞條的英文或繁中來自遊戲動態 API。
     # Purpose：CI 在 stderr 列出未驗證欄位與來源，讓這些欄位通過。
     def test_InterT60_diff_reports_proxies_without_failing(self):
-        self.write(ADDED, 'english = {en=Unknown.english}',
+        self.write(ADDED, 'english = {en=Unknown.english, ["zh-tw"]="英文"}',
                    'translation = {en="Translate", ["zh-tw"]=Unknown.translation}')
         result = self.run_diff(self.commit("動態詞條"))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -392,14 +515,14 @@ class ChangedTranslationTests(unittest.TestCase):
         for path in (ADDED, DELETED, EXISTING):
             self.assertIn(path, result.stderr)
 
-    # Scenario：跨目錄移動同檔名檔案時，候選版本先保留一半舊 key，再少留一個。
-    # Purpose：以舊檔的 key 數量計算門檻，恰好一半可配對，低於一半按新檔檢查。
-    def test_InterT84_rename_by_file_stem_requires_half_of_old_keys(self):
+    # Scenario：同一 MOD 跨目錄改名時，候選版本先保留一半舊 key，再少留一個。
+    # Purpose：舊 key 恰好保留一半可配對，低於一半按新檔檢查。
+    def test_InterT84_rename_within_mod_requires_half_of_old_keys(self):
         self.write(EXISTING, LEGACY, 'second = {en="Second"}',
                    'third = {en="Third"}', 'fourth = {en="Fourth"}')
         self.base = self.commit("建立四筆舊詞條")
         (self.repo / EXISTING).unlink()
-        moved = EXISTING.replace("Example Mod", "Renamed Mod")
+        moved = f"{MOD}/scripts/moved_localization.lua"
         renamed = self.repo / moved
         renamed.parent.mkdir(parents=True)
         renamed.write_bytes(f'return {{ {LEGACY}, second = {{en="Second"}} }}\n'.encode())
@@ -412,9 +535,41 @@ class ChangedTranslationTests(unittest.TestCase):
         renamed.write_bytes(f'return {{ {LEGACY} }}\n'.encode())
         self.assert_diff_rejected(f'{moved}: return["legacy"] 欄位 ["zh-tw"]：缺少繁中翻譯')
 
+    # Scenario：不同 MOD 各有 scripts 目錄，新增和刪除的詞條共用一般名稱。
+    # Purpose：相同的父目錄名稱或檔名無法讓新 MOD 沿用舊 MOD 的缺譯。
+    def test_InterT86_cross_mod_common_keys_do_not_pair_renames(self):
+        old = f"{MOD}/scripts/labels_localization.lua"
+        self.write(old, 'mod_name = {en="Mod name"}', 'toggle = {en="Toggle"}')
+        self.base = self.commit("建立舊 MOD 的詞條")
+        (self.repo / old).unlink()
+        new = "Warhammer 40,000 DARKTIDE/mods/Unrelated Mod/scripts/new_labels_localization.lua"
+        candidate = self.repo / new
+        candidate.parent.mkdir(parents=True)
+        candidate.write_text(
+            'return { mod_name={en="Mod name", ["zh-tw"]="模組"}, toggle={en="Toggle"} }\n',
+            encoding="utf-8",
+        )
+        self.git("add", "--all")
+        status = self.git("diff", "--cached", "--name-status", "-M20%", self.base).splitlines()
+        self.assertFalse(any(line.startswith("R") for line in status), status)
+        self.assert_diff_rejected(f'{new}: return["toggle"] 欄位 ["zh-tw"]：缺少繁中翻譯')
+
+    # Scenario：同目錄的候選檔保留全部舊 key，但重疊不到新檔的一半。
+    # Purpose：新檔的 key 也須達到 50% 門檻，才能沿用基準。
+    def test_InterT85_same_directory_rename_requires_half_of_new_keys(self):
+        (self.repo / EXISTING).unlink()
+        (self.repo / ADDED).write_text(
+            'return {legacy={en="Legacy"}, first={en="First", ["zh-tw"]="第一"}, '
+            'second={en="Second", ["zh-tw"]="第二"}}\n', encoding="utf-8",
+        )
+        self.git("add", "--all")
+        status = self.git("diff", "--cached", "--name-status", "-M20%", self.base).splitlines()
+        self.assertFalse(any(line.startswith("R") for line in status), status)
+        self.assert_diff_rejected(f'{ADDED}: return["legacy"] 欄位 ["zh-tw"]：缺少繁中翻譯')
+
     # Scenario：index 新增缺譯檔案，工作目錄隨後補上翻譯。
     # Purpose：新增檔案仍以暫存的版本判定。
-    def test_InterT85_index_rejects_untranslated_staged_file(self):
+    def test_InterT75_index_rejects_untranslated_staged_file(self):
         self.write(ADDED, 'new_key = {en="New key"}')
         self.git("add", "--", ADDED)
         self.write(ADDED, 'new_key = {en="New key", ["zh-tw"]="新詞條"}')
@@ -425,7 +580,7 @@ class ChangedTranslationTests(unittest.TestCase):
 
     # Scenario：在不同 MOD 目錄下改名，並分別檢查 index 和 PR 提交。
     # Purpose：純改名保留舊詞條豁免，小幅編輯只阻擋真正的新詞條。
-    def test_InterT86_rename_uses_source_baseline(self):
+    def test_InterT77_git_rename_uses_source_baseline(self):
         legacy = tuple(f'legacy_{i} = {{en="Legacy text {i}"}}' for i in range(8))
         self.write(EXISTING, *legacy)
         self.base = self.commit("保留缺譯舊詞條")

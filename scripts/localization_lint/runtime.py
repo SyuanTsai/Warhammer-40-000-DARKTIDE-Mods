@@ -24,6 +24,7 @@ class LocalizationEntries(dict):
     def __init__(self, mood_types):
         super().__init__()
         self.mood_types = frozenset(mood_types)
+        self.unverified_calls = []
 
 
 # 固定輸入使 OLD 與候選可重現；遊戲新增 mood 時可由呼叫端注入完整清單。
@@ -41,7 +42,7 @@ TW = '["zh-tw"]'
 EN = '["en"]'
 POSITIONAL_EN = "[1]"
 MISSING = (None, "")
-INVISIBLE_CATEGORIES = {"Cf", "Cc", "Zs", "Zl", "Zp", "Mn"}
+INVISIBLE_CATEGORIES = {"Cf", "Cc", "Cn", "Zs", "Zl", "Zp", "Mn"}
 # Unicode 17.0 DerivedCoreProperties.txt 的 Default_Ignorable_Code_Point，另含點字空白。
 INVISIBLE_FORMAT = re.compile(
     r"[\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180b-\u180f"
@@ -49,10 +50,12 @@ INVISIBLE_FORMAT = re.compile(
     r"\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
     r"\U000e0000-\U000e0fff]"
 )
+STYLE_MARKUP = re.compile(r"\{#[A-Za-z_][A-Za-z_0-9]*(?:\([^{}]*\))?\}")
+LOCALIZE_TOKEN = re.compile(r"<localize:([^<>\s]+)>")
 FORMAT_TOKEN = re.compile(
     r"%%|%[-+ #0]*[0-9]*(?:\.[0-9]+)?[cdiouxXeEfgGaAqs]"
     r"|\{(?:[A-Za-z_][A-Za-z_0-9]*|[0-9]+)\}"
-    r"|\{#[A-Za-z_][A-Za-z_0-9]*(?:\([^{}]*\))?\}"
+    rf"|{STYLE_MARKUP.pattern}|{LOCALIZE_TOKEN.pattern}"
 )
 
 
@@ -78,6 +81,8 @@ def resolve_mood_types(mood_types=None):
 
 
 def dynamic_diagnostics(entries):
+    for call in getattr(entries, "unverified_calls", ()):
+        yield f"無法驗證呼叫對詞條表的影響：{call}"
     for key, fields in sorted(entries.items()):
         for field, (kind, value) in sorted(fields.items()):
             if kind == "proxy":
@@ -104,6 +109,9 @@ def load_localization(source, *, mood_types=None, allow_invalid_tw=False):
         for row in result.stdout.decode("ascii").splitlines():
             path, field, kind, value = row.split("\t")
             path, field, value = (bytes.fromhex(part).decode("utf-8") for part in (path, field, value))
+            if kind == "unverified_call":
+                entries.unverified_calls.append(value)
+                continue
             entry = entries.setdefault(path, {})
             if field:
                 entry[field] = (kind, value)
@@ -124,7 +132,7 @@ def _translation_type_error(key, fields):
 
 def _has_visible_text(text):
     return any(unicodedata.category(char) not in INVISIBLE_CATEGORIES and not INVISIBLE_FORMAT.fullmatch(char)
-               for char in text)
+               for char in STYLE_MARKUP.sub("", text))
 
 
 def _copy_comparison_text(text):
@@ -153,10 +161,6 @@ def translation_coverage(old, new, *, english_ok=()):
         kind, value = fields.get(field, MISSING)
         old_kind, old_value = previous.get(old_field, MISSING)
         value = value.strip()
-        if is_new and kind != "proxy" and (kind != "string" or not value):
-            if fields or key != "return":
-                diagnostics.append(f"NOT CHECKED：{key}：缺少非空的英文文字")
-            continue
         needs_coverage = (kind == "string" and bool(value)
                           and (old_kind != "string" or value != old_value.strip()))
         tw = fields.get(TW, MISSING)
@@ -166,9 +170,17 @@ def translation_coverage(old, new, *, english_ok=()):
             errors.append(f"{key} 欄位 {TW}：繁中翻譯為空白")
             continue
         if not needs_coverage:
+            if is_new and kind == "proxy" and tw_kind is None:
+                errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
+            elif is_new and kind != "proxy" and (fields or key != "return"):
+                diagnostics.append(f"NOT CHECKED：{key}：缺少非空的英文文字")
             continue
         if old_kind == "proxy":
             diagnostics.append(f"NOT VERIFIED：{key} 舊版欄位 {old_field}：動態內容無法比對；來源：{old_value}")
+            continue
+        game_key = LOCALIZE_TOKEN.fullmatch(value)
+        if tw_kind is None and game_key:
+            diagnostics.append(f"NOT VERIFIED：{key}：由遊戲解析詞條 {game_key[1]}，無法驗證繁中")
             continue
         # 第三欄起的存續保護不指定語系，繁中覆蓋率須有具名欄位。
         if field == POSITIONAL_EN and TW not in fields:

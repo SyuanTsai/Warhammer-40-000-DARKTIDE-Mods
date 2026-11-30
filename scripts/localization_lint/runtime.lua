@@ -12,6 +12,7 @@ end
 -- Provenance is kept outside sandbox tables. String markers survive tostring and
 -- concatenation; the wire format exports the source, never a guessed game value.
 local proxy_sources, proxy_cache, marker_sources = {}, {}, {}
+local global_entries, unverified_calls = {}, {}
 local function provenance(value)
     if type(value) == 'table' then return proxy_sources[value] end
     if type(value) == 'string' then
@@ -24,9 +25,29 @@ local function provenance(value)
 end
 local proxy
 local function describe(value) return provenance(value) or tostring(value) end
+local function contains_localization(value, seen)
+    if type(value) ~= 'table' or proxy_sources[value] or seen[value] then return false end
+    if rawget(value, 'en') ~= nil then return true end
+    seen[value] = true
+    for _, child in pairs(value) do
+        if contains_localization(child, seen) then return true end
+    end
+    return false
+end
+local function check_call(name, ...)
+    if unverified_calls[name] then return end
+    for i = 1, select('#', ...) do
+        if contains_localization(select(i, ...), {}) then
+            unverified_calls[name] = true
+            return
+        end
+    end
+end
 local proxy_mt = {
     __index = function(t, key) return proxy(proxy_sources[t] .. '.' .. describe(key)) end,
     __call = function(t, ...)
+        -- proxy 回呼無法得知呼叫端是否使用回傳值，保守回報可能的副作用。
+        check_call(proxy_sources[t], ...)
         local args = {}
         for i = 1, select('#', ...) do
             local value = select(i, ...)
@@ -89,6 +110,16 @@ local function require_stub(name)
 end
 local safe_table = fallback(copy(table), 'table')
 safe_table.clone = function(t) return proxy_sources[t] and t or copy(t) end
+safe_table.append = function(t, other)
+    local length = #t
+    for i = 1, #other do t[length + i] = other[i] end
+    return t
+end
+local function merge(a, b)
+    for key, value in pairs(b) do a[key] = value end
+    return a
+end
+safe_table.merge = merge
 safe_table.concat = function(t, separator, first, last)
     if provenance(t) then return t end
     local sources = {}
@@ -127,14 +158,29 @@ local env = {
     require = require_stub,
     get_mod = function(name)
         if not mods[name] then
-            mods[name] = proxy('get_mod(' .. describe(name) .. ')')
-            mods[name].localize = function(_, key) return localize(key) end
-            mods[name].original_require = function(_, path) return require_stub(path) end
+            local origin = 'get_mod(' .. describe(name) .. ')'
+            mods[name] = proxy(origin)
+            mods[name].localize = function(_, key)
+                check_call(origin .. '.localize', key)
+                return localize(key)
+            end
+            mods[name].original_require = function(_, path)
+                check_call(origin .. '.original_require', path)
+                return require_stub(path)
+            end
             mods[name].io_dofile = function(_, path)
+                check_call(origin .. '.io_dofile', path)
                 if path == 'LoadoutMonitor/scripts/mods/LoadoutMonitor/LoadoutMonitor_lookup' then
                     return {class_index = {}}
                 end
                 return proxy('io_dofile(' .. describe(path) .. ')')
+            end
+            mods[name].add_global_localize_strings = function(_, entries)
+                if type(entries) == 'table' and not proxy_sources[entries] then
+                    merge(global_entries, entries)
+                else
+                    unverified_calls[origin .. '.add_global_localize_strings'] = true
+                end
             end
         end
         return mods[name]
@@ -148,9 +194,9 @@ local lines, total, nodes = {}, 0, 0
 local function hex(s)
     return (string.gsub(tostring(s), '.', function(c) return string.format('%02x', string.byte(c)) end))
 end
-local function emit(path, key, value)
+local function emit(path, key, value, kind_override)
     local origin = provenance(value)
-    local kind = origin and 'proxy' or type(value)
+    local kind = kind_override or (origin and 'proxy' or type(value))
     local text = origin or (kind == 'table' and '' or value)
     local line = hex(path) .. '\t' .. hex(key) .. '\t' .. kind .. '\t' .. hex(text)
     total = total + #line
@@ -227,6 +273,7 @@ end, '', 1)
 local ok, result = pcall(chunk)
 debug.sethook()
 if not ok then error(result, 0) end
+if result == nil and next(global_entries) then result = {} end
 assert(type(result) == 'table' and not proxy_sources[result], 'localization 必須回傳 table')
 for name, value in pairs(locals) do
     flatten(value, 'local' .. component(name), true, {}, 0)
@@ -242,4 +289,9 @@ for name, value in pairs(locals) do
     end
 end
 flatten(result, 'return', false, {}, 0)
+if next(global_entries) then flatten(global_entries, 'return[global]', false, {}, 0) end
+local calls = {}
+for name in pairs(unverified_calls) do calls[#calls + 1] = name end
+table.sort(calls)
+for _, name in ipairs(calls) do emit('', '', name, 'unverified_call') end
 io.stdout:write(table.concat(lines, '\n'))

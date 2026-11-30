@@ -42,7 +42,6 @@ def _lint_paths(paths, *, read, mood_types, read_baseline=None, english_ok=None)
     errors = []
     luajit = None
     moods = None
-    status = "NOT VERIFIED：" if read_baseline is not None else ""
     english_ok = english_ok or {}
     paths = tuple(paths)
     changed = set(paths)
@@ -77,7 +76,7 @@ def _lint_paths(paths, *, read, mood_types, read_baseline=None, english_ok=None)
             if path not in changed:
                 continue
             for diagnostic in dynamic_diagnostics(entries):
-                print(f"{path}: {status}{diagnostic}", file=sys.stderr)
+                print(f"{path}: NOT VERIFIED：{diagnostic}", file=sys.stderr)
             if read_baseline is None:
                 continue
             before = read_baseline(path)
@@ -154,10 +153,12 @@ def _pair_renames(added, deleted, *, read, read_old, mood_types):
     for path in added:
         target = PurePosixPath(path)
         for source, original in sources.items():
-            if target.parent.name != original.parent.name and target.stem != original.stem:
+            # 前三段為 Warhammer 40,000 DARKTIDE / mods / <ModName>。
+            if target.parent != original.parent and target.parent.parts[:3] != original.parent.parts[:3]:
                 continue
-            old_keys = keys(read_old, source)
-            if old_keys and len(old_keys & keys(read, path)) * 2 >= len(old_keys):
+            old_keys, new_keys = keys(read_old, source), keys(read, path)
+            shared = len(old_keys & new_keys)
+            if shared and shared * 2 >= max(len(old_keys), len(new_keys)):
                 matches.setdefault(path, []).append(source)
                 destinations.setdefault(source, []).append(path)
 
@@ -206,18 +207,25 @@ def lint_changes(git, base, head=None, *, mood_types=None):
     """比對 PR 的 base...head，或比對 base 與待發布的 index。"""
     revisions = (f"{base}...{head}",) if head else ("--cached", base)
     # 先讓 Git 配對改名，以涵蓋從 MOD 目錄外移入的 localization。
-    changes = _git_path_records(git, "diff", "--name-status", "-M20%", "-z", *revisions,
-                                "--", f":(glob)**/*{SUFFIX}")
+    changes = _git_path_records(git, "diff", "--no-relative", "--name-status", "-M20%", "-z", *revisions,
+                                "--", f":(top,glob)**/*{SUFFIX}")
     paths, added, deleted = _changed_localizations(changes)
-    snapshot = ("ls-tree", "-r", "--name-only", "-z", head) if head else ("ls-files", "--cached", "-z")
+    snapshot = ("ls-tree", "-r", "--full-tree", "--name-only", "-z", head) if head else (
+        "ls-files", "--cached", "--full-name", "-z"
+    )
     tracked = {
         path.decode("utf-8", errors="surrogateescape")
-        for path in _git_path_records(git, *snapshot, "--", MOD_ROOT, ENGLISH_OK_PATH).split(b"\0")
+        for path in _git_path_records(git, *snapshot, "--", f":(top){MOD_ROOT}",
+                                     f":(top){ENGLISH_OK_PATH}").split(b"\0")
         if path == ENGLISH_OK_BYTES or (path.startswith(MOD_ROOT_BYTES) and path.endswith(SUFFIX_BYTES))
     }
 
+    def read_blob(revision, path):
+        # cat-file 的 REV:path 與 :path 預設從根目錄查找，並將 path 視為字面值。
+        return git("cat-file", "blob", f"{revision}:{path}", raw=True)
+
     def read(path):
-        return git("cat-file", "blob", f"{head or ''}:{path}", raw=True)
+        return read_blob(head or "", path)
 
     english_ok = _read_english_ok(read, tracked)
     if not paths and not english_ok:
@@ -226,7 +234,7 @@ def lint_changes(git, base, head=None, *, mood_types=None):
     baseline = git("merge-base", base, head).strip() if head and paths else base
 
     def read_old(path):
-        return git("cat-file", "blob", f"{baseline}:{path}", raw=True)
+        return read_blob(baseline, path)
 
     paths.update(_pair_renames(added, deleted, read=read, read_old=read_old, mood_types=mood_types))
 
