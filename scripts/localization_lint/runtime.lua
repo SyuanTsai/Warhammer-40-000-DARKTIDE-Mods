@@ -165,6 +165,34 @@ local function merge(a, b)
     return a
 end
 safe_table.merge = merge
+local function merge_recursive(dst, src)
+    check_table_operation('table.merge_recursive', dst, src)
+    for key, value in pairs(src) do
+        if value == src then
+            dst[key] = dst
+        elseif type(value) == 'table' then
+            local current = rawget(dst, key)
+            if type(current) == 'table' then
+                merge_recursive(current, value)
+            elseif proxy_sources[value] then
+                dst[key] = value
+            else
+                dst[key] = merge_recursive({}, value)
+            end
+        else
+            dst[key] = value
+        end
+    end
+    return dst
+end
+safe_table.merge_recursive = merge_recursive
+safe_table.add_missing = function(dst, src)
+    check_table_operation('table.add_missing', dst, src)
+    for key, value in pairs(src) do
+        if dst[key] == nil then dst[key] = value end
+    end
+    return dst
+end
 safe_table.concat = function(t, separator, first, last)
     if provenance(t) then return t end
     local sources = {}
@@ -198,8 +226,10 @@ local env = {
         if key == 'language_id' then return 'en' end
         return proxy('Application.user_setting(' .. describe(key) .. ')')
     end}, 'Application'),
-    Mods = fallback({lua = fallback({io = fallback({open = function() return nil end},
-        'Mods.lua.io')}, 'Mods.lua')}, 'Mods'),
+    Mods = fallback({lua = fallback({io = fallback({open = function()
+        record_site(unverified_calls, 'Mods.lua.io.open', site_line())
+        return nil
+    end}, 'Mods.lua.io')}, 'Mods.lua')}, 'Mods'),
     require = require_stub,
     get_mod = function(name)
         if not mods[name] then
@@ -215,9 +245,6 @@ local env = {
             end
             mods[name].io_dofile = function(_, path)
                 check_call(origin .. '.io_dofile', path)
-                if path == 'LoadoutMonitor/scripts/mods/LoadoutMonitor/LoadoutMonitor_lookup' then
-                    return {class_index = {}}
-                end
                 return proxy('io_dofile(' .. describe(path) .. ')')
             end
             mods[name].add_global_localize_strings = function(_, entries)

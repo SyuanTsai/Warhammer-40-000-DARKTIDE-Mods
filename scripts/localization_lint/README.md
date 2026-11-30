@@ -41,7 +41,8 @@ Git 的 NUL 分隔清單先以位元組篩選，其他檔案名稱的編碼不�
 
 `NOT VERIFIED` 表示該項檢查已略過，繁中存續仍待確認。它涵蓋候選 proxy 欄位和動態 key、
 受 proxy 影響而無法比對的舊英文、遊戲詞條回退，以及無法驗證對詞條表有何影響的呼叫，
-包括接收 proxy 參數的 `table.merge` 和 `table.append`。對 proxy 執行
+包括接收 proxy 參數的 `table.merge`、`table.merge_recursive`、`table.add_missing` 和
+`table.append`。對 proxy 執行
 `pairs`、`ipairs` 或 `next` 時，原生迭代仍會讀取表中實際存放的資料。
 依 Lua 的規則，`ipairs` 從索引 `1` 開始，遇到缺項即停止。只有無法得知的動態資料會標記為未驗證。
 逐項格式為 `NOT VERIFIED <路徑> <key 或來源>：<原因>`。基準版本的動態診斷在路徑前標記 `OLD`，
@@ -87,6 +88,11 @@ localization 路徑，使用 `/` 分隔。每個路徑對應完整詞條 key 的
 - Lua 5.1／LuaJIT 對表格的 `#proxy` 無法攔截，可能靜默得到 `0`。
 - `io_dofile` 讀取的輔助產生器不會執行。若沒有可觀察的 proxy 欄位、迭代或呼叫，
   這些來源產生的詞條可能略過且不出現在摘要中。
+- `Mods.lua.io.open` 在受控載入中一律回傳 `nil`，並將呼叫位置標記為 `NOT VERIFIED`。
+  依賴讀檔結果的分支可能略過。由於 proxy 本身是表格，像 `type(value) == "table"`
+  這類型別判斷也可能讓程式短路或走不同分支。
+- 對含有動態來源標記的字串使用 `:gsub` 或 `:match` 等方法語法時，可能移除來源標記，
+  使處理後的結果失去動態來源資訊。
 - `*_localization.lua` 以外的本地化資料不在檢查範圍內。
 - 名為 `en` 的巢狀位置式子詞條仍可能與容器混淆，P2 尚未處理。
 - 既有繁中存續檢查會拒絕衍生 key 集合發生變動，沿用 #438 的行為。註解中的

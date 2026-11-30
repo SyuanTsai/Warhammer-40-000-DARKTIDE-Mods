@@ -377,6 +377,19 @@ return loc
 ''', encoding="utf-8")
         self.assert_diff_rejected(f'{ADDED}: return["merged"] 欄位 ["zh-tw"]：缺少繁中翻譯')
 
+    # Scenario：就地合併將具體的純英文詞條加入 localization。
+    # Purpose：PR 檢查須回報兩種合併方式加入的缺譯詞條。
+    def test_InterT53_diff_rejects_untranslated_in_place_merge_rows(self):
+        (self.repo / ADDED).write_text('''local loc = {group={}}
+table.merge_recursive(loc, {group={nested={en="Nested"}}})
+table.add_missing(loc, {plain={en="Plain"}})
+return loc
+''', encoding="utf-8")
+        self.assert_diff_rejected(
+            f'{ADDED}: return["group"]["nested"] 欄位 ["zh-tw"]：缺少繁中翻譯',
+            f'{ADDED}: return["plain"] 欄位 ["zh-tw"]：缺少繁中翻譯',
+        )
+
     # Scenario：table.append 擴充選項陣列，ipairs 再依選項產生詞條。
     # Purpose：保留陣列順序及原表身分，並驗證新增選項衍生的翻譯。
     def test_InterT55_diff_checks_table_append_generated_entries(self):

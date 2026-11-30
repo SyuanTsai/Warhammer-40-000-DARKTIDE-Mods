@@ -80,6 +80,27 @@ local settings=mod:io_dofile("settings")
 return {[settings.Enable]={en="Enable", ["zh-tw"]="TW"}}''')
         self.assertTrue(any("settings" in key and "Enable" in key for key in loaded))
 
+    # Scenario：LoadoutMonitor 迭代 io_dofile 回傳的 class_index 以產生職業名稱。
+    # Purpose：未知的職業清單須列為未驗證，並在嚴格模式下使檢查失敗。
+    def test_InterT31_loadoutmonitor_class_lookup_iteration_is_unverified(self):
+        source = b'''local mod = get_mod("LoadoutMonitor")
+local datalookup = mod:io_dofile("LoadoutMonitor/scripts/mods/LoadoutMonitor/LoadoutMonitor_lookup")
+local loc = {}
+for _, class in pairs(datalookup.class_index) do
+    loc["game_class_name_" .. class] = {en=class}
+end
+return loc
+'''
+        for options, status in (([], 0), (["--strict-dynamic"], 1)):
+            stderr = io.StringIO()
+            with self.subTest(options=options), \
+                    patch("scripts.localization_lint.Path.read_bytes", return_value=source), \
+                    contextlib.redirect_stderr(stderr):
+                self.assertEqual(main([*options, "example_localization.lua"]), status)
+                self.assertIn(f"NOT VERIFIED 1 項；失敗 {status} 項", stderr.getvalue())
+                self.assertIn("pairs(io_dofile(LoadoutMonitor/scripts/mods/LoadoutMonitor/"
+                              "LoadoutMonitor_lookup).class_index)", stderr.getvalue())
+
     # Scenario：詞條的 key 來自 proxy，英中欄位皆為靜態字串。
     # Purpose：直接檢查也須列出動態 key，嚴格模式須計入這一項。
     def test_InterT32_dynamic_key_is_unverified(self):
@@ -122,6 +143,26 @@ return {}'''
             for argument in ("source", "target"):
                 self.assertIn(f"table.{operation}(global.Unknown.{operation}_{argument})", stderr.getvalue())
 
+    # Scenario：兩個就地合併函式各自接收 proxy 作為來源或目標。
+    # Purpose：空表接收動態來源時，仍須保留診斷並在嚴格模式下失敗。
+    def test_InterT35_in_place_merge_helpers_report_proxy_arguments(self):
+        source = b'''table.merge_recursive({}, Unknown.recursive_source)
+table.merge_recursive(Unknown.recursive_target, {})
+table.add_missing({}, Unknown.missing_source)
+table.add_missing(Unknown.missing_target, {})
+return {}
+'''
+        for options, status, failures in (([], 0, 0), (["--strict-dynamic"], 1, 4)):
+            stderr = io.StringIO()
+            with self.subTest(options=options), \
+                    patch("scripts.localization_lint.Path.read_bytes", return_value=source), \
+                    contextlib.redirect_stderr(stderr):
+                self.assertEqual(main([*options, "example_localization.lua"]), status)
+                self.assertIn(f"NOT VERIFIED 4 項；失敗 {failures} 項", stderr.getvalue())
+                for operation, name in (("merge_recursive", "recursive"), ("add_missing", "missing")):
+                    for argument in ("source", "target"):
+                        self.assertIn(f"table.{operation}(global.Unknown.{name}_{argument})", stderr.getvalue())
+
     # Scenario：一般表格在受控載入時執行 150000 次 next。
     # Purpose：proxy 的分派開銷不應耗盡一般表格原有的指令預算。
     def test_InterT36_native_next_fits_instruction_budget(self):
@@ -153,6 +194,32 @@ end
 return {}
 ''')
         self.assertEqual(loaded.unverified_sites, [("unverified_call", "global.Unknown.register", 3)])
+
+    # Scenario：就地合併含有既有子表、純量和新增子表的具體資料。
+    # Purpose：確認回傳原表、遞迴覆寫與複製，以及僅補缺項的語意。
+    def test_InterT37_in_place_merge_helpers_match_darktide(self):
+        loaded = load_localization(b'''local row = {en="Old", fr="Original"}
+local dst = {entry=row, replace={old=true}, new=false}
+local src = {entry={en="Updated", de="Neu"}, replace=0, new={child={en="New"}}}
+assert(table.merge_recursive(dst, src) == dst)
+assert(dst.entry == row and row.en == "Updated" and row.fr == "Original" and row.de == "Neu")
+assert(dst.replace == 0)
+assert(dst.new ~= src.new and dst.new.child ~= src.new.child and dst.new.child.en == "New")
+assert(src.entry.fr == nil)
+local cycle = {}
+cycle.self = cycle
+local merged = table.merge_recursive({}, cycle)
+assert(merged.self == merged)
+cycle.self, merged.self = nil, nil
+local defaults = {entry={it="Nuovo"}, disabled=true, added={en="Added"}}
+dst.disabled = false
+assert(table.add_missing(dst, defaults) == dst)
+assert(dst.entry == row and row.it == nil and dst.disabled == false and dst.added == defaults.added)
+return {entry=dst.entry, added=dst.added}
+''')
+        self.assertEqual(loaded['return["entry"]']['["en"]'], ("string", "Updated"))
+        self.assertEqual(loaded['return["added"]']['["en"]'], ("string", "Added"))
+        self.assertEqual(loaded.unverified_sites, [])
 
     # Scenario：列舉 proxy 之後，執行期或回傳表的型別驗證失敗。
     # Purpose：直接檔案模式仍須彙整失敗前已收集的 proxy 診斷。
@@ -229,6 +296,15 @@ return {}
             with self.subTest(action=action):
                 loaded = load_localization((action + '; return {ok={en="safe"}}').encode())
                 self.assertEqual(loaded['return["ok"]']['["en"]'], ("string", "safe"))
+
+    # Scenario：檔案開啟失敗使本地化程式略過讀檔分支。
+    # Purpose：維持 nil 回傳值，並明確標記讀檔無法驗證。
+    def test_InterT62_mods_io_open_returns_nil_and_records_call_site(self):
+        loaded = load_localization(b'''local file = Mods.lua.io.open("translations.lua", "r")
+assert(file == nil)
+return {}
+''')
+        self.assertEqual(loaded.unverified_sites, [("unverified_call", "Mods.lua.io.open", 1)])
 
     # Scenario: Load every real repository localization through the public CLI.
     # Purpose: New dependency shapes cannot silently break all PRs touching a mod.
