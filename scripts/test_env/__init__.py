@@ -63,7 +63,8 @@ def resolve_luajit_with_receipt(config=None, environ=os.environ):
         try:
             tool_root = managed.parents[2]
             absolute_root = tool_root.resolve()
-            if Path(executable) == absolute_root / managed.relative_to(tool_root):
+            expected = absolute_root / managed.relative_to(tool_root)
+            if Path(executable).parent.name == managed.parent.name and os.path.samefile(executable, expected):
                 receipt = absolute_root / "install-receipt.json"
                 if stat.S_ISREG(receipt.lstat().st_mode):
                     return executable, str(receipt)

@@ -182,6 +182,42 @@ class TestEnvironmentTests(unittest.TestCase):
                                  "no receipt (no integrity evidence)")
                 self.assertEqual(receipt.exists(), non_file)
 
+    # Scenario: 透過 junction 或 symlink 選到 commit 目錄實際名稱為大寫的 LuaJIT。
+    # Purpose: 即使預期路徑與解析後路徑指向同一執行檔，目錄名稱也須完全符合 commit。
+    def test_UnitT51_rejects_receipt_when_real_commit_directory_is_uppercase(self):
+        from scripts.test_env import resolve_luajit_with_receipt
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        actual_root = root / "實際 工具目錄"
+        executable = actual_root / "luajit" / COMMIT.upper() / ("luajit.exe" if os.name == "nt" else "luajit")
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        (actual_root / "install-receipt.json").touch()
+        tool_root = root / "ToolRoot"
+        expected_commit_dir = actual_root / "luajit" / COMMIT
+
+        def link_directory(link, target):
+            try:
+                if os.name == "nt":
+                    result = subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                                            capture_output=True, text=True, errors="replace")
+                    self.assertEqual(result.returncode, 0, f"無法建立測試 junction：{result.stderr or result.stdout}")
+                else:
+                    link.symlink_to(target, target_is_directory=True)
+            except OSError as error:
+                self.fail(f"無法建立測試 junction 或 symlink：{error}")
+
+        link_directory(tool_root, actual_root)
+        if not expected_commit_dir.exists():
+            link_directory(expected_commit_dir, executable.parent)
+        candidate = tool_root / "luajit" / COMMIT / executable.name
+        self.assertTrue(candidate.samefile(executable))
+        self.assertEqual(candidate.resolve().parent.name, COMMIT.upper())
+
+        result = resolve_luajit_with_receipt(configuration(tool_root), {"AI_TEST_ENV_ROOT": str(tool_root)})
+
+        self.assertEqual(result, (str(executable.resolve()), None))
+
     # Scenario: 明確的 LUAJIT 設定優先於受管理安裝，甚至可能指定同一檔案。
     # Purpose: 只有由 ToolRoot 解析的執行檔可搭配安裝收據。
     def test_UnitT48_explicit_luajit_never_uses_managed_receipt(self):
