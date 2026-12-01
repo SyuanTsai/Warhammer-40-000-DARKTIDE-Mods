@@ -28,10 +28,10 @@ python -m scripts.test_env.replay_samples `
   --compare "$env:LOCALAPPDATA\Temp\syp743-replay\old\results.json"
 ```
 
-輸出為 `results.json` 與逐 MOD 表格 `results.md`，包含 repo OLD 基準版本／SHA、樣本是否相符，以及 `pr_path`：`pr-ready`、`needs-translation`、`technical-block`、`needs-human` 或 `error`。只有 `pr-ready` 的 `would_create_pr` 為 `true`；`needs-translation` 為 `null`，Markdown 顯示「待翻譯」，表示 P3 必須先完成翻譯才可能建立 PR。
+輸出為 `results.json` 與逐 MOD 表格 `results.md`，包含 repo OLD 基準版本／SHA、樣本是否相符，以及 `pr_path`：`pr-ready`、`needs-translation`、`technical-block`、`needs-human` 或 `error`。阻擋分類直接使用 `scripts/mod_update_orchestrate/blocking.py` 的正式 `classify_workset_result`、ready／blocked 判斷與 `headline`，JSON／Markdown 會保留其 reason 結構及必要決策，不再使用暫行原因映射。只有 `pr-ready` 的 `would_create_pr` 為 `true`；`needs-translation` 為 `null`，Markdown 顯示「待翻譯」，表示 P3 必須先完成翻譯才可能建立 PR。
 
 每筆樣本會比照 P3，在 repo root 建立一個 `.p3-localization-*` 暫存 run 目錄；成功、例外或逾時後只清除本輪記錄的該目錄。刪除前會把 `localization-workset.json` 複製到 `--out/<MOD>/`，第三方 NEW Lua 不會複製，只在結果 JSON 保留 SHA-256。結果若仍偵測到本輪 run 目錄，會加入警告。
 
-RAR 樣本需要系統已安裝且可由 `PATH` 找到的 7-Zip（`7zz` 或 `7z`）。工具不會自行下載或安裝；缺少時該 MOD 會保留為 error，訊息為「缺 7-Zip，無法解壓 rar」。
+RAR 樣本仍優先使用可由 `PATH` 找到的 7-Zip（`7zz` 或 `7z`）。只有 Windows 找不到 7-Zip 時，才改用 `%SystemRoot%\System32\tar.exe` 的 libarchive：先以 `-tf` 純檔名清單驗證路徑，再以 `-tvf` 固定 ASCII 欄位驗證項目類型與宣告大小，在解壓前拒絕連結、裝置檔、超量與高壓縮比項目；解壓後仍掃描實際類型、連結與大小。結果會記錄 `7z`、`tar` 或 `zip`，且 7z magic 不會誤標成 ZIP。工具不會自行下載或安裝；非 Windows、內建 tar 不存在，或其他不支援情況仍回報「缺 7-Zip，無法解壓 rar」。
 
 `--skill-ref` 只接受完整 commit SHA，會用 git CLI 取得並驗證後快取於 `%LOCALAPPDATA%\Temp\syp743-skill\<sha>`。`--skill-path` 會記錄絕對路徑與 HEAD SHA；若 checkout 含已追蹤或未追蹤異動，版本顯示為 `<sha>+dirty(<內容雜湊前12碼>)`。兩者不可並用，未指定時採用 `scripts/mod_update_orchestrate/report.py` 的目前固定 SHA。
