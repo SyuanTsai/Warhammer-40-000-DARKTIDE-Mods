@@ -5,3 +5,33 @@
 只有從 `<ToolRoot>/luajit/<commit>/luajit[.exe]` 選到受管理的執行檔、實際目錄名稱與 commit 完全相符，且 `<ToolRoot>/install-receipt.json` 是一般檔案時，協調器才考慮傳遞收據。自動傳遞需要 `PATH` 上有 `pwsh`，由 PowerShell 查詢目標入口的參數中繼資料。當入口宣告 `-LuaJitReceiptPath`（Skill PR #80）時，協調器會傳入收據。入口未宣告參數或查詢失敗時，協調器會記錄略過完整性檢查的原因。
 
 `python -m scripts.test_env` 在找到可用的本機收據時會回報收據路徑和 `receipt available (not verified by this check)`。CI 沒有本機收據時，會回報 `receipt: null` 和 `no receipt (no integrity evidence)`。透過有效的 `LUAJIT` 覆寫選擇執行檔時也會回報這兩個值，即使覆寫指向受管理的同一個執行檔。Skill 收到收據後，會比對收據記錄的雜湊，驗證 LuaJIT 自該次安裝以來的完整性。
+
+## SYP-743 四筆樣本重跑
+
+`replay_samples` 會先把 NEW／OLD 原壓縮檔複製到本輪 repo 外的隔離工作目錄，再對副本驗證 SHA256，且只解壓已驗證的副本。工作集一律使用目前 repo HEAD 的 OLD 繁中；樣本 OLD 與 repo `.hash` 不同只會記錄在結果，不會中止重跑。它不執行翻譯、Apply、Receipt、Git 寫入或 GitHub／Drive 寫入。樣本與輸出目錄都必須位於 repo 外。
+
+```powershell
+# 使用 repo 目前固定的 Skill commit；預設讀取 %LOCALAPPDATA%\Temp\syp743-samples
+python -m scripts.test_env.replay_samples
+
+# 指定 Skill commit、單一樣本、輸出與每 MOD timeout
+python -m scripts.test_env.replay_samples `
+  --skill-ref c04621f60d16ad61c817c23d5bc734dab10c6c0e `
+  --only markers-improved-aio `
+  --samples-root "$env:LOCALAPPDATA\Temp\syp743-samples" `
+  --out "$env:LOCALAPPDATA\Temp\syp743-replay\candidate" `
+  --timeout-minutes 60
+
+# 使用本機 Skill worktree，並與另一輪結果做 A/B 對照
+python -m scripts.test_env.replay_samples `
+  --skill-path E:\path\to\Skill-Darktide-Translate `
+  --compare "$env:LOCALAPPDATA\Temp\syp743-replay\old\results.json"
+```
+
+輸出為 `results.json` 與逐 MOD 表格 `results.md`，包含 repo OLD 基準版本／SHA、樣本是否相符，以及 `pr_path`：`pr-ready`、`needs-translation`、`technical-block`、`needs-human` 或 `error`。只有 `pr-ready` 的 `would_create_pr` 為 `true`；`needs-translation` 為 `null`，Markdown 顯示「待翻譯」，表示 P3 必須先完成翻譯才可能建立 PR。
+
+每筆樣本會比照 P3，在 repo root 建立一個 `.p3-localization-*` 暫存 run 目錄；成功、例外或逾時後只清除本輪記錄的該目錄。刪除前會把 `localization-workset.json` 複製到 `--out/<MOD>/`，第三方 NEW Lua 不會複製，只在結果 JSON 保留 SHA-256。結果若仍偵測到本輪 run 目錄，會加入警告。
+
+RAR 樣本需要系統已安裝且可由 `PATH` 找到的 7-Zip（`7zz` 或 `7z`）。工具不會自行下載或安裝；缺少時該 MOD 會保留為 error，訊息為「缺 7-Zip，無法解壓 rar」。
+
+`--skill-ref` 只接受完整 commit SHA，會用 git CLI 取得並驗證後快取於 `%LOCALAPPDATA%\Temp\syp743-skill\<sha>`。`--skill-path` 會記錄絕對路徑與 HEAD SHA；若 checkout 含已追蹤或未追蹤異動，版本顯示為 `<sha>+dirty(<內容雜湊前12碼>)`。兩者不可並用，未指定時採用 `scripts/mod_update_orchestrate/report.py` 的目前固定 SHA。
