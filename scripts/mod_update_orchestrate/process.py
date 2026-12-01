@@ -18,11 +18,12 @@ from scripts.mod_update_watch.registry import README_MOD, TAIPEI, TrackedMod, _l
 from scripts.mod_update_watch.safe_extract import ArchiveError, DEFAULT_LIMITS, WINDOWS_DEVICE, extract
 
 from .base import digest, find_base, folder_id
+from .blocking import headline, issue_markdown, summary_lines, workflow_command_text
 from .discover import already_recorded, latest_receipt, matches_issue, receipt_key, recorded_version, unresolved_external_label
 from .eol import FORMAT_ONLY, MIXED_EOL, default_format, matches_except_uniform_eol, normalize, repo_bytes
 from .gameplay_context import gameplay_translation_args
 from .gate import validate_git, validate_paths, validate_upstream
-from .localization import Localization, LocalizationError, log_stage, read_json
+from .localization import Localization, LocalizationBlocked, LocalizationError, log_stage, read_json
 from .loc_layout import FALLBACK_NOTE, preserve_layout
 from .merge import change_summary, merge_tree, private_changes
 from .pr import (
@@ -252,6 +253,7 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
             return None
         if status == 2:
             _budget(github, number, nexus_id, receipt, mod, summary)
+            github.resolve(number, set(), {"technical-localization", "update-pr"})
             emit(f"翻譯超額：{summary['apiItemCount']} 項")
             return None
         if status == 3:
@@ -266,6 +268,7 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
                 with Path(output).open("a", encoding="utf-8", newline="\n") as stream:
                     stream.write("api_failed=true\n")
             github.note(number, "api", "翻譯 API 失敗，稍後重跑可沿用已核准項目。")
+            github.resolve(number, set(), {"technical-localization", "update-pr"})
             raise RuntimeError("翻譯 API 失敗，請檢查 7 天保留的狀態與快取")
         if status == 5:
             raise NeedsHuman("localization", "缺少 ANTHROPIC_API_KEY。\n\n"
@@ -520,7 +523,8 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                 publication["terminology_evidence"] = evidence
             else:
                 title, body, conflicts = outcome
-            resolved = {"archive", "layout", "registry", "budget", "localization", "main", "publication", "private-fix"}
+            resolved = {"archive", "layout", "registry", "budget", "localization", "localization-decision",
+                        "main", "publication", "private-fix"}
             if conflicts:
                 github.needs_human(number, "merge", "\n".join(f"- merge-conflict：{cell(item)}" for item in conflicts))
             else:
@@ -530,14 +534,42 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                                     mode, conflicts, upstream_oid or base_oid, paths, route=route,
                                     mod_staged=True, emit=emit, branch=branch,
                                     **({"review": review} if review is not None else {}), **publication)
-                github.resolve(number, resolved)
-            emit(f"更新 PR #{pr_number} 已發布")
+                github.resolve(number, resolved, {"technical-localization"})
+                result = f"結果：已建 PR #{pr_number}（{github.pull_url(pr_number)}）"
+                github.note(number, "update-pr", result)
+            emit(result)
+            return
+        except LocalizationBlocked as error:
+            if reviewing:
+                raise
+            block = error.block
+            lines = summary_lines(block)
+            block_headline = headline(block)
+            if not dry_run:
+                if block.kind == "human":
+                    github.needs_human(number, "localization-decision", issue_markdown(block))
+                    github.resolve(number, {"localization"}, {"technical-localization", "update-pr"})
+                else:
+                    github.note(number, "technical-localization", issue_markdown(block))
+                    github.resolve(number, {"localization", "localization-decision"}, {"update-pr"})
+            if block.kind == "human":
+                emit(f"結果：{block_headline}")
+                for line in lines[1:]:
+                    emit(line)
+            else:
+                annotation = workflow_command_text(f"Nexus {nexus_id} {block_headline}")
+                print(f"::warning title=P3 技術驗證阻擋::{annotation}")
+                emit("結果：技術驗證阻擋")
+                for line in lines:
+                    emit(line)
             return
         except NeedsHuman as error:
             if reviewing:
                 raise
             if not dry_run:
                 github.needs_human(number, error.reason, str(error))
+                github.resolve(number, set(), {"technical-localization", "update-pr"})
+            emit(f"結果：待人判斷：{plain(error)}")
             emit(str(error))
             return
         except TreeError as error:
@@ -545,6 +577,8 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                 raise
             if not dry_run:
                 github.needs_human(number, "layout", str(error))
+                github.resolve(number, set(), {"technical-localization", "update-pr"})
+            emit(f"結果：待人判斷：{plain(error)}")
             emit(str(error))
             return
         except (ArchiveError, LocalizationError, DriveError) as error:
@@ -554,6 +588,8 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
             if not dry_run:
                 github.needs_human(number, "localization" if isinstance(error, LocalizationError)
                                    else "archive", note)
+                github.resolve(number, set(), {"technical-localization", "update-pr"})
+            emit(f"結果：待人判斷：{plain(note)}")
             emit(note)
             return
         finally:

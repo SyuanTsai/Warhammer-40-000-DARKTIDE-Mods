@@ -9,10 +9,11 @@ from unittest.mock import Mock, patch
 from scripts.test_env import resolve_luajit
 
 from scripts.localization_lint.runtime import LocalizationValidationError
+from scripts.mod_update_orchestrate.blocking import classify_workset_result
 from scripts.mod_update_orchestrate.gate import validate_private
 from scripts.mod_update_orchestrate.github import GitHub
 from scripts.mod_update_orchestrate.loc_layout import FALLBACK_NOTE
-from scripts.mod_update_orchestrate.localization import Localization
+from scripts.mod_update_orchestrate.localization import Localization, LocalizationBlocked
 from scripts.mod_update_orchestrate.private_fix import private_fix, translate_private
 from scripts.mod_update_orchestrate.records import mark_private_readme
 from scripts.mod_update_orchestrate.tree import MODS
@@ -415,6 +416,15 @@ class PrivateFixTests(unittest.TestCase):
         self.assertEqual(generate.call_args.args[0].cache, self.scratch / "translation-cache")
         adapter.assert_not_called()
         apply.assert_not_called()
+
+    # Scenario: Private-fix regeneration receives a structured blocked Skill result.
+    # Purpose: Preserve the HEAD LocalizationError text consumed by the private-fix failure report.
+    def test_UnitT91_blocked_skill_keeps_head_error_message(self):
+        block = classify_workset_result({"status": "blocked", "reason": "missing_ast"})
+        with patch.object(Localization, "generate", side_effect=LocalizationBlocked(block)):
+            _, _, _, blocked = translate_private(
+                self.root, self.scratch, self.scratch / "skill", MOD, {LOC: b"English"}, BEFORE, 123)
+        self.assertEqual(blocked, ["- unsupported-localization-layout：Skill 無法建立靜態工作集"])
 
     # Scenario: 找到私人修正，但翻譯轉接層沒有核准工作集。
     # Purpose: 不 Apply、不自動合併，既有標記以草稿和 needs-human 供人工處理。

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from scripts.mod_update_orchestrate.base import find_base
+from scripts.mod_update_orchestrate.blocking import classify_workset_result, issue_markdown
 from scripts.mod_update_orchestrate.discover import discover
 from scripts.mod_update_orchestrate.github import BOT, GitHub
 from scripts.mod_update_orchestrate.main import emit_stop, main
@@ -467,6 +468,135 @@ class HumanAndPrTests(unittest.TestCase):
         github.resolve(7, {"localization"})
         self.assertEqual([write[:2] for write in writes], [("PATCH", "44"), ("PATCH", "44")])
         self.assertTrue(writes[-1][2]["body"].endswith("已解決"))
+
+    # Scenario: A successful later publication finds a prior technical localization note.
+    # Purpose: Mark the note resolved without making any needs-human label decision.
+    def test_UnitT25_resolve_technical_note_does_not_change_labels(self):
+        writes = []
+        stored = comment("<!-- mod-update-orchestrate:technical-localization -->\n\n舊原因", id=46)
+
+        def transport(method, url, headers, data):
+            if method == "GET":
+                return 200, {}, json.dumps([stored] if "comments" in url else issue()).encode()
+            writes.append((method, url, json.loads(data) if data else {}))
+            return 200, {}, b"{}"
+
+        with patch.dict(os.environ, {"GITHUB_TOKEN": "fake", "GITHUB_REPOSITORY": "owner/mods"}):
+            github = GitHub(transport)
+        github.resolve(7, set(), {"technical-localization"})
+        self.assertEqual(len(writes), 1)
+        self.assertIn("issues/comments/46", writes[0][1])
+        self.assertTrue(writes[0][2]["body"].endswith("已解決"))
+        self.assertFalse(any("labels" in url for _, url, _ in writes))
+
+    # Scenario: A successful publication result is followed by a technical block.
+    # Purpose: Resolve the stale update result while leaving the newly written technical note current.
+    def test_UnitT26_technical_result_replaces_update_pr_note(self):
+        comments = [comment("<!-- mod-update-orchestrate:update-pr -->\n\n結果：已建 PR #7", id=47)]
+        writes = []
+
+        def transport(method, url, headers, data):
+            payload = json.loads(data) if data else {}
+            if method == "GET":
+                return 200, {}, json.dumps(comments if "comments" in url else issue()).encode()
+            writes.append((method, url, payload))
+            if method == "POST" and url.endswith("/comments"):
+                comments.append(comment(payload["body"], id=48))
+            return 200, {}, b"{}"
+
+        with patch.dict(os.environ, {"GITHUB_TOKEN": "fake", "GITHUB_REPOSITORY": "owner/mods"}):
+            github = GitHub(transport)
+        github.note(7, "technical-localization", "新技術原因")
+        github.resolve(7, {"localization", "localization-decision"}, {"update-pr"})
+        update = next(payload["body"] for method, url, payload in writes
+                      if method == "PATCH" and url.endswith("comments/47"))
+        technical = next(payload["body"] for method, url, payload in writes
+                         if method == "POST" and url.endswith("comments"))
+        self.assertTrue(update.endswith("已解決"))
+        self.assertNotIn("已解決", technical)
+        self.assertFalse(any("labels" in url for _, url, _ in writes))
+
+    # Scenario: A technical run replaces an earlier human-localization result, with or without another human task.
+    # Purpose: Resolve stale localization notes and remove needs-human only when no other task remains.
+    def test_UnitT27_technical_run_resolves_stale_localization_label_safely(self):
+        for note_key in ("localization", "localization-decision"):
+            for has_merge in (False, True):
+                with self.subTest(note_key=note_key, has_merge=has_merge):
+                    self._assert_technical_resolution(note_key, has_merge)
+
+    def _assert_technical_resolution(self, note_key, has_merge):
+        writes = []
+        comments = [comment(f"<!-- mod-update-orchestrate:human-{note_key} -->\n\n舊原因", id=47)]
+        if has_merge:
+            comments.append(comment("<!-- mod-update-orchestrate:human-merge -->\n\n仍待處理", id=48))
+
+        def transport(method, url, headers, data):
+            if method == "GET":
+                payload = comments if "comments" in url else issue(labels=[{"name": "needs-human"}])
+                return 200, {}, json.dumps(payload).encode()
+            writes.append((method, url, json.loads(data) if data else {}))
+            return 200, {}, b"{}"
+
+        with patch.dict(os.environ, {"GITHUB_TOKEN": "fake", "GITHUB_REPOSITORY": "owner/mods"}):
+            github = GitHub(transport)
+        github.resolve(7, {"localization", "localization-decision"})
+        self.assertTrue(any(method == "PATCH" and "comments/47" in url
+                            and payload["body"].endswith("已解決")
+                            for method, url, payload in writes))
+        removed = any(method == "DELETE" and "labels/needs-human" in url
+                      for method, url, _ in writes)
+        self.assertEqual(removed, not has_merge)
+
+    # Scenario: A prior technical result becomes a human decision on the next run.
+    # Purpose: Resolve technical and legacy human notes while retaining needs-human for the new decision.
+    def test_UnitT28_human_transition_leaves_only_decision_outstanding(self):
+        comments = [
+            comment("<!-- mod-update-orchestrate:technical-localization -->\n\n技術原因", id=49),
+            comment("<!-- mod-update-orchestrate:human-localization -->\n\n舊人工原因", id=50),
+            comment("<!-- mod-update-orchestrate:update-pr -->\n\n結果：已建 PR #7", id=52),
+        ]
+        writes = []
+
+        def transport(method, url, headers, data):
+            payload = json.loads(data) if data else {}
+            if method == "GET":
+                result = comments if "comments" in url else issue(labels=[{"name": "needs-human"}])
+                return 200, {}, json.dumps(result).encode()
+            writes.append((method, url, payload))
+            if method == "POST" and url.endswith("/comments"):
+                comments.append(comment(payload["body"], id=51))
+            return 200, {}, b"[]" if url.endswith("/labels") else b"{}"
+
+        with patch.dict(os.environ, {"GITHUB_TOKEN": "fake", "GITHUB_REPOSITORY": "owner/mods"}):
+            github = GitHub(transport)
+        github.needs_human(7, "localization-decision", "新決定")
+        github.resolve(7, {"localization"}, {"technical-localization", "update-pr"})
+        patched = [payload["body"] for method, url, payload in writes if method == "PATCH"]
+        self.assertEqual(sum(body.endswith("已解決") for body in patched), 3)
+        self.assertFalse(any(method == "DELETE" and "labels/needs-human" in url
+                             for method, url, _ in writes))
+
+    # Scenario: A maximal rendered blocker comment is wrapped in the longest note marker.
+    # Purpose: Keep the final GitHub API body within the 60,000-character comment limit.
+    def test_UnitT29_note_marker_and_content_fit_github_limit(self):
+        sent = []
+
+        def transport(method, url, headers, data):
+            if method == "GET":
+                return 200, {}, b"[]"
+            sent.append(json.loads(data))
+            return 200, {}, b"{}"
+
+        huge = "x" * 70_000
+        block = classify_workset_result({
+            "blockingContract": "localization-blockers-v1", "outcome": "needs-human-decision",
+            "reason": huge, "blockers": [],
+            "humanDecisions": [{"required": True, "decision": huge}],
+        })
+        with patch.dict(os.environ, {"GITHUB_TOKEN": "fake", "GITHUB_REPOSITORY": "owner/mods"}):
+            github = GitHub(transport)
+        github.note(7, "human-localization-decision", issue_markdown(block))
+        self.assertLessEqual(len(sent[0]["body"]), 60_000)
 
     # Scenario: 既有同 MOD PR 更新時遠端 head 可核對，自動合併具備條件。
     # Purpose: 固定分支使用精確 lease，PR upsert 與 merge 綁定驗證過的 SHA。

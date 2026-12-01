@@ -17,6 +17,7 @@ from threading import Lock
 
 from scripts import test_env
 
+from .blocking import classify_workset_result, is_blocked_workset_result, is_ready_workset_result
 from .loc_layout import literal_has_boundary_quote, unwrap_literal_outer_double_quotes
 from .report import blocked_units
 from .reviewed import (
@@ -35,6 +36,12 @@ _RECEIPT_PARAMETER_QUERY = (
 
 class LocalizationError(ValueError):
     pass
+
+
+class LocalizationBlocked(LocalizationError):
+    def __init__(self, block):
+        self.block = block
+        super().__init__("unsupported-localization-layout：Skill 無法建立靜態工作集")
 
 
 def _skill_script_path(skill_root, script):
@@ -196,7 +203,9 @@ class Localization:
             "-ModRelativePath", self.mod_path, "-StagingModPath", self.stage,
             "-OutputPath", self.workset, "-SourceId", self.source_id, "-TranslationMode", "update",
         )
-        if result.get("status") != "ready":
+        if is_blocked_workset_result(result):
+            raise LocalizationBlocked(classify_workset_result(result))
+        if not is_ready_workset_result(result):
             raise LocalizationError("unsupported-localization-layout：Skill 無法建立靜態工作集")
         document = read_json(self.workset)
         binding = document.get("translationBinding") or {}
