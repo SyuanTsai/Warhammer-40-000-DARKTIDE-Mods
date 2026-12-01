@@ -1,13 +1,16 @@
 import argparse
 import hashlib
 import json
+import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from scripts.test_env import replay_samples
 
@@ -522,24 +525,123 @@ class ReplaySampleTests(unittest.TestCase):
         self.assertTrue((output / "localization-workset.json").is_file())
         self.assertFalse(any(output.rglob("new.lua")))
 
-    # Scenario: Given a worker exceeds its per-MOD deadline.
-    # Purpose: The parent records the exact P3 run and removes it after subprocess timeout.
+    # Scenario: Given a POSIX worker exceeds its per-MOD deadline.
+    # Purpose: The worker session is killed and reaped before timeout handling continues.
+    def test_UnitT85_posix_timeout_kills_process_group_and_waits(self):
+        command = [sys.executable, "-c", "pass"]
+        events = []
+        proc = MagicMock(pid=4321)
+        proc.__enter__.return_value = proc
+        effects = [
+            subprocess.TimeoutExpired(command, 0.01),
+            0,
+        ]
+
+        def kill_group(pid, sig):
+            events.append(("killpg", pid, sig))
+
+        def wait(*args, **kwargs):
+            events.append(("wait", args, kwargs))
+            result = effects.pop(0)
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+        proc.wait.side_effect = wait
+        with patch.object(replay_samples, "IS_WINDOWS", False), \
+                patch.object(replay_samples.subprocess, "Popen", return_value=proc) as popen, \
+                patch.object(replay_samples.os, "killpg", side_effect=kill_group, create=True):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                replay_samples._run_worker(command, cwd=self.root, timeout=0.01)
+
+        self.assertEqual(events[0][0], "wait")
+        self.assertEqual(events[1], ("killpg", 4321, replay_samples.SIGKILL))
+        self.assertEqual(events[2][0], "wait")
+        self.assertEqual(popen.call_args.kwargs["start_new_session"], True)
+
+    # Scenario: Given Ctrl+C interrupts a POSIX worker wait.
+    # Purpose: BaseException handling kills and reaps the process group before re-raising.
+    def test_UnitT85a_keyboard_interrupt_kills_process_group_and_waits(self):
+        command = [sys.executable, "-c", "pass"]
+        proc = MagicMock(pid=4322)
+        proc.__enter__.return_value = proc
+        proc.wait.side_effect = [KeyboardInterrupt(), 0]
+
+        with patch.object(replay_samples, "IS_WINDOWS", False), \
+                patch.object(replay_samples.subprocess, "Popen", return_value=proc), \
+                patch.object(replay_samples.os, "killpg", create=True) as killpg, \
+                self.assertRaises(KeyboardInterrupt):
+            replay_samples._run_worker(command, cwd=self.root, timeout=1)
+
+        killpg.assert_called_once_with(4322, replay_samples.SIGKILL)
+        self.assertEqual(proc.wait.call_count, 2)
+
+    # Scenario: Given POSIX process-group termination is denied.
+    # Purpose: The worker is still killed and reaped, with the degraded cleanup reported.
+    def test_UnitT85b_killpg_oserror_falls_back_to_worker_kill(self):
+        proc = Mock(pid=4323)
+        proc.wait.return_value = 0
+
+        with patch.object(replay_samples, "IS_WINDOWS", False), \
+                patch.object(
+                    replay_samples.os, "killpg", side_effect=PermissionError("denied"), create=True,
+                ):
+            warning = replay_samples._terminate_worker_tree(proc)
+
+        proc.kill.assert_called_once_with()
+        proc.wait.assert_called_once_with()
+        self.assertIn("PermissionError", warning)
+
+    # Scenario: Given a Windows worker exceeds its per-MOD deadline.
+    # Purpose: taskkill terminates its tree and wait reaps it before the run directory is cleaned.
     def test_UnitT86_timeout_cleans_parent_recorded_p3_run(self):
         samples = self.root / "samples"
         samples.mkdir()
         out = self.root / "timeout-out"
         observed = {}
+        events = []
+        proc = MagicMock(pid=2468)
+        proc.__enter__.return_value = proc
+        wait_count = 0
 
-        def timeout_worker(command, **_kwargs):
+        def start_worker(command, **kwargs):
             request = Path(command[command.index("--worker-request") + 1])
             payload = json.loads(request.read_text(encoding="utf-8"))
             observed["run"] = Path(payload["run_directory"])
             self.assertTrue(observed["run"].is_dir())
-            raise subprocess.TimeoutExpired(command, 0.01)
+            observed["popen_kwargs"] = kwargs
+            return proc
+
+        def wait(*_args, **_kwargs):
+            nonlocal wait_count
+            wait_count += 1
+            events.append("wait-timeout" if wait_count == 1 else "wait-reap")
+            if wait_count == 1:
+                raise subprocess.TimeoutExpired("worker", 0.01)
+            return 1
+
+        def taskkill(command, **_kwargs):
+            events.append("taskkill")
+            self.assertEqual(command, ["taskkill.exe", "/T", "/F", "/PID", "2468"])
+            self.assertEqual(_kwargs["timeout"], replay_samples.TASKKILL_TIMEOUT_SECONDS)
+            return subprocess.CompletedProcess(command, 0)
+
+        original_cleanup = replay_samples._cleanup_run_directory
+
+        def cleanup(*args, **kwargs):
+            events.append("cleanup")
+            return original_cleanup(*args, **kwargs)
+
+        proc.wait.side_effect = wait
+        proc.poll.return_value = None
 
         identity = {"head_sha": "a" * 40, "display": "a" * 40}
         with patch.object(replay_samples, "resolve_skill", return_value=(self.root / "skill", identity)), \
-                patch.object(replay_samples.subprocess, "run", side_effect=timeout_worker):
+                patch.object(replay_samples, "IS_WINDOWS", True), \
+                patch.object(replay_samples.subprocess, "Popen", side_effect=start_worker), \
+                patch.object(replay_samples.shutil, "which", return_value="taskkill.exe"), \
+                patch.object(replay_samples.subprocess, "run", side_effect=taskkill), \
+                patch.object(replay_samples, "_cleanup_run_directory", side_effect=cleanup):
             exit_code = replay_samples.main([
                 "--samples-root", str(samples), "--only", "loadout-monitor",
                 "--out", str(out), "--timeout-minutes", "0.001",
@@ -547,8 +649,167 @@ class ReplaySampleTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 1)
         self.assertFalse(observed["run"].exists())
+        self.assertEqual(events, ["wait-timeout", "taskkill", "wait-reap", "cleanup"])
+        self.assertEqual(
+            observed["popen_kwargs"]["creationflags"],
+            replay_samples.CREATE_NEW_PROCESS_GROUP,
+        )
         report = json.loads((out / "results.json").read_text(encoding="utf-8"))
         self.assertIn("TimeoutError", report["results"][0]["error"])
+
+    # Scenario: Given taskkill is unavailable on a timed-out Windows worker.
+    # Purpose: The fallback kills and reaps the worker while carrying a warning to timeout handling.
+    def test_UnitT86a_missing_taskkill_falls_back_with_warning(self):
+        command = [sys.executable, "-c", "pass"]
+        proc = MagicMock(pid=1357)
+        proc.__enter__.return_value = proc
+        proc.wait.side_effect = [subprocess.TimeoutExpired(command, 0.01), 0]
+        with patch.object(replay_samples, "IS_WINDOWS", True), \
+                patch.object(replay_samples.subprocess, "Popen", return_value=proc), \
+                patch.object(replay_samples.shutil, "which", return_value=None), \
+                self.assertRaises(subprocess.TimeoutExpired) as raised:
+            replay_samples._run_worker(command, cwd=self.root, timeout=0.01)
+
+        proc.kill.assert_called_once_with()
+        self.assertEqual(proc.wait.call_count, 2)
+        self.assertIn("找不到 taskkill", raised.exception.termination_warning)
+
+    # Scenario: Given taskkill cannot be started for a timed-out Windows worker.
+    # Purpose: OSError falls back to killing and reaping the worker without hiding the timeout.
+    def test_UnitT86b_taskkill_oserror_falls_back_with_warning(self):
+        command = [sys.executable, "-c", "pass"]
+        proc = MagicMock(pid=1358)
+        proc.__enter__.return_value = proc
+        proc.wait.side_effect = [subprocess.TimeoutExpired(command, 0.01), 0]
+
+        with patch.object(replay_samples, "IS_WINDOWS", True), \
+                patch.object(replay_samples.subprocess, "Popen", return_value=proc), \
+                patch.object(replay_samples.shutil, "which", return_value="taskkill.exe"), \
+                patch.object(replay_samples.subprocess, "run", side_effect=OSError("denied")), \
+                self.assertRaises(subprocess.TimeoutExpired) as raised:
+            replay_samples._run_worker(command, cwd=self.root, timeout=0.01)
+
+        proc.kill.assert_called_once_with()
+        self.assertEqual(proc.wait.call_count, 2)
+        self.assertIn("OSError", raised.exception.termination_warning)
+
+    # Scenario: Given taskkill itself times out while terminating a Windows worker tree.
+    # Purpose: The worker fallback is killed and the original worker timeout remains reportable.
+    def test_UnitT86c_taskkill_timeout_falls_back_with_warning(self):
+        command = [sys.executable, "-c", "pass"]
+        proc = MagicMock(pid=1359)
+        proc.__enter__.return_value = proc
+        proc.wait.side_effect = [subprocess.TimeoutExpired(command, 0.01), 0]
+        taskkill_timeout = subprocess.TimeoutExpired("taskkill", 10)
+
+        with patch.object(replay_samples, "IS_WINDOWS", True), \
+                patch.object(replay_samples.subprocess, "Popen", return_value=proc), \
+                patch.object(replay_samples.shutil, "which", return_value="taskkill.exe"), \
+                patch.object(replay_samples.subprocess, "run", side_effect=taskkill_timeout), \
+                self.assertRaises(subprocess.TimeoutExpired) as raised:
+            replay_samples._run_worker(command, cwd=self.root, timeout=0.01)
+
+        proc.kill.assert_called_once_with()
+        self.assertEqual(proc.wait.call_count, 2)
+        self.assertIn("TimeoutExpired", raised.exception.termination_warning)
+
+    # Scenario: Given taskkill returns nonzero after the worker has already exited.
+    # Purpose: Descendant-cleanup risk is retained as a warning instead of silently discarded.
+    def test_UnitT86d_taskkill_nonzero_warns_when_worker_already_exited(self):
+        proc = Mock(pid=1360)
+        proc.poll.return_value = 1
+        proc.wait.return_value = 1
+        completed = subprocess.CompletedProcess(["taskkill"], 128)
+
+        with patch.object(replay_samples, "IS_WINDOWS", True), \
+                patch.object(replay_samples.shutil, "which", return_value="taskkill.exe"), \
+                patch.object(replay_samples.subprocess, "run", return_value=completed):
+            warning = replay_samples._terminate_worker_tree(proc)
+
+        proc.kill.assert_not_called()
+        self.assertIn("exit 128", warning)
+
+    # Scenario: Given a real worker starts a sleeping grandchild and then times out.
+    # Purpose: Process-tree termination leaves no live grandchild behind.
+    def test_UnitT86e_timeout_terminates_real_grandchild(self):
+        pid_file = self.root / "grandchild.pid"
+        worker = (
+            "import os, pathlib, subprocess, sys, time; "
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+            "pid_path = pathlib.Path(sys.argv[1]); "
+            "temp_path = pid_path.with_name(pid_path.name + '.tmp'); "
+            "temp_path.write_text(str(child.pid), encoding='ascii'); "
+            "os.replace(temp_path, pid_path); "
+            "time.sleep(60)"
+        )
+        command = [sys.executable, "-c", worker, str(pid_file)]
+
+        with self.assertRaises(subprocess.TimeoutExpired) as raised:
+            replay_samples._run_worker(command, cwd=replay_samples.ROOT, timeout=5)
+
+        self.assertTrue(pid_file.is_file(), "worker did not record the grandchild PID")
+        pid = int(pid_file.read_text(encoding="ascii"))
+
+        def force_stop_child():
+            try:
+                os.kill(pid, replay_samples.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError as error:
+                if not replay_samples.IS_WINDOWS or getattr(error, "winerror", None) not in (5, 87):
+                    raise
+
+        self.addCleanup(force_stop_child)
+
+        def child_is_running():
+            if replay_samples.IS_WINDOWS:
+                import ctypes
+
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+                kernel32.OpenProcess.restype = ctypes.c_void_p
+                kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+                kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+                kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+                handle = kernel32.OpenProcess(0x00100000, False, pid)
+                if not handle:
+                    error = ctypes.get_last_error()
+                    if error == 87:
+                        return False
+                    self.fail(f"OpenProcess failed for PID {pid} with Windows error {error}")
+                try:
+                    status = kernel32.WaitForSingleObject(handle, 0)
+                finally:
+                    kernel32.CloseHandle(handle)
+                if status == 0:
+                    return False
+                if status == 258:
+                    return True
+                self.fail(f"WaitForSingleObject returned unexpected status {status} for PID {pid}")
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            if not Path("/proc").is_dir():
+                return True
+            status = Path(f"/proc/{pid}/stat")
+            try:
+                fields = status.read_bytes().rpartition(b")")[2].split()
+            except FileNotFoundError:
+                return False
+            self.assertTrue(fields, f"could not parse process status for PID {pid}")
+            return fields[0] != b"Z"
+
+        termination_warning = getattr(raised.exception, "termination_warning", None)
+        if replay_samples.IS_WINDOWS and termination_warning and \
+                "access denied" in termination_warning.lower():
+            force_stop_child()
+            self.skipTest(f"taskkill is unavailable in this environment: {termination_warning}")
+
+        deadline = time.monotonic() + 5
+        while child_is_running() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(child_is_running(), f"grandchild PID {pid} is still running")
 
     # Scenario: Given duplicate --only values and one worker failure before a successful MOD.
     # Purpose: main de-duplicates selection and records later MODs instead of stopping early.
@@ -561,8 +822,11 @@ class ReplaySampleTests(unittest.TestCase):
 
         def worker(command, **_kwargs):
             calls.append(command)
+            proc = MagicMock()
+            proc.__enter__.return_value = proc
             if len(calls) == 1:
-                raise subprocess.CalledProcessError(1, command)
+                proc.wait.return_value = 1
+                return proc
             response = Path(command[command.index("--worker-result") + 1])
             response.write_text(json.dumps({
                 "slug": "numeric-ui", "mod": "Numeric UI", "version": None,
@@ -573,10 +837,11 @@ class ReplaySampleTests(unittest.TestCase):
                 "classification": "needs-human", "classification_basis": "暫行分類",
                 "duration_seconds": 0, "error": None, "gaps": [],
             }), encoding="utf-8")
-            return subprocess.CompletedProcess(command, 0)
+            proc.wait.return_value = 0
+            return proc
 
         with patch.object(replay_samples, "resolve_skill", return_value=(self.root / "skill", identity)), \
-                patch.object(replay_samples.subprocess, "run", side_effect=worker):
+                patch.object(replay_samples.subprocess, "Popen", side_effect=worker):
             exit_code = replay_samples.main([
                 "--samples-root", str(samples), "--out", str(out),
                 "--only", "loadout-monitor", "--only", "loadout-monitor",

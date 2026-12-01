@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import json
+import locale
 import os
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,10 @@ TECHNICAL_REASONS = {
 }
 AFFECTED_ACTIONS = {"AI_REQUIRED", "BLOCKED", "RESTORE_OLD_ZH_TW", "ACCEPT_REMOVAL"}
 RUN_PREFIX = ".p3-localization-"
+IS_WINDOWS = os.name == "nt"
+CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+SIGKILL = getattr(signal, "SIGKILL", 9)
+TASKKILL_TIMEOUT_SECONDS = 10
 OLD_BEHAVIOR_SOURCE = "GitHub Actions run 46635016378"
 OLD_BEHAVIOR = {
     "loadout-monitor": {"status": "blocked", "reason": "unsupported-localization-layout",
@@ -613,6 +619,72 @@ def _worker(args):
     return 0
 
 
+def _terminate_worker_tree(proc):
+    """Terminate a worker and all descendants, then reap the worker."""
+    warning = None
+    try:
+        if IS_WINDOWS:
+            taskkill = shutil.which("taskkill")
+            if taskkill:
+                try:
+                    completed = subprocess.run(
+                        [taskkill, "/T", "/F", "/PID", str(proc.pid)],
+                        capture_output=True, text=True,
+                        encoding=locale.getpreferredencoding(False), errors="replace",
+                        check=False, timeout=TASKKILL_TIMEOUT_SECONDS,
+                    )
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    proc.kill()
+                    warning = (
+                        f"taskkill 終止 worker 程序樹失敗（{type(error).__name__}: {error}）；"
+                        "已退回只終止 worker"
+                    )
+                else:
+                    if completed.returncode:
+                        if proc.poll() is None:
+                            proc.kill()
+                        detail = (completed.stderr or completed.stdout or "").strip()
+                        detail_suffix = f": {detail}" if detail else ""
+                        warning = (
+                            f"taskkill 終止 worker 程序樹失敗（exit {completed.returncode}"
+                            f"{detail_suffix}）；"
+                            "worker 已結束或已退回只終止 worker，子孫程序可能仍在執行"
+                        )
+            else:
+                proc.kill()
+                warning = "找不到 taskkill；已退回只終止 worker，子孫程序可能仍在執行"
+        else:
+            try:
+                os.killpg(proc.pid, SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError as error:
+                proc.kill()
+                warning = (
+                    f"終止 worker 程序群組失敗（{type(error).__name__}: {error}）；"
+                    "已退回只終止 worker"
+                )
+    finally:
+        proc.wait()
+    return warning
+
+
+def _run_worker(command, *, cwd, timeout):
+    popen_options = {"creationflags": CREATE_NEW_PROCESS_GROUP} if IS_WINDOWS else {
+        "start_new_session": True,
+    }
+    with subprocess.Popen(command, cwd=cwd, **popen_options) as proc:
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except BaseException as error:
+            termination_warning = _terminate_worker_tree(proc)
+            if isinstance(error, subprocess.TimeoutExpired):
+                error.termination_warning = termination_warning
+            raise
+        if returncode:
+            raise subprocess.CalledProcessError(returncode, command)
+
+
 def main(argv=None):
     args = parse_args(argv)
     if args.worker_request:
@@ -651,13 +723,13 @@ def main(argv=None):
         request.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         item = None
         try:
-            subprocess.run(
+            _run_worker(
                 [sys.executable, "-B", "-X", "utf8", "-m", "scripts.test_env.replay_samples",
                  "--worker-request", str(request), "--worker-result", str(response)],
-                cwd=root, timeout=args.timeout_minutes * 60, check=True,
+                cwd=root, timeout=args.timeout_minutes * 60,
             )
             item = json.loads(response.read_text(encoding="utf-8"))
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as error:
             item = {
                 "slug": slug, "mod": slug, "version": None, "skill_version": identity["display"],
                 "status": "error", "reason": None, "item_total": 0, "blocked_count": 0, "reason_counts": {},
@@ -669,6 +741,8 @@ def main(argv=None):
                 "error": f"TimeoutError: 超過每 MOD {args.timeout_minutes:g} 分鐘限制",
                 "old_behavior": {**OLD_BEHAVIOR.get(slug, {}), "source": OLD_BEHAVIOR_SOURCE},
             }
+            if getattr(error, "termination_warning", None):
+                item["warnings"] = [error.termination_warning]
         except (OSError, subprocess.CalledProcessError, ValueError) as error:
             item = {
                 "slug": slug, "mod": slug, "version": None, "skill_version": identity["display"],
