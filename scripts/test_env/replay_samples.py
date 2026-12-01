@@ -8,6 +8,7 @@ import os
 import re
 import signal
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,21 +18,23 @@ from datetime import datetime
 from pathlib import Path
 
 from scripts.mod_update_orchestrate.base import digest
+from scripts.mod_update_orchestrate.blocking import (
+    classify_workset_result, headline, is_blocked_workset_result, is_ready_workset_result,
+    summary_lines,
+)
 from scripts.mod_update_orchestrate.localization import Localization, read_json
 from scripts.mod_update_orchestrate.report import SKILL_SHA
 from scripts.mod_update_orchestrate.tree import MODS, is_localization, locate_mod, read_tree
 from scripts.mod_update_watch.registry import load_registry, parse_hash
-from scripts.mod_update_watch.safe_extract import UnsupportedArchive, extract
+from scripts.mod_update_watch.safe_extract import (
+    ArchiveEntry, CorruptArchive, DEFAULT_LIMITS, UnsupportedArchive, UnsafeArchive,
+    _path_parts, _reparse, _validate, extract,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL_REPOSITORY = "https://github.com/SyuanTsai/Skill-Darktide-Translate.git"
 SAMPLE_SLUGS = ("loadout-monitor", "numeric-ui", "markers-improved-aio", "uptime")
-TECHNICAL_REASONS = {
-    "mixed_io_dofile_loader",
-    "opaque_call_sequence_changed",
-    "unsupported_generated_localization_call",
-}
 AFFECTED_ACTIONS = {"AI_REQUIRED", "BLOCKED", "RESTORE_OLD_ZH_TW", "ACCEPT_REMOVAL"}
 RUN_PREFIX = ".p3-localization-"
 IS_WINDOWS = os.name == "nt"
@@ -193,13 +196,174 @@ def _copy_verified_archive(sample, manifest, group, work):
     return _verify_archive(copied, manifest, group)
 
 
-def _extract_archive(path, destination):
+def _windows_tar():
+    system_root = os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT")
+    if not system_root:
+        return None
+    candidate = Path(system_root, "System32", "tar.exe").resolve()
+    return candidate if candidate.is_file() else None
+
+
+def _tar_run(tar, args, archive, destination=None):
+    environment = {
+        key: os.environ[key] for key in ("SystemRoot", "SYSTEMROOT", "WINDIR")
+        if key in os.environ
+    }
+    scratch = destination.parent if destination is not None else archive.parent
+    environment.update(dict.fromkeys(("TMP", "TEMP", "TMPDIR"), str(scratch)))
     try:
-        return extract(path, destination)
+        completed = subprocess.run(
+            [str(tar), *args], shell=False, cwd=archive.parent, env=environment,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise CorruptArchive("Windows tar 無法執行或已逾時") from None
+    if completed.returncode:
+        raise CorruptArchive("Windows tar 無法列出或解壓封存，檔案可能已損壞或加密")
+    return completed.stdout
+
+
+def _decode_tar_listing(stdout):
+    if not isinstance(stdout, bytes):
+        raise CorruptArchive("Windows tar 清單輸出型別無效")
+    encoding = locale.getencoding() if hasattr(locale, "getencoding") else locale.getpreferredencoding(False)
+    try:
+        return stdout.decode(encoding, errors="strict")
+    except UnicodeError:
+        raise CorruptArchive("Windows tar 清單輸出編碼無效") from None
+
+
+_TAR_VERBOSE_ENTRY = re.compile(
+    rb"^([-dhlcbps?][rwxstST-]{9}[+@.]?)\s+\d+\s+\S+\s+\S+\s+(\d+)\s+"
+)
+
+
+def _tar_listing(stdout, verbose_stdout, root, archive_size, limits=DEFAULT_LIMITS):
+    names = []
+    for line in _decode_tar_listing(stdout).splitlines():
+        if not line.strip():
+            continue
+        name = line
+        _path_parts(name)
+        names.append(name)
+        if len(names) > limits.max_entries:
+            raise UnsafeArchive("項目數超過上限")
+    if not isinstance(verbose_stdout, bytes):
+        raise UnsafeArchive("Windows tar 詳細清單輸出型別無效")
+    verbose_lines = [line for line in verbose_stdout.splitlines() if line.strip()]
+    if len(verbose_lines) != len(names):
+        raise UnsafeArchive("Windows tar 清單項目數不一致")
+    entries = []
+    for name, line in zip(names, verbose_lines):
+        match = _TAR_VERBOSE_ENTRY.match(line)
+        if match is None:
+            raise UnsafeArchive("Windows tar 詳細清單格式無法安全解析")
+        kind = match.group(1)[:1]
+        if kind not in (b"-", b"d"):
+            raise UnsafeArchive("Windows tar 封存含連結或裝置檔")
+        entries.append(ArchiveEntry(
+            name, int(match.group(2)), max(1, archive_size), kind == b"d",
+        ))
+    info = _validate("rar", entries, limits, root)
+    if info.total_size > limits.max_ratio * max(1, archive_size):
+        raise UnsafeArchive("封存檔整體壓縮比超過上限")
+    return info
+
+
+def _scan_tar_output(root, listing, archive_size, limits=DEFAULT_LIMITS):
+    metadata = root.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or _reparse(root):
+        raise UnsafeArchive("解壓目錄已被替換")
+
+    expected_names = {entry.name.removesuffix("/") for entry in listing.entries}
+    allowed_dirs = set(expected_names)
+    for entry in listing.entries:
+        parts = _path_parts(entry.name)
+        allowed_dirs.update("/".join(parts[:depth]) for depth in range(1, len(parts)))
+
+    found_names = set()
+    actual_entries = []
+    pending = [root]
+    while pending:
+        for path in pending.pop().iterdir():
+            metadata = path.lstat()
+            mode = metadata.st_mode
+            if (stat.S_ISLNK(mode) or _reparse(path)
+                    or not path.resolve().is_relative_to(root)):
+                raise UnsafeArchive("解壓結果含連結或超出解壓目錄")
+            name = path.relative_to(root).as_posix()
+            if stat.S_ISDIR(mode):
+                if name not in allowed_dirs:
+                    raise UnsafeArchive("解壓結果含未宣告的資料夾")
+                found_names.add(name)
+                pending.append(path)
+                actual_entries.append(ArchiveEntry(name + "/", 0, max(1, archive_size), True))
+                continue
+            if (not stat.S_ISREG(mode) or metadata.st_nlink > 1
+                    or name not in expected_names):
+                raise UnsafeArchive("解壓結果含未宣告的項目、連結或裝置檔")
+            found_names.add(name)
+            actual_entries.append(ArchiveEntry(
+                name, metadata.st_size, max(1, archive_size), False,
+            ))
+
+    if not expected_names.issubset(found_names):
+        raise CorruptArchive("解壓結果與 Windows tar 清單不符")
+    info = _validate("rar", actual_entries, limits, root)
+    if info.total_size > limits.max_ratio * max(1, archive_size):
+        raise UnsafeArchive("封存檔整體壓縮比超過上限")
+    return sorted(root.joinpath(*_path_parts(entry.name)) for entry in info.entries if not entry.is_dir)
+
+
+def _extract_with_windows_tar(path, destination, *, limits=DEFAULT_LIMITS):
+    path, destination = Path(path).resolve(), Path(destination)
+    if path.stat().st_size > limits.max_archive_bytes:
+        raise UnsafeArchive("壓縮檔大小超過上限")
+    if _reparse(destination):
+        raise UnsafeArchive("解壓目錄是連結")
+    destination = destination.resolve()
+    if destination.is_relative_to(ROOT.resolve()):
+        raise UnsafeArchive("Windows tar 解壓目錄不得位於 repo 內")
+    destination.mkdir(parents=True, exist_ok=True)
+    if any(destination.iterdir()):
+        raise UnsafeArchive("解壓目錄必須為空")
+    tar = _windows_tar()
+    if tar is None:
+        raise UnsupportedArchive("缺 7-Zip，無法解壓 rar")
+    archive_size = path.stat().st_size
+    listing = _tar_run(tar, ["-tf", str(path)], path)
+    verbose_listing = _tar_run(tar, ["-tvf", str(path)], path)
+    info = _tar_listing(listing, verbose_listing, destination, archive_size, limits)
+    complete = False
+    try:
+        _tar_run(tar, ["-xf", str(path), "-C", str(destination)], path, destination)
+        files = _scan_tar_output(destination, info, archive_size, limits)
+        complete = True
+        return files
+    finally:
+        if not complete:
+            if destination.is_symlink() or destination.is_file():
+                destination.unlink()
+            elif _reparse(destination):
+                destination.rmdir()
+            elif destination.is_dir():
+                shutil.rmtree(destination)
+            destination.mkdir()
+
+
+def _extract_archive(path, destination):
+    with path.open("rb") as stream:
+        magic = stream.read(7)
+    is_rar = magic.startswith(b"Rar!\x1a\x07")
+    is_7z = magic.startswith(b"7z\xbc\xaf\x27\x1c")
+    try:
+        extract(path, destination)
+        return "7z" if is_rar or is_7z else "zip"
     except UnsupportedArchive as error:
-        with path.open("rb") as stream:
-            magic = stream.read(7)
-        if magic.startswith(b"Rar!\x1a\x07") and "找不到 7-Zip" in str(error):
+        if is_rar and "找不到 7-Zip" in str(error):
+            if IS_WINDOWS and _windows_tar() is not None:
+                _extract_with_windows_tar(path, destination)
+                return "tar"
             raise UnsupportedArchive("缺 7-Zip，無法解壓 rar") from error
         raise
 
@@ -249,24 +413,17 @@ def _cleanup_run_directory(run, result, *, artifact_output=None):
         warnings.append(f"本輪 run 目錄仍殘留：{run}")
 
 
-def _reason_code(reason):
-    if not isinstance(reason, str) or not reason.strip():
-        return "unspecified"
-    value = reason.strip()
-    match = re.match(r"([a-z][a-z0-9_]*)(?=\s|:|$)", value)
-    return match.group(1) if match else value
-
-
-def _workset_facts(response, document):
+def _workset_facts(response, document, block=None):
     units = document.get("units") if isinstance(document, dict) else None
     units = units if isinstance(units, list) else []
+    if block is None and is_blocked_workset_result(response):
+        block = classify_workset_result(response)
     coverages = []
     if isinstance(document, dict):
         for side in ("old", "new"):
             side_document = document.get(side)
             coverage = side_document.get("coverage") if isinstance(side_document, dict) else None
             coverages.append(coverage if isinstance(coverage, dict) else {})
-    raw_reasons = []
     affected = []
     blocked_units = []
     for unit in units:
@@ -276,42 +433,29 @@ def _workset_facts(response, document):
         if action in AFFECTED_ACTIONS:
             key = unit.get("key") or unit.get("unitId")
             if key is not None:
-                affected.append(f"{key}（{_reason_code(unit.get('blockedReason') or action or 'changed')}）")
-        if action == "BLOCKED" or unit.get("blockedReason"):
+                label = str(key)
+                if unit.get("blockedReason"):
+                    label += f"（{unit['blockedReason']}）"
+                affected.append(label)
+        if action == "BLOCKED":
             blocked_units.append(unit)
-            raw_reasons.append(unit.get("blockedReason") or action or "unspecified")
-    count_candidates = [len(blocked_units)]
-    for coverage in coverages:
-        coverage_reasons = coverage.get("blockedReasons") or []
-        if isinstance(coverage_reasons, list):
-            raw_reasons.extend(coverage_reasons)
-            count_candidates.append(len(coverage_reasons))
-        elif isinstance(coverage_reasons, int) and not isinstance(coverage_reasons, bool):
-            if coverage_reasons >= 0:
-                count_candidates.append(coverage_reasons)
-        elif isinstance(coverage_reasons, str) and coverage_reasons.strip():
-            raw_reasons.append(coverage_reasons)
-            count_candidates.append(1)
-    response_reasons = response.get("blockingItems") or response.get("blocked") or []
-    if isinstance(response_reasons, list):
-        for item in response_reasons:
-            if isinstance(item, dict):
-                raw_reasons.append(item.get("reason") or item.get("code") or "unspecified")
-                key = item.get("key") or item.get("unitId")
-                if key is not None:
-                    affected.append(str(key))
-            else:
-                raw_reasons.append(item)
-        count_candidates.append(len(response_reasons))
-    elif isinstance(response_reasons, int) and not isinstance(response_reasons, bool):
-        if response_reasons >= 0:
-            count_candidates.append(response_reasons)
-    elif isinstance(response_reasons, str) and response_reasons.strip():
-        raw_reasons.append(response_reasons)
-        count_candidates.append(1)
-    codes = [_reason_code(reason) for reason in raw_reasons if reason]
-    blocked_count = max(count_candidates)
-    total = len(units)
+    if block is not None:
+        blocked_count = block.blocked_count
+        if blocked_count is None:
+            blocked_count = len(blocked_units)
+            blockers = response.get("blockers")
+            if not blocked_count and isinstance(blockers, list):
+                blocked_count = len(blockers)
+        total = block.unit_count if block.unit_count is not None else len(units)
+        codes = [
+            f"{reason.code}/{reason.detail_code}"
+            if reason.detail_code else (reason.code or "未分類")
+            for reason in block.reasons
+        ]
+    else:
+        blocked_count = len(blocked_units)
+        total = len(units)
+        codes = []
     if not total:
         for coverage in reversed(coverages):
             for key in ("itemCount", "total", "totalItems", "entryCount"):
@@ -329,29 +473,48 @@ def _workset_facts(response, document):
     return total, blocked_count, pending_ai_count, codes, list(dict.fromkeys(affected))
 
 
-def determine_pr_path(status, blocked_count, pending_ai_count, reason_codes, error=None):
+def _blocking_details(block):
+    return {
+        "kind": block.kind,
+        "outcome": block.outcome,
+        "headline": headline(block),
+        "raw_reason": block.raw_reason,
+        "decision": block.decision,
+        "required_decision": block.decision,
+        "blocked_count": block.blocked_count,
+        "unit_count": block.unit_count,
+        "reason_summary": summary_lines(block)[1:],
+        "reasons": [{
+            "code": reason.code,
+            "detail_code": reason.detail_code,
+            "subject": reason.subject,
+            "stage": reason.stage,
+            "missing_evidence": reason.missing_evidence,
+            "scope": reason.scope,
+            "side": reason.side,
+            "key": reason.key,
+            "expression": reason.expression,
+            "text": reason.text,
+        } for reason in block.reasons],
+    }
+
+
+def determine_pr_path(response, pending_ai_count=0, error=None, preblocked_count=0):
     """Describe the next P3 path without claiming that this replay publishes a PR."""
-    if error or status == "error":
+    if error:
         return "error"
-    if any(code in TECHNICAL_REASONS for code in reason_codes):
-        return "technical-block"
-    if status != "ready" or blocked_count:
-        return "needs-human"
-    if pending_ai_count:
-        return "needs-translation"
-    return "pr-ready"
+    if is_blocked_workset_result(response):
+        return "needs-human" if classify_workset_result(response).kind == "human" else "technical-block"
+    if is_ready_workset_result(response):
+        if preblocked_count:
+            return "needs-human"
+        return "needs-translation" if pending_ai_count else "pr-ready"
+    return "error"
 
 
-def can_reach_pr(status, blocked_count, error, pending_ai_count=0, reason_codes=()):
+def can_reach_pr(response, error=None, pending_ai_count=0, preblocked_count=0):
     """Return true only when no translation or other work remains before the PR-capable path."""
-    return determine_pr_path(
-        status, blocked_count, pending_ai_count, reason_codes, error
-    ) == "pr-ready"
-
-
-def classify_result(status, blocked_count, reason_codes, error=None, pending_ai_count=0):
-    """Temporary SYP-743 mapping until a shared work-line B classifier exists."""
-    return determine_pr_path(status, blocked_count, pending_ai_count, reason_codes, error)
+    return determine_pr_path(response, pending_ai_count, error, preblocked_count) == "pr-ready"
 
 
 def _invoke_workset(loc, new_tree):
@@ -377,14 +540,17 @@ def _validate_workset(response, document):
     """Return the effective status after enforcing P3's workset admission contract."""
     response_status = response.get("status")
     document_status = document.get("status")
-    if response_status and document_status and response_status != document_status:
+    outcome = response.get("outcome")
+    contract_result = (
+        response.get("blockingContract") == "localization-blockers-v1"
+        and isinstance(outcome, str) and bool(outcome)
+    )
+    if not contract_result and response_status and document_status and response_status != document_status:
         raise ValueError(
             f"Skill response/document status 不一致：{response_status} / {document_status}"
         )
-    status = response_status or document_status or "error"
-    if status == "ready":
-        if response_status != "ready":
-            raise ValueError("ready 工作集缺少 response status=ready")
+    if is_ready_workset_result(response):
+        status = "ready"
         if not document:
             raise ValueError("ready 工作集缺少 localization-workset.json")
         if not isinstance(document.get("units"), list):
@@ -392,7 +558,12 @@ def _validate_workset(response, document):
         binding = document.get("translationBinding")
         if not isinstance(binding, dict) or not binding.get("rulesSha256") or not binding.get("glossarySha256"):
             raise ValueError("ready 工作集缺少規則與詞彙表 SHA")
-    return status
+        return status
+    if is_blocked_workset_result(response):
+        return "blocked"
+    if contract_result:
+        raise ValueError("contract-v1 工作集 outcome 既非 ready 亦非 blocked")
+    raise ValueError("Skill 工作集結果既非 ready 亦非 blocked")
 
 
 def replay_sample(sample, root, skill, skill_version, *, workspace=None, workset_runner=None,
@@ -406,7 +577,8 @@ def replay_sample(sample, root, skill, skill_version, *, workspace=None, workset
         "pending_ai_required_count": 0,
         "reason_counts": {}, "affected_keys": {"items": [], "total": 0},
         "pr_path": "error", "would_create_pr": False, "classification": "error",
-        "classification_basis": "暫行分類", "duration_seconds": 0, "error": None,
+        "classification_basis": "scripts/mod_update_orchestrate/blocking.py",
+        "duration_seconds": 0, "error": None,
         "gaps": [],
         "old_behavior": {**OLD_BEHAVIOR.get(sample.name, {}), "source": OLD_BEHAVIOR_SOURCE},
     }
@@ -439,8 +611,8 @@ def replay_sample(sample, root, skill, skill_version, *, workspace=None, workset
         baseline = parse_hash(hash_path.read_text(encoding="utf-8-sig")) if hash_path.is_file() else {}
         repo_baseline_sha256 = (baseline.get("sha256") or "").lower()
         new_root, old_root = work / "new", work / "old"
-        _extract_archive(new_archive, new_root)
-        _extract_archive(old_archive, old_root)
+        new_extractor = _extract_archive(new_archive, new_root)
+        old_extractor = _extract_archive(old_archive, old_root)
         new_mod = locate_mod(new_root, mod.directory)
         old_mod = locate_mod(old_root, mod.directory)
         new_tree = read_tree(new_mod, include_localization=True)
@@ -456,6 +628,7 @@ def replay_sample(sample, root, skill, skill_version, *, workspace=None, workset
             "old_matches_repo_baseline": old_sha256 == repo_baseline_sha256,
             "old_version": _manifest_field(manifest, "old", "version"),
             "old_archive_items": len(old_tree), "repo_localization": repo_localizations[0],
+            "extraction_methods": {"new": new_extractor, "old": old_extractor},
         }
         result.update(
             old_matches_repo_baseline=old_sha256 == repo_baseline_sha256,
@@ -486,10 +659,16 @@ def replay_sample(sample, root, skill, skill_version, *, workspace=None, workset
         if not isinstance(response, dict) or not isinstance(document, dict):
             raise ValueError("Skill 工作集回傳不是 JSON object")
         status = _validate_workset(response, document)
-        total, blocked_count, pending_ai_count, reasons, affected = _workset_facts(response, document)
+        block = classify_workset_result(response) if is_blocked_workset_result(response) else None
+        total, blocked_count, pending_ai_count, reasons, affected = _workset_facts(
+            response, document, block
+        )
         reason = response.get("reason") or document.get("reason")
-        if reason:
-            reasons.append(_reason_code(reason))
+        units = document.get("units") if isinstance(document.get("units"), list) else []
+        preblocked_count = sum(
+            1 for unit in units
+            if isinstance(unit, dict) and unit.get("action") == "BLOCKED"
+        )
         error = None if status in {"ready", "blocked"} else f"未知工作集狀態：{status}"
         result.update(
             status=status, reason=reason, item_total=total, blocked_count=blocked_count,
@@ -497,7 +676,10 @@ def replay_sample(sample, root, skill, skill_version, *, workspace=None, workset
             reason_counts=dict(sorted(Counter(reasons).items())),
             affected_keys={"items": affected[:20], "total": len(affected)}, error=error,
         )
-        pr_path = determine_pr_path(status, blocked_count, pending_ai_count, reasons, error)
+        if block is not None:
+            result["blocking"] = _blocking_details(block)
+            result["required_decisions"] = [block.decision] if block.decision else []
+        pr_path = determine_pr_path(response, pending_ai_count, error, preblocked_count)
         result["pr_path"] = pr_path
         result["would_create_pr"] = True if pr_path == "pr-ready" else (None if pr_path == "needs-translation" else False)
         result["classification"] = pr_path
@@ -549,8 +731,9 @@ def render_markdown(report, *, compare=None):
     lines = [
         "# SYP-743 樣本重跑結果", "",
         "本工具只建立工作集，不執行翻譯、Apply、Receipt、Git 寫入或 GitHub 發布；PR 路徑會明確區分待翻譯與已可進入 PR 流程。",
-        "", "| MOD／版本 | Skill 版本 | repo OLD 基準 | status | 項目／阻擋／待翻譯 | 原因代碼 | 受影響鍵與理由 | 缺證／範圍 | PR 路徑 | would create PR | 分類 | 耗時 | 錯誤 |",
-        "|---|---|---|---:|---:|---|---|---|---|---:|---|---:|---|",
+        "分類依據為 `scripts/mod_update_orchestrate/blocking.py`；阻擋結果直接呈現其 headline、reason 結構與必要決策。",
+        "", "| MOD／版本 | Skill 版本 | repo OLD 基準 | status | 項目／阻擋／待翻譯 | 原因代碼 | 受影響鍵與理由 | 缺證／範圍 | 解壓方式 | PR 路徑 | would create PR | 分類 | B headline | 決策事項 | B reasons | 耗時 | 錯誤 |",
+        "|---|---|---|---:|---:|---|---|---|---|---|---:|---|---|---|---|---:|---|",
     ]
     for item in report.get("results", []):
         reasons = "、".join(f"{key} × {count}" for key, count in item.get("reason_counts", {}).items()) or "—"
@@ -565,11 +748,19 @@ def render_markdown(report, *, compare=None):
             baseline += " / " + ("相符" if matches else "不相符")
         pr_display = "待翻譯" if item.get("pr_path") == "needs-translation" else item.get("pr_path")
         would_create_pr = _format_would_create_pr(item)
+        blocking = item.get("blocking") or {}
+        decisions = "、".join(item.get("required_decisions") or []) or "—"
+        blocking_reasons = "<br>".join(blocking.get("reason_summary") or []) or "—"
+        extraction = json.dumps(
+            (item.get("inputs") or {}).get("extraction_methods"),
+            ensure_ascii=False, separators=(",", ":"),
+        ) if (item.get("inputs") or {}).get("extraction_methods") else "—"
         lines.append("| " + " | ".join(map(_cell, (
             f"{item.get('mod')} {item.get('version') or ''}".strip(), item.get("skill_version"),
             baseline, item.get("status"),
             f"{item.get('item_total', 0)} / {item.get('blocked_count', 0)} / {item.get('pending_ai_required_count', 0)}",
-            reasons, keys, gaps, pr_display, would_create_pr, item.get("classification"),
+            reasons, keys, gaps, extraction, pr_display, would_create_pr, item.get("classification"),
+            blocking.get("headline"), decisions, blocking_reasons,
             f"{item.get('duration_seconds', 0):.3f}s", item.get("error"),
         ))) + " |")
 
@@ -735,7 +926,8 @@ def main(argv=None):
                 "status": "error", "reason": None, "item_total": 0, "blocked_count": 0, "reason_counts": {},
                 "pending_ai_required_count": 0, "affected_keys": {"items": [], "total": 0},
                 "pr_path": "error", "would_create_pr": False,
-                "classification": "error", "classification_basis": "暫行分類",
+                "classification": "error",
+                "classification_basis": "scripts/mod_update_orchestrate/blocking.py",
                 "duration_seconds": args.timeout_minutes * 60,
                 "gaps": [],
                 "error": f"TimeoutError: 超過每 MOD {args.timeout_minutes:g} 分鐘限制",
@@ -749,7 +941,9 @@ def main(argv=None):
                 "status": "error", "reason": None, "item_total": 0, "blocked_count": 0, "reason_counts": {},
                 "pending_ai_required_count": 0, "affected_keys": {"items": [], "total": 0},
                 "pr_path": "error", "would_create_pr": False,
-                "classification": "error", "classification_basis": "暫行分類", "duration_seconds": 0,
+                "classification": "error",
+                "classification_basis": "scripts/mod_update_orchestrate/blocking.py",
+                "duration_seconds": 0,
                 "gaps": [],
                 "error": f"{type(error).__name__}: {error}",
                 "old_behavior": {**OLD_BEHAVIOR.get(slug, {}), "source": OLD_BEHAVIOR_SOURCE},
@@ -758,6 +952,7 @@ def main(argv=None):
             if item is None:
                 item = {
                     "slug": slug, "mod": slug, "status": "error", "classification": "error",
+                    "classification_basis": "scripts/mod_update_orchestrate/blocking.py",
                     "error": "RuntimeError: worker 未產生結果",
                 }
             _cleanup_run_directory(run, item, artifact_output=artifact_output)

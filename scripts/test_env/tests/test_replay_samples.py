@@ -2,17 +2,25 @@ import argparse
 import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import zipfile
+import zlib
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 from scripts.test_env import replay_samples
+
+
+BLOCKING_FIXTURES = (
+    Path(__file__).parents[2] / "mod_update_orchestrate" / "tests" / "fixtures" / "syp743"
+)
 
 
 class ReplaySampleTests(unittest.TestCase):
@@ -53,6 +61,26 @@ class ReplaySampleTests(unittest.TestCase):
             "status": "ready", "units": units or [],
             "translationBinding": {"rulesSha256": "rules", "glossarySha256": "glossary"},
         }
+
+    @staticmethod
+    def _rar4_stored(name, content):
+        def header(body):
+            return struct.pack("<H", zlib.crc32(body) & 0xffff) + body
+
+        encoded_name = name.encode("utf-8")
+        main = struct.pack("<BHHHI", 0x73, 0, 13, 0, 0)
+        file_body = struct.pack(
+            "<BHHIIBIIBBHI", 0x74, 0x8000, 32 + len(encoded_name),
+            len(content), len(content), 2, zlib.crc32(content) & 0xffffffff,
+            0, 20, 0x30, len(encoded_name), 0x20,
+        ) + encoded_name
+        end = struct.pack("<BHH", 0x7b, 0, 7)
+        return b"Rar!\x1a\x07\x00" + header(main) + header(file_body) + content + header(end)
+
+    @staticmethod
+    def _tar_verbose(kind="-", size=0):
+        permissions = "rwxr-xr-x" if kind == "d" else "rw-r--r--"
+        return f"{kind}{permissions} 1 owner group {size} Jan 01 00:00 entry\n".encode("ascii")
 
     # Scenario: Given the formal manifest stores paths relative to the sample directory.
     # Purpose: Both formal new/foo.zip and legacy foo.zip forms resolve inside their group.
@@ -181,10 +209,41 @@ class ReplaySampleTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["classification"], "technical-block")
+        self.assertEqual(
+            result["classification_basis"], "scripts/mod_update_orchestrate/blocking.py"
+        )
+        self.assertEqual(result["blocking"]["kind"], "technical")
         self.assertEqual(result["blocked_count"], 1)
+        self.assertEqual(result["inputs"]["extraction_methods"], {"new": "zip", "old": "zip"})
         self.assertEqual(result["affected_keys"]["items"], [
             "changed（unsupported_generated_localization_call）",
         ])
+
+    # Scenario: Given a contract-v1 result that requires a human decision.
+    # Purpose: The replay result exposes B's headline, structured reason, and decision item.
+    def test_UnitT15a_human_block_includes_decision_and_reason_structure(self):
+        sample = self._sample()
+        response = {
+            "status": "blocked", "blockingContract": "localization-blockers-v1",
+            "outcome": "needs-human-decision", "blockers": [{
+                "code": "ambiguous_owner", "detailCode": "two_candidates",
+                "scope": "unit", "side": "new", "key": "changed", "expression": None,
+                "stage": "classification", "missingEvidence": "owner proof",
+                "humanDecision": {"required": True, "decision": "選擇擁有者"},
+            }], "humanDecisions": [],
+        }
+        result = replay_samples.replay_sample(
+            sample, replay_samples.ROOT, self.root / "skill", "skill-head",
+            workspace=self.root / "work-human",
+            workset_runner=Mock(return_value=(response, {"status": "blocked", "units": []})),
+        )
+
+        self.assertEqual(result["classification"], "needs-human")
+        self.assertEqual(result["required_decisions"], ["選擇擁有者"])
+        self.assertEqual(result["blocking"]["reasons"][0]["code"], "ambiguous_owner")
+        self.assertEqual(result["blocking"]["reasons"][0]["stage"], "classification")
+        self.assertIn("待人判斷", result["blocking"]["headline"])
+        self.assertEqual(result["inputs"]["extraction_methods"], {"new": "zip", "old": "zip"})
 
     # Scenario: Given conflicting or incomplete ready workset output.
     # Purpose: Replay enforces the same response, units, and translation-binding gates as P3.
@@ -214,6 +273,48 @@ class ReplaySampleTests(unittest.TestCase):
                 self.assertFalse(result["would_create_pr"])
                 self.assertIn("ValueError", result["error"])
 
+    # Scenario: Given a contract-v1 outcome excluded from both ready and blocked admission.
+    # Purpose: Replay fails like P3 instead of falling back to the legacy blocked status.
+    def test_UnitT16a_contract_v1_automation_excluded_is_error(self):
+        sample = self._sample()
+        response = {
+            "status": "blocked", "blockingContract": "localization-blockers-v1",
+            "outcome": "automation-excluded", "blockers": [], "humanDecisions": [],
+        }
+        result = replay_samples.replay_sample(
+            sample, replay_samples.ROOT, self.root / "skill", "skill-head",
+            workspace=self.root / "work-excluded",
+            workset_runner=Mock(return_value=(response, {"status": "blocked", "units": []})),
+        )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["classification"], "error")
+        self.assertIn("contract-v1", result["error"])
+
+    # Scenario: Given missing/empty contract outcomes and a contradictory document status.
+    # Purpose: Admission follows B's non-empty outcome rule and never trusts document status alone.
+    def test_UnitT16b_invalid_response_cannot_inherit_document_status(self):
+        for response, document in (
+                ({}, {"status": "ready"}),
+                ({}, {"status": "blocked"}),
+                ({"blockingContract": "localization-blockers-v1", "outcome": "",
+                  "status": "blocked"}, {"status": "ready"})):
+            with self.subTest(response=response, document=document), self.assertRaises(ValueError):
+                replay_samples._validate_workset(response, document)
+
+    # Scenario: Given a B-ready response whose workset already contains a BLOCKED action.
+    # Purpose: Replay follows P3 and stops on the preblocked unit before translation or PR.
+    def test_UnitT16c_ready_response_with_preblocked_unit_needs_human(self):
+        sample = self._sample()
+        document = self._ready_document([{"key": "changed", "action": "BLOCKED"}])
+        result = replay_samples.replay_sample(
+            sample, replay_samples.ROOT, self.root / "skill", "skill-head",
+            workspace=self.root / "work-preblocked",
+            workset_runner=Mock(return_value=({"status": "ready"}, document)),
+        )
+        self.assertEqual(result["pr_path"], "needs-human")
+        self.assertFalse(result["would_create_pr"])
+
     # Scenario: Given workset units containing NONE and every actual Schema 15 action.
     # Purpose: Affected keys exclude non-change actions while retaining real impacts.
     def test_UnitT18_affected_keys_exclude_none_action(self):
@@ -233,50 +334,101 @@ class ReplaySampleTests(unittest.TestCase):
         self.assertFalse(any("same" in item for item in affected))
         self.assertEqual(len(affected), 4)
 
-    # Scenario: Given OLD-side reasons and scalar blocked fields from the Skill response.
-    # Purpose: Facts preserve structural reasons and safely use integer/string blocked counts.
-    def test_UnitT19_workset_facts_normalizes_old_coverage_and_scalar_blocked(self):
+    # Scenario: Given a blocked contract with empty units and unrelated coverage diagnostics.
+    # Purpose: Counts and grouped reasons come only from B's structured Block result.
+    def test_UnitT19_workset_facts_uses_b_block_with_empty_units(self):
+        response = {
+            "status": "blocked", "counts": {"blocked": 3}, "unitCount": 7,
+            "reason": "old: mixed_io_dofile_loader; key: opaque_call_sequence_changed",
+        }
         document = {
             "units": [],
-            "old": {"coverage": {"blockedReasons": ["mixed_io_dofile_loader: old"]}},
-            "new": {"coverage": {"blockedReasons": "opaque_call_sequence_changed: new"}},
+            "old": {"coverage": {"blockedReasons": ["must_not_be_counted"]}},
         }
-        _total, blocked, _pending, reasons, _affected = replay_samples._workset_facts(
-            {"status": "blocked", "blocked": 3}, document
+        total, blocked, _pending, reasons, _affected = replay_samples._workset_facts(
+            response, document
         )
-        self.assertEqual(blocked, 3)
-        self.assertIn("mixed_io_dofile_loader", reasons)
-        self.assertIn("opaque_call_sequence_changed", reasons)
+        self.assertEqual((total, blocked), (7, 3))
+        self.assertEqual(reasons, ["mixed_io_dofile_loader", "opaque_call_sequence_changed"])
 
-        _total, blocked, _pending, reasons, _affected = replay_samples._workset_facts(
-            {"status": "blocked", "blocked": "unknown_term: key"}, {"units": []}
-        )
-        self.assertEqual(blocked, 1)
-        self.assertEqual(reasons, ["unknown_term"])
+    # Scenario: Given all four SYP-743 blocking fixtures.
+    # Purpose: Replay counts and reason groups exactly match work-line B.
+    def test_UnitT19a_fixture_counts_and_reasons_match_b(self):
+        expected = {
+            "loadout-monitor-160-issue445.json": (3, 266),
+            "numeric-ui-14-issue313.json": (2, 157),
+            "markers-447-issue448.json": (27, 716),
+            "uptime-898-issue441.json": (30, 74),
+        }
+        for name, counts in expected.items():
+            with self.subTest(fixture=name):
+                response = json.loads((BLOCKING_FIXTURES / name).read_text(encoding="utf-8-sig"))
+                block = replay_samples.classify_workset_result(response)
+                total, blocked, _pending, reasons, _affected = replay_samples._workset_facts(
+                    response, {"units": []}
+                )
+                expected_reasons = [
+                    f"{reason.code}/{reason.detail_code}"
+                    if reason.detail_code else (reason.code or "未分類")
+                    for reason in block.reasons
+                ]
+                self.assertEqual((blocked, total), counts)
+                self.assertEqual(Counter(reasons), Counter(expected_reasons))
 
-    # Scenario: Given structural Skill reasons, unresolved units, or an execution error.
-    # Purpose: The temporary mapping separates technical blockers, human work, and hard errors.
-    def test_UnitT20_maps_blocking_classification(self):
-        self.assertEqual(
-            replay_samples.classify_result("blocked", 2, ["mixed_io_dofile_loader"]),
-            "technical-block",
+    # Scenario: Given the real Uptime fixture and a contract-v1 human decision.
+    # Purpose: Replay delegates technical/human classification and evidence to work-line B.
+    def test_UnitT20_uses_blocking_classifier_for_technical_and_human_results(self):
+        uptime = json.loads(
+            (BLOCKING_FIXTURES / "uptime-898-issue441.json").read_text(encoding="utf-8-sig")
         )
-        self.assertEqual(replay_samples.classify_result("ready", 1, ["unknown_term"]), "needs-human")
-        self.assertEqual(replay_samples.classify_result("ready", 0, []), "pr-ready")
-        self.assertEqual(
-            replay_samples.classify_result("ready", 0, [], pending_ai_count=1),
-            "needs-translation",
-        )
-        self.assertEqual(replay_samples.classify_result("error", 0, [], error="boom"), "error")
+        self.assertEqual(replay_samples.determine_pr_path(uptime), "technical-block")
+        uptime_block = replay_samples.classify_workset_result(uptime)
+        self.assertEqual(uptime_block.kind, "technical")
+        self.assertIsNone(uptime_block.decision)
+        self.assertTrue(any(reason.code == "opaque_call_sequence_changed"
+                            for reason in uptime_block.reasons))
+
+        human = {
+            "status": "blocked", "blockingContract": "localization-blockers-v1",
+            "outcome": "needs-human-decision", "blockers": [{
+                "code": "ambiguous_owner", "detailCode": "two_candidates",
+                "scope": "unit", "side": "new", "key": "loc_key",
+                "expression": None, "stage": "unit-classification",
+                "missingEvidence": "owner proof",
+                "humanDecision": {"required": True, "decision": "選擇擁有者"},
+            }], "humanDecisions": [{"required": True, "decision": "確認候選"}],
+        }
+        block = replay_samples.classify_workset_result(human)
+        details = replay_samples._blocking_details(block)
+        self.assertEqual(replay_samples.determine_pr_path(human), "needs-human")
+        self.assertEqual(details["decision"], "確認候選；選擇擁有者")
+        self.assertEqual(details["reasons"][0]["detail_code"], "two_candidates")
+        self.assertEqual(details["reasons"][0]["missing_evidence"], "owner proof")
+        self.assertEqual(details["headline"], replay_samples.headline(block))
+
+    # Scenario: Given a B-ready result with and without pending translation.
+    # Purpose: Replay retains only its own pr-ready/needs-translation simulation after B admission.
+    def test_UnitT21_ready_result_keeps_replay_pr_paths(self):
+        ready = {"status": "ready"}
+        self.assertEqual(replay_samples.determine_pr_path(ready), "pr-ready")
+        self.assertEqual(replay_samples.determine_pr_path(ready, pending_ai_count=1),
+                         "needs-translation")
+        self.assertEqual(replay_samples.determine_pr_path(ready, preblocked_count=1),
+                         "needs-human")
+        self.assertEqual(replay_samples.determine_pr_path({"status": "error"}), "error")
 
     # Scenario: Given ready, blocked, and failed worksets, when publication eligibility is simulated.
     # Purpose: Only the same unblocked P3 precondition may claim it can proceed toward a PR.
     def test_UnitT30_would_create_pr_requires_ready_unblocked_workset(self):
-        self.assertTrue(replay_samples.can_reach_pr("ready", 0, None))
-        self.assertFalse(replay_samples.can_reach_pr("blocked", 0, None))
-        self.assertFalse(replay_samples.can_reach_pr("ready", 1, None))
-        self.assertFalse(replay_samples.can_reach_pr("ready", 0, "failed"))
-        self.assertFalse(replay_samples.can_reach_pr("ready", 0, None, pending_ai_count=1))
+        self.assertTrue(replay_samples.can_reach_pr({"status": "ready"}))
+        self.assertFalse(replay_samples.can_reach_pr({"status": "blocked"}))
+        self.assertFalse(replay_samples.can_reach_pr({"status": "ready"}, error="failed"))
+        self.assertFalse(replay_samples.can_reach_pr(
+            {"status": "ready"}, pending_ai_count=1
+        ))
+        self.assertFalse(replay_samples.can_reach_pr(
+            {"status": "ready"}, preblocked_count=1
+        ))
 
     # Scenario: Given one replay result with affected keys and reasons, when Markdown is rendered.
     # Purpose: The local artifact remains a concise per-MOD acceptance table.
@@ -293,6 +445,13 @@ class ReplaySampleTests(unittest.TestCase):
                 "old_matches_repo_baseline": False,
                 "pr_path": "technical-block", "would_create_pr": False,
                 "classification": "technical-block",
+                "inputs": {"extraction_methods": {"new": "7z", "old": "tar"}},
+                "required_decisions": ["確認擁有者"],
+                "blocking": {
+                    "headline": "技術驗證阻擋（B）",
+                    "reason_summary": ["- mixed_io_dofile_loader（2）：old、new"],
+                    "reasons": [{"code": "mixed_io_dofile_loader", "text": "完整原因"}],
+                },
                 "duration_seconds": 1.25, "error": None,
             }],
         })
@@ -302,6 +461,11 @@ class ReplaySampleTests(unittest.TestCase):
         self.assertIn("mixed_io_dofile_loader × 2", markdown)
         self.assertIn("one、two（共 2）", markdown)
         self.assertIn("1.9.6 / " + "a" * 64 + " / 不相符", markdown)
+        self.assertIn('{"new":"7z","old":"tar"}', markdown)
+        self.assertIn("技術驗證阻擋（B）", markdown)
+        self.assertIn("確認擁有者", markdown)
+        self.assertIn("mixed_io_dofile_loader（2）：old、new", markdown)
+        self.assertNotIn("完整原因", markdown)
 
     # Scenario: Given a ready workset with pending AI_REQUIRED translation.
     # Purpose: Markdown says pending translation and never claims a PR would be created.
@@ -834,7 +998,8 @@ class ReplaySampleTests(unittest.TestCase):
                 "item_total": 0, "blocked_count": 1, "pending_ai_required_count": 0,
                 "reason_counts": {}, "affected_keys": {"items": [], "total": 0},
                 "pr_path": "needs-human", "would_create_pr": False,
-                "classification": "needs-human", "classification_basis": "暫行分類",
+                "classification": "needs-human",
+                "classification_basis": "scripts/mod_update_orchestrate/blocking.py",
                 "duration_seconds": 0, "error": None, "gaps": [],
             }), encoding="utf-8")
             proc.wait.return_value = 0
@@ -914,10 +1079,9 @@ class ReplaySampleTests(unittest.TestCase):
         }
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
-        with patch.object(
-            replay_samples, "extract",
-            side_effect=replay_samples.UnsupportedArchive("找不到 7-Zip"),
-        ):
+        with patch.object(replay_samples, "extract",
+                          side_effect=replay_samples.UnsupportedArchive("找不到 7-Zip")), \
+                patch.object(replay_samples, "IS_WINDOWS", False):
             result = replay_samples.replay_sample(
                 sample, replay_samples.ROOT, self.root / "skill", "skill-head",
                 workspace=self.root / "work-rar", workset_runner=Mock(),
@@ -926,15 +1090,290 @@ class ReplaySampleTests(unittest.TestCase):
         self.assertEqual(result["classification"], "error")
         self.assertIn("UnsupportedArchive: 缺 7-Zip，無法解壓 rar", result["error"])
 
+    # Scenario: Given Windows, a RAR, no 7-Zip, and the absolute built-in tar path.
+    # Purpose: The fallback is selected only after safe_extract reports missing 7-Zip.
+    def test_UnitT91_rar_uses_windows_tar_only_after_7zip_is_missing(self):
+        archive = self.root / "sample.rar"
+        archive.write_bytes(b"Rar!\x1a\x07\x01synthetic")
+        destination = self.root / "extract"
+        tar = Path(r"C:\Windows\System32\tar.exe")
+        fallback = Mock(return_value=[])
+        with patch.object(replay_samples, "IS_WINDOWS", True), \
+                patch.object(replay_samples, "_windows_tar", return_value=tar), \
+                patch.object(replay_samples, "extract",
+                             side_effect=replay_samples.UnsupportedArchive("找不到 7-Zip")) as seven_zip, \
+                patch.object(replay_samples, "_extract_with_windows_tar", fallback):
+            method = replay_samples._extract_archive(archive, destination)
+
+        seven_zip.assert_called_once_with(archive, destination)
+        fallback.assert_called_once_with(archive, destination)
+        self.assertEqual(method, "tar")
+
+        fallback.reset_mock()
+        with patch.object(replay_samples, "extract", return_value=[]):
+            self.assertEqual(replay_samples._extract_archive(archive, destination), "7z")
+        fallback.assert_not_called()
+
+    # Scenario: Given unsafe paths in the built-in tar name listing.
+    # Purpose: Name-only listing validation rejects traversal before extraction runs.
+    def test_UnitT91a_tar_listing_rejects_paths_and_links_before_extracting(self):
+        archive = self.root / "sample.rar"
+        archive.write_bytes(b"Rar!\x1a\x07\x01synthetic")
+        tar = self.root / "System32" / "tar.exe"
+        cases = [
+            b"../escape.txt\n",
+            b"/escape.txt\n",
+            b"C:/escape.txt\n",
+        ]
+        for index, listing in enumerate(cases):
+            with self.subTest(listing=listing):
+                completed = subprocess.CompletedProcess([str(tar), "-tf"], 0, listing, b"")
+                with patch.object(replay_samples, "_windows_tar", return_value=tar), \
+                        patch.object(replay_samples.subprocess, "run", return_value=completed) as run, \
+                        self.assertRaises(replay_samples.UnsafeArchive):
+                    replay_samples._extract_with_windows_tar(
+                        archive, self.root / f"unsafe-{index}"
+                    )
+                self.assertEqual(run.call_count, 2)
+
+    # Scenario: Given CP950 tar output with a Chinese path containing spaces.
+    # Purpose: Name-only parsing decodes the Windows ANSI code page without date-column assumptions.
+    def test_UnitT91aa_tar_listing_decodes_cp950_name_with_spaces(self):
+        name = "模組 名稱/file name.lua"
+        with patch.object(replay_samples.locale, "getencoding", return_value="cp950"):
+            info = replay_samples._tar_listing(
+                (name + "\n模組 名稱\n").encode("cp950"),
+                self._tar_verbose("-", 4) + self._tar_verbose("d", 0),
+                self.root / "extract", 100,
+            )
+        self.assertEqual([entry.name for entry in info.entries], [name, "模組 名稱"])
+        self.assertEqual([entry.is_dir for entry in info.entries], [False, True])
+        self.assertEqual([entry.size for entry in info.entries], [4, 0])
+
+    # Scenario: Given failed background text decoding represented by stdout=None.
+    # Purpose: The fallback fails closed with an archive error instead of AttributeError.
+    def test_UnitT91ab_tar_listing_rejects_none_without_splitlines_crash(self):
+        with self.assertRaisesRegex(replay_samples.CorruptArchive, "輸出型別"):
+            replay_samples._tar_listing(None, b"", self.root / "extract", 100)
+
+    # Scenario: Given verbose tar entries that are links, devices, or unparseable.
+    # Purpose: Every unsafe type is rejected before tar receives an extract command.
+    def test_UnitT91aba_tar_verbose_listing_rejects_unsafe_types_before_extract(self):
+        archive = self.root / "sample.rar"
+        archive.write_bytes(b"Rar!\x1a\x07\x01synthetic")
+        tar = self.root / "System32" / "tar.exe"
+        for index, kind in enumerate(("l", "h", "c", "b", "p", "s", "?")):
+            commands = []
+
+            def tar_run(_tar, args, _archive, destination=None):
+                commands.append(args[0])
+                return b"entry\n" if args[0] == "-tf" else self._tar_verbose(kind, 0)
+
+            with self.subTest(kind=kind), \
+                    patch.object(replay_samples, "_windows_tar", return_value=tar), \
+                    patch.object(replay_samples, "_tar_run", side_effect=tar_run), \
+                    self.assertRaisesRegex(replay_samples.UnsafeArchive, "連結或裝置檔"):
+                replay_samples._extract_with_windows_tar(
+                    archive, self.root / f"unsafe-type-{index}"
+                )
+            self.assertEqual(commands, ["-tf", "-tvf"])
+
+        with self.assertRaisesRegex(replay_samples.UnsafeArchive, "無法安全解析"):
+            replay_samples._tar_listing(
+                b"entry\n", b"not-a-tar-entry\n", self.root / "malformed", 100,
+            )
+        with self.assertRaisesRegex(replay_samples.UnsafeArchive, "項目數不一致"):
+            replay_samples._tar_listing(
+                b"one\ntwo\n", self._tar_verbose("-", 1), self.root / "mismatch", 100,
+            )
+
+    # Scenario: Given unsafe device names or declared sizes in verbose tar metadata.
+    # Purpose: Path, per-file, total-size, and overall-ratio limits run before extraction.
+    def test_UnitT91abb_tar_listing_rejects_devices_and_declared_bombs(self):
+        limits = SimpleNamespace(
+            max_archive_bytes=100, max_entries=10, max_file_bytes=10,
+            max_total_bytes=15, max_ratio=2,
+        )
+        with self.assertRaises(replay_samples.UnsafeArchive):
+            replay_samples._tar_listing(
+                b"CON\n", self._tar_verbose("-", 1), self.root / "device", 100, limits,
+            )
+        cases = (
+            (b"large.bin\n", self._tar_verbose("-", 11), 100, "單檔"),
+            (b"one.bin\ntwo.bin\n", self._tar_verbose("-", 8) * 2, 100, "總解壓"),
+            (b"ratio.bin\n", self._tar_verbose("-", 10), 4, "壓縮比"),
+        )
+        for names, verbose, archive_size, message in cases:
+            with self.subTest(message=message), \
+                    self.assertRaisesRegex(replay_samples.UnsafeArchive, message):
+                replay_samples._tar_listing(
+                    names, verbose, self.root / f"declared-{message}", archive_size, limits,
+                )
+
+    # Scenario: Given extracted output with undeclared files or a hard link.
+    # Purpose: The post-extract depth scan rejects both even after safe declarations.
+    def test_UnitT91abc_scan_tar_output_rejects_undeclared_and_hardlinked_files(self):
+        listing = replay_samples._tar_listing(
+            b"file.bin\n", self._tar_verbose("-", 1), self.root / "unused", 100,
+        )
+        undeclared = self.root / "undeclared"
+        undeclared.mkdir()
+        (undeclared / "file.bin").write_bytes(b"x")
+        (undeclared / "extra.bin").write_bytes(b"x")
+        with self.assertRaisesRegex(replay_samples.UnsafeArchive, "未宣告"):
+            replay_samples._scan_tar_output(undeclared, listing, 100)
+
+        reparse = self.root / "reparse"
+        reparse.mkdir()
+        reparse_file = reparse / "file.bin"
+        reparse_file.write_bytes(b"x")
+        with patch.object(
+                replay_samples, "_reparse",
+                side_effect=lambda path: Path(path) == reparse_file,
+        ), self.assertRaisesRegex(replay_samples.UnsafeArchive, "連結"):
+            replay_samples._scan_tar_output(reparse, listing, 100)
+
+        hardlinked = self.root / "hardlinked"
+        hardlinked.mkdir()
+        target = hardlinked / "file.bin"
+        target.write_bytes(b"x")
+        peer = self.root / "hardlink-peer.bin"
+        try:
+            os.link(target, peer)
+        except OSError as error:
+            self.skipTest(f"hard link unavailable: {error}")
+        with self.assertRaisesRegex(replay_samples.UnsafeArchive, "連結"):
+            replay_samples._scan_tar_output(hardlinked, listing, 100)
+
+    # Scenario: Given an unsafe extracted tree, a repo destination, or a non-empty destination.
+    # Purpose: Failed fallback leaves an empty scratch directory and rejects bad roots up front.
+    def test_UnitT91abd_tar_failure_cleans_output_and_rejects_bad_destinations(self):
+        archive = self.root / "sample.rar"
+        archive.write_bytes(b"Rar!\x1a\x07\x01synthetic")
+        tar = self.root / "System32" / "tar.exe"
+        destination = self.root / "failed-output"
+
+        def tar_run(_tar, args, _archive, destination=None):
+            if args[0] == "-tf":
+                return b"file.bin\n"
+            if args[0] == "-tvf":
+                return self._tar_verbose("-", 1)
+            destination.mkdir(exist_ok=True)
+            (destination / "file.bin").write_bytes(b"x")
+            (destination / "extra.bin").write_bytes(b"x")
+            return b""
+
+        with patch.object(replay_samples, "_windows_tar", return_value=tar), \
+                patch.object(replay_samples, "_tar_run", side_effect=tar_run), \
+                self.assertRaises(replay_samples.UnsafeArchive):
+            replay_samples._extract_with_windows_tar(archive, destination)
+        self.assertTrue(destination.is_dir())
+        self.assertEqual(list(destination.iterdir()), [])
+
+        with self.assertRaisesRegex(replay_samples.UnsafeArchive, "repo 內"):
+            replay_samples._extract_with_windows_tar(
+                archive, replay_samples.ROOT / ".p3-localization-forbidden"
+            )
+        nonempty = self.root / "nonempty"
+        nonempty.mkdir()
+        (nonempty / "keep.txt").write_text("keep", encoding="utf-8")
+        with self.assertRaisesRegex(replay_samples.UnsafeArchive, "必須為空"):
+            replay_samples._extract_with_windows_tar(archive, nonempty)
+
+    # Scenario: Given extracted bytes exactly at and just above the overall ratio boundary.
+    # Purpose: Archive size is a conservative packed-size bound and max_ratio remains enforced.
+    def test_UnitT91ac_tar_overall_ratio_boundary(self):
+        tar = self.root / "System32" / "tar.exe"
+        limits = SimpleNamespace(
+            max_archive_bytes=100, max_entries=10, max_file_bytes=100,
+            max_total_bytes=100, max_ratio=2,
+        )
+        for size, rejected in ((20, False), (21, True)):
+            with self.subTest(size=size):
+                archive = self.root / f"ratio-{size}.rar"
+                archive.write_bytes(b"x" * 10)
+                destination = self.root / f"ratio-{size}"
+
+                def tar_run(_tar, args, _archive, destination=None):
+                    if args[0] == "-tf":
+                        return b"file.bin\n"
+                    if args[0] == "-tvf":
+                        return self._tar_verbose("-", size)
+                    destination.mkdir(exist_ok=True)
+                    (destination / "file.bin").write_bytes(b"x" * size)
+                    return b""
+
+                with patch.object(replay_samples, "_windows_tar", return_value=tar), \
+                        patch.object(replay_samples, "_tar_run", side_effect=tar_run):
+                    if rejected:
+                        with self.assertRaisesRegex(replay_samples.UnsafeArchive, "壓縮比"):
+                            replay_samples._extract_with_windows_tar(
+                                archive, destination, limits=limits,
+                            )
+                    else:
+                        files = replay_samples._extract_with_windows_tar(
+                            archive, destination, limits=limits,
+                        )
+                        self.assertEqual(files, [destination / "file.bin"])
+
+    # Scenario: Given no platform-supported built-in tar fallback.
+    # Purpose: Non-Windows and missing-tar cases preserve the original actionable error.
+    def test_UnitT91b_rar_without_supported_tar_preserves_error(self):
+        archive = self.root / "sample.rar"
+        archive.write_bytes(b"Rar!\x1a\x07\x01synthetic")
+        for windows, tar in ((False, self.root / "tar.exe"), (True, None)):
+            with self.subTest(windows=windows, tar=tar), \
+                    patch.object(replay_samples, "IS_WINDOWS", windows), \
+                    patch.object(replay_samples, "_windows_tar", return_value=tar), \
+                    patch.object(replay_samples, "extract",
+                                 side_effect=replay_samples.UnsupportedArchive("找不到 7-Zip")), \
+                    self.assertRaisesRegex(replay_samples.UnsupportedArchive,
+                                           "缺 7-Zip，無法解壓 rar"):
+                replay_samples._extract_archive(archive, self.root / f"missing-{windows}")
+
+    # Scenario: Given Windows built-in tar and a programmatically generated stored RAR4.
+    # Purpose: Exercise missing 7-Zip through real RAR listing, extraction, scan, and tree read.
+    @unittest.skipUnless(replay_samples.IS_WINDOWS and replay_samples._windows_tar(),
+                         "requires Windows built-in tar")
+    def test_UnitT91c_real_windows_tar_rar4_reads_tree(self):
+        tar = replay_samples._windows_tar()
+        archive = self.root / "sample.rar"
+        archive.write_bytes(self._rar4_stored("Test Mod/file.lua", b"return {}\n"))
+        probe = subprocess.run(
+            [str(tar), "-tf", str(archive)], stdin=subprocess.DEVNULL,
+            capture_output=True, check=False,
+        )
+        if probe.returncode:
+            self.skipTest("此系統 tar 無法讀取程式產生的最小 stored RAR4 fixture")
+
+        destination = self.root / "real-extract"
+        with patch.object(replay_samples, "extract",
+                          side_effect=replay_samples.UnsupportedArchive("找不到 7-Zip")):
+            method = replay_samples._extract_archive(archive, destination)
+        tree = replay_samples.read_tree(destination / "Test Mod", include_localization=True)
+        self.assertEqual(method, "tar")
+        self.assertEqual(tree["file.lua"], b"return {}\n")
+
     # Scenario: Given a RAR extraction failure, when its signature is inspected.
     # Purpose: Detection reads only the seven-byte magic instead of loading the whole archive.
     def test_UnitT92_rar_detection_does_not_call_read_bytes(self):
         archive = self.root / "large.rar"
         archive.write_bytes(b"Rar!\x1a\x07\x01" + b"payload")
         with patch.object(replay_samples, "extract", side_effect=replay_samples.UnsupportedArchive("找不到 7-Zip")), \
+                patch.object(replay_samples, "IS_WINDOWS", False), \
                 patch.object(Path, "read_bytes", side_effect=AssertionError("must not read whole archive")):
             with self.assertRaisesRegex(replay_samples.UnsupportedArchive, "缺 7-Zip"):
                 replay_samples._extract_archive(archive, self.root / "extract")
+
+    # Scenario: Given a successful 7z archive extraction.
+    # Purpose: Extraction method records 7z magic as 7z rather than zip.
+    def test_UnitT92a_7z_magic_records_7z_extraction_method(self):
+        archive = self.root / "sample.7z"
+        archive.write_bytes(b"7z\xbc\xaf\x27\x1c\x00payload")
+        with patch.object(replay_samples, "extract", return_value=[]):
+            self.assertEqual(
+                replay_samples._extract_archive(archive, self.root / "extract-7z"), "7z"
+            )
 
     # Scenario: Given an invalid comparison file before replay begins.
     # Purpose: main rejects it before resolving Skill or starting any MOD worker.
