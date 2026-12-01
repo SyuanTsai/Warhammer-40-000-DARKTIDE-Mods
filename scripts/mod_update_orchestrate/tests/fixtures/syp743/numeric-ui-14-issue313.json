@@ -1,0 +1,22 @@
+{
+  "result": "passed",
+  "coverageAssurance": "document-proof-v2",
+  "status": "blocked",
+  "reason": "color_name: unsupported_generated_localization_key; pairs(loc)doif: localization_accumulator_reference_unproven; old: accumulator_statement_unproven: local; old: unproven_localization_units: color_name (unsupported_generated_localization_key); old: uncovered_language_fields; new: accumulator_statement_unproven: local; new: unproven_localization_units: color_name (unsupported_generated_localization_key); pairs(loc)doif (localization_accumulator_reference_unproven); new: uncovered_language_fields",
+  "idempotent": false,
+  "path": "/home/runner/work/Warhammer-40-000-DARKTIDE-Mods/Warhammer-40-000-DARKTIDE-Mods/mods/.p3-localization-wzw8oq06/review-artifacts/localization-workset.json",
+  "sha256": "a2f81fb736d62cc246d140bb9da72099fe7e127b9379da629eb81d452f793d10",
+  "unitCount": 157,
+  "counts": {
+    "unchanged": 85,
+    "localized_source": 0,
+    "missing_zh_tw": 0,
+    "zh_tw_only_changed": 0,
+    "source_changed_translation_unchanged": 0,
+    "source_and_translation_changed": 0,
+    "new_key": 70,
+    "deleted_key": 0,
+    "blocked": 2
+  },
+  "luajitIntegrity": "none (no receipt supplied)"
+}

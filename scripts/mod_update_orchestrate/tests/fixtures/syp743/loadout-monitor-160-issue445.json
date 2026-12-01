@@ -1,0 +1,22 @@
+{
+  "result": "passed",
+  "coverageAssurance": "document-proof-v2",
+  "status": "blocked",
+  "reason": "generate_translation(my_lid.common,nil,nil,lid): unsupported_generated_localization_call; generate_translation(my_lid.talents,\"def_\",nil,lid): unsupported_generated_localization_call; generate_translation(my_lid.notable,\"highlight_\",nil,lid): unsupported_generated_localization_call; old: accumulator_statement_unproven: mod; old: generated_prerequisite_opaque_expression: mod_description; old: ambiguous_key_path: generate_translation(my_lid.common,nil,nil,lid); old: ambiguous_key_path: generate_translation(my_lid.talents,\"def_\",nil,lid); old: ambiguous_key_path: generate_translation(my_lid.notable,\"highlight_\",nil,lid); old: mixed_io_dofile_loader; old: unproven_localization_units: generate_translation(my_lid.common,nil,nil,lid) (unsupported_generated_localization_call); generate_translation(my_lid.talents,\"def_\",nil,lid) (unsupported_generated_localization_call); generate_translation(my_lid.notable,\"highlight_\",nil,lid) (unsupported_generated_localization_call); old: unproven_source_fields: zh-cn (unproven_source_field), mod_description (unproven_source_field); new: accumulator_statement_unproven: mod; new: ambiguous_key_path: generate_translation(my_lid.common,nil,nil,lid); new: ambiguous_key_path: generate_translation(my_lid.talents,\"def_\",nil,lid); new: ambiguous_key_path: generate_translation(my_lid.notable,\"highlight_\",nil,lid); new: mixed_io_dofile_loader; new: opaque_expression_prelude_changed: mod_description; new: unproven_localization_units: generate_translation(my_lid.common,nil,nil,lid) (unsupported_generated_localization_call); generate_translation(my_lid.talents,\"def_\",nil,lid) (unsupported_generated_localization_call); generate_translation(my_lid.notable,\"highlight_\",nil,lid) (unsupported_generated_localization_call); new: unproven_source_fields: zh-cn (unproven_source_field), mod_description (unproven_source_field); new: opaque_call_sequence_changed",
+  "idempotent": false,
+  "path": "/home/runner/work/Warhammer-40-000-DARKTIDE-Mods/Warhammer-40-000-DARKTIDE-Mods/mods/.p3-localization-831cnuwt/review-artifacts/localization-workset.json",
+  "sha256": "0b0ba0e6ec0dd18de0bda25c7d6c7a6925b9115275819943fd633fc1d8ad849a",
+  "unitCount": 266,
+  "counts": {
+    "unchanged": 0,
+    "localized_source": 0,
+    "missing_zh_tw": 131,
+    "zh_tw_only_changed": 132,
+    "source_changed_translation_unchanged": 0,
+    "source_and_translation_changed": 0,
+    "new_key": 0,
+    "deleted_key": 0,
+    "blocked": 3
+  },
+  "luajitIntegrity": "none (no receipt supplied)"
+}

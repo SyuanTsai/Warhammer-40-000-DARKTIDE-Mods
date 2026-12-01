@@ -14,11 +14,13 @@ from unittest.mock import Mock, call, patch
 from scripts.localization_lint import LocalizationSyntaxError
 from scripts.localization_lint.runtime import LocalizationValidationError
 from scripts.mod_update_orchestrate.github import GitHub
+from scripts.mod_update_orchestrate.blocking import classify_workset_result
 from scripts.mod_update_orchestrate.loc_layout import FALLBACK_NOTE, decode_lua_string
 from scripts.mod_update_orchestrate.main import main
-from scripts.mod_update_orchestrate.localization import LocalizationError
+from scripts.mod_update_orchestrate.localization import LocalizationBlocked, LocalizationError
 from scripts.mod_update_orchestrate.pr import update_branch
 from scripts.mod_update_orchestrate.process import NeedsHuman, candidate, process
+from scripts.mod_update_orchestrate.tree import TreeError
 from scripts.mod_update_orchestrate.reviewed import review_template
 from scripts.mod_update_watch.handoff import Received
 from scripts.mod_update_watch.registry import _read_hash
@@ -51,6 +53,7 @@ class ExecutionTests(unittest.TestCase):
         self.github.comments.return_value = []
         self.github.pulls.return_value = []
         self.github.term_review_issue.return_value = 31
+        self.github.pull_url.return_value = "https://github.com/owner/mods/pull/22"
         self.loc = self.enterContext(patch("scripts.mod_update_orchestrate.process.Localization")).return_value
         self.loc.generate.return_value = PENDING
         self.mod = SimpleNamespace(nexus_id=123, directory="Example", name="範例", baseline_version="1",
@@ -89,7 +92,21 @@ class ExecutionTests(unittest.TestCase):
         self.assertIsNone(self.build_candidate())
         self.loc.apply.assert_not_called()
         self.github.budget_issue.assert_called_once()
+        self.github.resolve.assert_called_once_with(7, set(), {"technical-localization", "update-pr"})
         self.assertIn("workflow_dispatch nexus_id=123 max_items=2", self.github.budget_issue.call_args.args[4])
+
+    # Scenario: The translation API fails after a prior successful-publication marker.
+    # Purpose: Preserve the RuntimeError while resolving stale non-human result markers.
+    def test_UnitT25_api_failure_resolves_prior_update_result(self):
+        self.loc.translate.return_value = (3, {}, PENDING)
+        with self.assertRaisesRegex(RuntimeError, "翻譯 API 失敗"):
+            self.build_candidate()
+        self.github.note.assert_called_once_with(7, "api", "翻譯 API 失敗，稍後重跑可沿用已核准項目。")
+        self.github.resolve.assert_called_once_with(7, set(), {"technical-localization", "update-pr"})
+        self.assertLess(
+            self.github.mock_calls.index(call.note(7, "api", "翻譯 API 失敗，稍後重跑可沿用已核准項目。")),
+            self.github.mock_calls.index(call.resolve(7, set(), {"technical-localization", "update-pr"})),
+        )
 
     # Scenario: 回傳碼 0 的工作集仍有未核准內容。
     # Purpose: 阻止 Apply，並提供可編輯回原留言的鍵值、英文與原因。
@@ -309,6 +326,11 @@ class ExecutionTests(unittest.TestCase):
         self.git.assert_any_call("push", f"--force-with-lease={ref}:{'b' * 40}", "origin", f"HEAD:{ref}")
         self.assertNotIn("reviewed-translation-v1", self.github.write_pr.call_args.args[3])
         self.github.merge_pr.assert_called_once_with(22, "a" * 40)
+        result = "結果：已建 PR #22（https://github.com/owner/mods/pull/22）"
+        self.assertIn(result, self.messages())
+        self.github.note.assert_called_once_with(7, "update-pr", result)
+        self.assertIn("localization-decision", self.github.resolve.call_args.args[1])
+        self.assertEqual(self.github.resolve.call_args.args[2], {"technical-localization"})
 
     def test_pr_title_uses_unknown_for_missing_baseline_version(self):
         self.mod.baseline_version = None
@@ -360,6 +382,7 @@ class ExecutionTests(unittest.TestCase):
         self.github.write_pr.assert_not_called()
         self.github.term_review_issue.assert_not_called()
         self.github.needs_human.assert_not_called()
+        self.github.note.assert_not_called()
 
     def test_UnitT33_other_block_reason_still_prevents_pr(self):
         self.loc.translate.return_value = (0, {"blocked": [
@@ -525,9 +548,115 @@ class ExecutionTests(unittest.TestCase):
         download.assert_not_called()
         self.github.pulls.assert_not_called()
 
+    def run_process_error(self, error, *, dry_run=False):
+        with (patch("scripts.mod_update_orchestrate.process.latest_receipt", return_value=RECEIPT),
+              patch("scripts.mod_update_orchestrate.process.registry_mod", return_value=self.mod),
+              patch("scripts.mod_update_orchestrate.process.download"),
+              patch("scripts.mod_update_orchestrate.process.locate_mod"),
+              patch("scripts.mod_update_orchestrate.process.read_tree"),
+              patch("scripts.mod_update_orchestrate.process.candidate", side_effect=error)):
+            process(self.root, self.git, self.github, Mock(), "processed", 7, 123, 9001,
+                    self.scratch / "skill", self.scratch, self.scratch / "cache",
+                    dry_run=dry_run, emit=self.emit)
+
+    # Scenario: A blocked Skill result contains only technical verification reasons.
+    # Purpose: Write a technical marker note and warning without adding needs-human.
+    def test_UnitT51_technical_block_writes_note_and_warning(self):
+        block = classify_workset_result({
+            "status": "blocked", "reason": "color_name: unsupported_generated_localization_key",
+            "counts": {"blocked": 1}, "unitCount": 10,
+        })
+        with patch("builtins.print") as output:
+            self.run_process_error(LocalizationBlocked(block))
+        self.github.note.assert_called_once()
+        self.assertEqual(self.github.note.call_args.args[:2], (7, "technical-localization"))
+        self.github.resolve.assert_called_once_with(7, {"localization", "localization-decision"}, {"update-pr"})
+        self.github.needs_human.assert_not_called()
+        self.assertIn("結果：技術驗證阻擋", [call.args[0] for call in self.emit.call_args_list])
+        self.assertTrue(any(call.args[0].startswith("::warning title=P3 技術驗證阻擋::Nexus 123 ")
+                            for call in output.call_args_list))
+
+    # Scenario: A structured blocker explicitly asks for a human decision.
+    # Purpose: Keep human routing concrete and use the localization-decision marker.
+    def test_UnitT52_structured_human_block_uses_decision_route(self):
+        block = classify_workset_result({
+            "status": "ready", "blockingContract": "localization-blockers-v1",
+            "outcome": "needs-human-decision", "blockers": [{
+                "code": "ambiguous_owner", "detailCode": None, "scope": "unit", "side": "new",
+                "key": "loc_key", "expression": None, "stage": "unit-classification",
+                "missingEvidence": "擁有者", "humanDecision": None,
+            }], "humanDecisions": [{"required": True, "decision": "選擇擁有者"}],
+        })
+        self.run_process_error(LocalizationBlocked(block))
+        self.github.needs_human.assert_called_once()
+        self.assertEqual(self.github.needs_human.call_args.args[:2], (7, "localization-decision"))
+        self.github.resolve.assert_called_once_with(7, {"localization"}, {"technical-localization", "update-pr"})
+        self.assertIn("選擇擁有者", self.github.needs_human.call_args.args[2])
+        self.assertIn("結果：待人判斷：選擇擁有者", [call.args[0] for call in self.emit.call_args_list])
+
+    # Scenario: Dry-run encounters a technical blocked result.
+    # Purpose: Report the classification without any GitHub write.
+    def test_UnitT53_dry_run_technical_block_has_no_github_writes(self):
+        block = classify_workset_result({"status": "blocked", "reason": "missing_ast"})
+        with patch("builtins.print"):
+            self.run_process_error(LocalizationBlocked(block), dry_run=True)
+        self.github.note.assert_not_called()
+        self.github.needs_human.assert_not_called()
+        self.github.resolve.assert_not_called()
+
+    # Scenario: Technical blocker text contains workflow-command and HTML injection payloads.
+    # Purpose: Emit only the intended warning command and keep all other summary lines inert.
+    def test_UnitT54_technical_block_sanitizes_annotation_and_summary(self):
+        block = classify_workset_result({
+            "blockingContract": "localization-blockers-v1", "outcome": "future%\n::error::outcome",
+            "reason": "raw", "blockers": [{
+                "code": "unsafe", "detailCode": None, "scope": "unit", "side": "new",
+                "key": None, "expression": '"##[error]forged" .. key\n::error::x<script>%', "stage": "scan",
+                "missingEvidence": "missing", "humanDecision": None,
+            }], "humanDecisions": [],
+        })
+        with patch("builtins.print") as output:
+            self.run_process_error(LocalizationBlocked(block))
+        printed = [call.args[0] for call in output.call_args_list]
+        emitted = [call.args[0] for call in self.emit.call_args_list]
+        self.assertEqual(sum(line.startswith("::warning ") for line in printed), 1)
+        self.assertIn("%25", printed[0])
+        self.assertNotIn("::error::", printed[0])
+        self.assertFalse(any(line.startswith("::") for line in emitted))
+        self.assertNotIn("##[", "\n".join((*printed, *emitted)))
+        self.assertNotIn("<script>", "\n".join((*printed, *emitted)))
+
+    # Scenario: Existing manual, tree, and generic processing errors leave through their legacy handlers.
+    # Purpose: Prefix each step-summary outcome while preserving its original diagnostic and label route.
+    def test_UnitT55_existing_human_handlers_emit_result_prefix(self):
+        cases = (
+            (NeedsHuman("publication", "選擇發布方式"), "結果：待人判斷：選擇發布方式"),
+            (TreeError("版面無法確認"), "結果：待人判斷：版面無法確認"),
+            (LocalizationError("本地化失敗"), "結果：待人判斷：本地化失敗"),
+        )
+        for error, expected in cases:
+            with self.subTest(error=type(error).__name__):
+                self.github.reset_mock()
+                self.emit.reset_mock()
+                self.run_process_error(error)
+                self.assertEqual(self.emit.call_args_list[0].args[0], expected)
+                self.github.resolve.assert_called_once_with(7, set(), {"technical-localization", "update-pr"})
+
+    # Scenario: A later generic localization failure follows an earlier technical blocker note.
+    # Purpose: Resolve only the technical note after creating the outstanding human note.
+    def test_UnitT57_localization_error_resolves_prior_technical_note(self):
+        error = LocalizationError("localization failed")
+        self.run_process_error(error)
+        self.github.needs_human.assert_called_once_with(7, "localization", str(error))
+        self.github.resolve.assert_called_once_with(7, set(), {"technical-localization", "update-pr"})
+        self.assertLess(
+            self.github.mock_calls.index(call.needs_human(7, "localization", str(error))),
+            self.github.mock_calls.index(call.resolve(7, set(), {"technical-localization", "update-pr"})),
+        )
+
     # Scenario: 自動更新的 localization 候選檔有語法錯誤。
     # Purpose: 保留解析診斷，並在寫入 PR 前中止。
-    def test_UnitT55_invalid_lua_stops_publication(self):
+    def test_UnitT56_invalid_lua_stops_publication(self):
         # Given
         error = LocalizationSyntaxError("example_localization.lua:2: unexpected symbol")
         with (patch("scripts.mod_update_orchestrate.process.latest_receipt", return_value=RECEIPT),

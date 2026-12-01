@@ -1,0 +1,22 @@
+{
+  "result": "passed",
+  "coverageAssurance": "document-proof-v2",
+  "status": "blocked",
+  "reason": "mod_description: opaque_call_sequence_changed; loc_uptime_header: opaque_call_sequence_changed; loc_avg_stacks_header: opaque_call_sequence_changed; loc_percentage_per_stack: opaque_call_sequence_changed; delete_old_entries: opaque_call_sequence_changed; number_of_save_files: opaque_call_sequence_changed; legacy_history_compatibility: opaque_call_sequence_changed; legacy_history_compatibility_description: opaque_call_sequence_changed; loc_dropdown_percentage: opaque_call_sequence_changed; show_uptime_mode: opaque_call_sequence_changed; loc_uptime_percentage_header: opaque_call_sequence_changed; show_uptime_combat_mode: opaque_call_sequence_changed; loc_uptime_combat_header: opaque_call_sequence_changed; loc_uptime_combat_percentage_header: opaque_call_sequence_changed; show_combat_percentage_per_stack: opaque_call_sequence_changed; loc_combat_percentage_per_stack_header: opaque_call_sequence_changed; show_combat_max_stack_mode: opaque_call_sequence_changed; loc_combat_time_at_max_stack_header: opaque_call_sequence_changed; loc_combat_percentage_at_max_stack_header: opaque_call_sequence_changed; show_average_stacks_combat: opaque_call_sequence_changed; loc_average_stacks_combat_header: opaque_call_sequence_changed; track_damage: opaque_call_sequence_changed; loc_damage_dot: opaque_call_sequence_changed; loc_uptime_command_toggle_tracking: opaque_call_sequence_changed; loc_damage_horde: opaque_call_sequence_changed; loc_damage_elite: opaque_call_sequence_changed; loc_damage_special: opaque_call_sequence_changed; loc_damage_boss: opaque_call_sequence_changed; loc_damage_taken: opaque_call_sequence_changed; loc_times_assisted: opaque_call_sequence_changed; old: document_prelude_unproven; old: uncovered_language_fields; new: document_prelude_unproven; new: opaque_expression_prelude_changed: loc_loading_mission; new: opaque_expression_prelude_changed: loc_loading_difficulty; new: opaque_expression_prelude_changed: loc_loading_circumstances; new: uncovered_language_fields; new: opaque_call_sequence_changed",
+  "idempotent": false,
+  "path": "/home/runner/work/Warhammer-40-000-DARKTIDE-Mods/Warhammer-40-000-DARKTIDE-Mods/mods/.p3-localization-znlmj19x/review-artifacts/localization-workset.json",
+  "sha256": "46faba5f01ad19728f1fe09ffdafc758ffa867a7ed58558c98aa8ce4c63c61b3",
+  "unitCount": 74,
+  "counts": {
+    "unchanged": 0,
+    "localized_source": 37,
+    "missing_zh_tw": 0,
+    "zh_tw_only_changed": 1,
+    "source_changed_translation_unchanged": 0,
+    "source_and_translation_changed": 0,
+    "new_key": 5,
+    "deleted_key": 1,
+    "blocked": 30
+  },
+  "luajitIntegrity": "none (no receipt supplied)"
+}

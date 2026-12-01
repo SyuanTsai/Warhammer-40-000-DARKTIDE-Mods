@@ -11,6 +11,8 @@ from scripts.mod_update_watch.registry import positive_id
 PREFIX = "mod-update-orchestrate:"
 BOT = "github-actions[bot]"
 TERM_REVIEW = "term-review"
+NOTE_BODY_LIMIT = 60_000
+NOTE_CONTENT_LIMIT = NOTE_BODY_LIMIT - 500
 
 
 class GitHub(GitHubClient):
@@ -105,7 +107,7 @@ class GitHub(GitHubClient):
         self.note(number, f"human-{key}", message)
         self.label(number, "needs-human", True)
 
-    def resolve(self, number, keys):
+    def resolve(self, number, keys, technical_keys=()):
         issue = self.issue(number)
         comments = self.comments(number)
         resolved = False
@@ -126,8 +128,17 @@ class GitHub(GitHubClient):
                 resolved = True
             elif match[2] != "已解決":
                 outstanding = True
+        for key in technical_keys:
+            marker = f"<!-- {PREFIX}{key} -->"
+            comment = self.find_note(comments, marker)
+            if comment is not None and not (comment.get("body") or "").endswith("\n\n已解決"):
+                self.note(number, key, "已解決", existing=comments)
         if resolved and not outstanding and AMBIGUOUS_MAIN not in (issue.get("body") or ""):
             self.label(number, "needs-human", False)
+
+    def pull_url(self, number):
+        repository = urlsplit(self._repo_url).path.removeprefix("/repos/")
+        return f"https://github.com/{repository}/pull/{number}"
 
     def pulls(self, branch):
         filters = {"state": "open", "base": "main", "per_page": 100}
