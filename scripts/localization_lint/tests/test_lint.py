@@ -53,6 +53,12 @@ class LocalizationLintTests(unittest.TestCase):
         self.assertIn("無法執行 LuaJIT", stderr.getvalue())
         self.assertIn("NOT VERIFIED 0 項；失敗 3 項", stderr.getvalue())
 
+    def test_UnitT031_defer_requires_missing_translation_request_collector(self):
+        git = Mock()
+        with self.assertRaisesRegex(ValueError, "missing_translation_requests"):
+            lint_changes(git, "base", defer_missing_translation_errors=True)
+        git.assert_not_called()
+
     # Scenario: Git 變更清單使用 NUL 分隔，且 MOD 目錄含空白。
     # Purpose: 完整傳遞路徑至檢查器。
     def test_UnitT03_reads_nul_separated_paths(self):
@@ -68,7 +74,8 @@ class LocalizationLintTests(unittest.TestCase):
         # Then
         self.assertEqual(list(paths), [path])
         lint.assert_called_once_with(paths, read=ANY, mood_types=None, read_baseline=ANY, english_ok={}, report=ANY,
-                                     unchanged_renames=set(), localized_source_keys_by_path=None)
+                                     unchanged_renames=set(), localized_source_keys_by_path=None,
+                                     missing_translation_requests=None, defer_missing_translation_errors=False)
         self.assertEqual(content, b"return {}")
         self.assertIn("base...head", git.call_args_list[0].args)
         git.assert_called_with("cat-file", "blob", f"head:{path}", raw=True)

@@ -41,7 +41,8 @@ def lint_paths(paths, *, read=lambda path: Path(path).read_bytes(), mood_types=N
 
 
 def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_ok=None, unchanged_renames=(),
-                localized_source_keys_by_path=None):
+                localized_source_keys_by_path=None, missing_translation_requests=None,
+                defer_missing_translation_errors=False):
     errors = []
     luajit = None
     moods = None
@@ -122,11 +123,27 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
             if before is not None:
                 survival_errors, deleted = compare_survival(old, entries, old_source=before, new_source=source,
                                                             verified=verified)
+            missing_translation_keys = []
             coverage_errors, diagnostics = translation_coverage(
                 old, returned, english_ok=allowed_keys, verified=verified,
-                localized_source_keys=localized_source_keys_by_path.get(path, ()))
+                localized_source_keys=localized_source_keys_by_path.get(path, ()),
+                missing_translation_keys=missing_translation_keys,
+                defer_missing_translation_errors=defer_missing_translation_errors)
             report.verified += len(verified)
             errors.extend(f"{path}: {error}" for error in coverage_errors)
+            for key in missing_translation_keys:
+                if missing_translation_requests is None:
+                    continue
+                relative = path[len(MOD_ROOT):] if path.startswith(MOD_ROOT) else ""
+                mod_name, separator, _ = relative.partition("/")
+                if not separator or not mod_name:
+                    errors.append(f"{path}: unable to bind missing translation request to a MOD path")
+                    continue
+                missing_translation_requests.append({
+                    "path": path,
+                    "modRelativePath": MOD_ROOT + mod_name,
+                    "key": key,
+                })
             for diagnostic in diagnostics:
                 if isinstance(diagnostic, Unverified):
                     if check_dynamic:
@@ -261,14 +278,20 @@ def _read_english_ok(read, tracked):
     return {path: frozenset(keys) for path, keys in entries.items()}
 
 
-def lint_changes(git, base, head=None, *, mood_types=None, report=None, localized_source_keys_by_path=None):
+def lint_changes(git, base, head=None, *, mood_types=None, report=None, localized_source_keys_by_path=None,
+                 missing_translation_requests=None, defer_missing_translation_errors=False):
     """比對 PR 的 base...head，或比對 base 與待發布的 index。"""
+    if defer_missing_translation_errors and missing_translation_requests is None:
+        raise ValueError("defer_missing_translation_errors requires missing_translation_requests")
     with lint_reporting(report) as report:
         _lint_changes(git, base, head, mood_types=mood_types, report=report,
-                      localized_source_keys_by_path=localized_source_keys_by_path)
+                      localized_source_keys_by_path=localized_source_keys_by_path,
+                      missing_translation_requests=missing_translation_requests,
+                      defer_missing_translation_errors=defer_missing_translation_errors)
 
 
-def _lint_changes(git, base, head, *, mood_types, report, localized_source_keys_by_path=None):
+def _lint_changes(git, base, head, *, mood_types, report, localized_source_keys_by_path=None,
+                  missing_translation_requests=None, defer_missing_translation_errors=False):
     revisions = (f"{base}...{head}",) if head else ("--cached", base)
     # 先讓 Git 配對改名，以涵蓋從 MOD 目錄外移入的 localization。
     changes = _git_path_records(git, "diff", "--no-relative", "--name-status", "-M20%", "-z", *revisions,
@@ -311,4 +334,6 @@ def _lint_changes(git, base, head, *, mood_types, report, localized_source_keys_
     unchanged_renames = {path for path in full_similarity_renames if read(path) == read_baseline(path)}
     _lint_paths(paths, read=read, mood_types=mood_types, read_baseline=read_baseline, english_ok=english_ok,
                 report=report, unchanged_renames=unchanged_renames,
-                localized_source_keys_by_path=localized_source_keys_by_path)
+                localized_source_keys_by_path=localized_source_keys_by_path,
+                missing_translation_requests=missing_translation_requests,
+                defer_missing_translation_errors=defer_missing_translation_errors)
