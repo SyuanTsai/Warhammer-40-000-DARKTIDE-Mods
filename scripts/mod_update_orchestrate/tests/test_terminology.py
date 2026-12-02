@@ -253,7 +253,9 @@ class TerminologyBridgeTests(unittest.TestCase):
         if self.advance_base_on_receipt:
             self.latest = "5" * 40
         return self.receipt_result if self.receipt_result is not None else {
-            "result": "passed", "terminologyCorrection": proof, "outputSha256": sha(self.applied),
+            "result": "passed", "coverageAssurance": "document-proof-v2",
+            "worksetPath": str(loc.workset.resolve()),
+            "terminologyCorrection": proof, "outputSha256": sha(self.applied),
         }
 
     def invoke(self, *args):

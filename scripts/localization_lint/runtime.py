@@ -86,8 +86,9 @@ def resolve_mood_types(mood_types=None):
     return tuple(dict.fromkeys(mood_types))
 
 
-def dynamic_diagnostics(entries):
+def dynamic_diagnostics(entries, localized_source_keys=()):
     """列出載入時觀察到的動態來源。"""
+    localized_source_keys = frozenset(localized_source_keys or ())
     for kind, name, line in sorted(getattr(entries, "unverified_sites", ())):
         if kind == "proxy_iteration":
             origin = name.partition("(")[2][:-1]
@@ -100,10 +101,12 @@ def dynamic_diagnostics(entries):
     for key, fields in sorted(entries.items()):
         for field, (kind, value) in sorted(fields.items()):
             if kind == "proxy":
-                yield Unverified(f"{key} 欄位 {field}", f"動態內容無法驗證；來源：{value}")
+                localized_source_en = key in localized_source_keys and field == EN
+                yield Unverified(f"{key} 欄位 {field}", f"動態內容無法驗證；來源：{value}",
+                                 strict_failure=not localized_source_en)
 
 
-def load_localization(source, *, mood_types=None, allow_invalid_tw=False):
+def load_localization(source, *, mood_types=None, allow_invalid_tw=False, localized_source_keys=()):
     """以獨立行程執行白名單環境，回傳 key → 欄位 → (型別, 值)。"""
     executable = luajit_command()
     if len(source) > 4_000_000:
@@ -133,15 +136,18 @@ def load_localization(source, *, mood_types=None, allow_invalid_tw=False):
     except (ValueError, UnicodeError) as error:
         if not result.returncode:
             raise LocalizationValidationError("LuaJIT 攤平結果無效",
-                                              unverified=tuple(dynamic_diagnostics(entries))) from error
+                                              unverified=tuple(dynamic_diagnostics(
+                                                  entries, localized_source_keys=localized_source_keys))) from error
     if result.returncode:
         raise LocalizationValidationError(result.stderr.decode("utf-8", errors="replace").strip(),
-                                          unverified=tuple(dynamic_diagnostics(entries)))
+                                          unverified=tuple(dynamic_diagnostics(
+                                              entries, localized_source_keys=localized_source_keys)))
     if not allow_invalid_tw:
         for key, fields in entries.items():
             error = _translation_type_error(key, fields)
             if error:
-                raise LocalizationValidationError(error, unverified=tuple(dynamic_diagnostics(entries)))
+                raise LocalizationValidationError(error, unverified=tuple(dynamic_diagnostics(
+                    entries, localized_source_keys=localized_source_keys)))
     return entries
 
 
@@ -166,9 +172,10 @@ def returned_entries(entries):
     return {key: fields for key, fields in entries.items() if key == "return" or key.startswith("return[")}
 
 
-def translation_coverage(old, new, *, english_ok=(), verified=None):
+def translation_coverage(old, new, *, english_ok=(), verified=None, localized_source_keys=()):
     """回傳候選版本的繁中錯誤與覆蓋率診斷。"""
     verified = verified if verified is not None else set()
+    localized_source_keys = frozenset(localized_source_keys or ())
     errors, diagnostics = [], []
     for key, fields in sorted(new.items()):
         type_error = _translation_type_error(key, fields)
@@ -187,6 +194,10 @@ def translation_coverage(old, new, *, english_ok=(), verified=None):
                           and (old_kind != "string" or value != old_value.strip()))
         tw = fields.get(TW, MISSING)
         tw_kind, translation = tw
+        if (tw_kind is None and key in localized_source_keys and field == EN
+                and (needs_coverage or (is_new and kind == "proxy"))):
+            diagnostics.append(Unverified(key, "Skill 判定由遊戲依語系解析，無法驗證繁中", strict_failure=False))
+            continue
         if tw_kind == "string" and (tw != previous.get(TW) or (needs_coverage and old_kind != "proxy")):
             if not _has_visible_text(translation):
                 errors.append(f"{key} 欄位 {TW}：繁中翻譯為空白")

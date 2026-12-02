@@ -84,6 +84,97 @@ class ExecutionTests(unittest.TestCase):
         self.assertFalse(self.github.mock_calls)
         self.assertIn("Apply、Receipt、Gate 未執行", self.emit.call_args.args[0])
 
+    def test_UnitT11_review_dry_run_passes_localized_source_keys_to_lint(self):
+        localization_path = "Example_localization.lua"
+        lint_key = 'return["loading_overlay_hotkey"]'
+        document = {"units": [], "translationBinding": {"rulesSha256": "rules", "glossarySha256": "terms"}}
+        self.loc.generate.return_value = document
+        self.loc.relative = localization_path
+        self.loc.localized_source_lint_keys = frozenset({lint_key})
+        self.loc.apply.return_value = (b"return {}\n", [])
+        self.baseline.return_value = {localization_path: b"return {}\n"}
+        archive = self.scratch / "archive.zip"
+        archive.write_bytes(b"archive")
+
+        with (patch("scripts.mod_update_orchestrate.process.find_base", return_value=None),
+              patch("scripts.mod_update_orchestrate.process.folder_id", return_value=None),
+              patch("scripts.mod_update_orchestrate.process.apply_review", return_value=document),
+              patch("scripts.mod_update_orchestrate.process.verify_resume"),
+              patch("scripts.mod_update_orchestrate.process.validate_paths"),
+              patch("scripts.mod_update_orchestrate.process.validate_git"),
+              patch("scripts.mod_update_orchestrate.process.stage_raw"),
+              patch("scripts.mod_update_orchestrate.process.update_readme"),
+              patch("scripts.mod_update_orchestrate.process.update_hash"),
+              patch("scripts.mod_update_orchestrate.process.updates", return_value={
+                  "filename": "new.zip", "nexus_last_updated": "2026-11-25T00:00:00Z",
+                  "version": "2", "downloaded": "2026-11-25", "acquisition_method": "drive-intake",
+              }),
+              patch("scripts.mod_update_orchestrate.process.change_summary", return_value=[]),
+              patch("scripts.mod_update_orchestrate.process.pr_body", return_value="body"),
+              patch("scripts.mod_update_orchestrate.process.preserve_layout",
+                    return_value=(b"return {}\n", None)),
+              patch("scripts.mod_update_orchestrate.process.lint_changes") as lint,
+              patch("scripts.mod_update_orchestrate.process.restore")):
+            candidate(
+                self.root, self.git, self.github, Mock(), "processed", ISSUE, 7, RECEIPT,
+                self.mod, PATHS, archive, {localization_path: b"return {}\n"},
+                self.scratch, self.scratch / "cache", self.scratch / "skill", "a" * 40,
+                max_items=None, dry_run=True, emit=self.emit, review={"units": []},
+            )
+
+        lint.assert_called_once_with(self.git, "a" * 40, localized_source_keys_by_path={
+            f"{MOD}/{localization_path}": frozenset({lint_key}),
+        })
+
+    def test_UnitT12_formal_dry_run_passes_localized_source_keys_to_lint(self):
+        from scripts.mod_update_orchestrate.reviewed import TERMINOLOGY_CORRECTION
+
+        localization_path = "Example_localization.lua"
+        lint_key = 'return["loading_overlay_hotkey"]'
+        source = b"return {}\n"
+        document = {"units": [], "translationBinding": {"rulesSha256": "rules", "glossarySha256": "terms"}}
+        self.loc.generate.return_value = document
+        self.loc.relative = localization_path
+        self.loc.source_id = "source-id"
+        self.loc.localized_source_lint_keys = frozenset({lint_key})
+        self.loc.apply.return_value = (source, [], SimpleNamespace())
+        self.baseline.return_value = {localization_path: source}
+        archive = self.scratch / "formal-archive.zip"
+        archive.write_bytes(b"archive")
+        terminology_request = SimpleNamespace(raw=b"request", review={})
+        pending = SimpleNamespace(request={TERMINOLOGY_CORRECTION: {"sourceId": "source-id"}})
+
+        with (patch("scripts.mod_update_orchestrate.process.find_base", return_value=None),
+              patch("scripts.mod_update_orchestrate.process.folder_id", return_value=None),
+              patch("scripts.mod_update_orchestrate.process.require_current_terminology_target"),
+              patch("scripts.mod_update_orchestrate.process.pending_skill_evidence", return_value=pending),
+              patch("scripts.mod_update_orchestrate.process.replace", side_effect=lambda evidence, **_: evidence),
+              patch("scripts.mod_update_orchestrate.process.validate_paths"),
+              patch("scripts.mod_update_orchestrate.process.validate_git"),
+              patch("scripts.mod_update_orchestrate.process.stage_raw"),
+              patch("scripts.mod_update_orchestrate.process.update_readme"),
+              patch("scripts.mod_update_orchestrate.process.update_hash"),
+              patch("scripts.mod_update_orchestrate.process.updates", return_value={
+                  "filename": "new.zip", "nexus_last_updated": "2026-11-25T00:00:00Z",
+                  "version": "2", "downloaded": "2026-11-25", "acquisition_method": "drive-intake",
+              }),
+              patch("scripts.mod_update_orchestrate.process.change_summary", return_value=[]),
+              patch("scripts.mod_update_orchestrate.process.pr_body", return_value="body"),
+              patch("scripts.mod_update_orchestrate.process.preserve_layout", return_value=(source, None)),
+              patch("scripts.mod_update_orchestrate.process.matches_except_uniform_eol", return_value=True),
+              patch("scripts.mod_update_orchestrate.process.lint_changes") as lint,
+              patch("scripts.mod_update_orchestrate.process.restore")):
+            candidate(
+                self.root, self.git, self.github, Mock(), "processed", ISSUE, 7, RECEIPT,
+                self.mod, PATHS, archive, {localization_path: source},
+                self.scratch, self.scratch / "cache", self.scratch / "skill", "a" * 40,
+                max_items=None, dry_run=True, emit=self.emit, terminology_request=terminology_request,
+            )
+
+        lint.assert_called_once_with(self.git, "a" * 40, localized_source_keys_by_path={
+            f"{MOD}/{localization_path}": frozenset({lint_key}),
+        })
+
     # Scenario: 轉接層判定項目數超過上限。
     # Purpose: 建立並關聯超額記錄，避免執行 Apply 或發布。
     def test_UnitT20_budget_requires_manual_override(self):
@@ -673,7 +764,7 @@ class ExecutionTests(unittest.TestCase):
                 process(self.root, self.git, self.github, Mock(), "processed", 7, 123, 9001,
                         self.scratch / "skill", self.scratch, self.scratch / "cache", emit=self.emit)
         # Then
-        lint.assert_called_once_with(self.git, "a" * 40)
+        lint.assert_called_once_with(self.git, "a" * 40, localized_source_keys_by_path={})
         restore.assert_called_once_with(self.git, "a" * 40, (MOD, "README.md", ".hash/Example.hash"))
         publication.assert_not_called()
 
@@ -697,6 +788,7 @@ class ExecutionTests(unittest.TestCase):
         self.loc.generate.return_value = ready
         self.loc.relative = "Example_localization.lua"
         self.loc.apply.return_value = (b"translation\r\n", ["combat_duration", "stim_trigger_mode"])
+        self.loc.localized_source_lint_keys = frozenset({'return["game_localized"]'})
         receipt = self.enterContext(patch("scripts.mod_update_orchestrate.process.latest_receipt"))
         receipt.return_value = RECEIPT
         self.enterContext(patch("scripts.mod_update_orchestrate.process.matches_issue", return_value=True))
@@ -715,13 +807,18 @@ class ExecutionTests(unittest.TestCase):
                       version="2", downloaded="2026-11-25", acquisition_method="drive-intake")
         self.enterContext(patch("scripts.mod_update_orchestrate.process.updates", return_value=values))
         # When
+        localized_source_keys_by_path = {}
         _, body, conflicts = candidate(
             self.root, self.git, self.github, Mock(), "processed", ISSUE, 7, RECEIPT,
             self.mod, PATHS, archive, {"Example.mod": b"upstream", self.loc.relative: b"new"},
             self.scratch, self.scratch / "cache", self.scratch / "skill", "a" * 40,
             max_items=None, dry_run=False, emit=self.emit,
+            localized_source_keys_by_path=localized_source_keys_by_path,
         )
         # Then
+        self.assertEqual(localized_source_keys_by_path, {
+            f"{PATHS[0]}/{self.loc.relative}": frozenset({'return["game_localized"]'}),
+        })
         self.assertIn("偵測到私人修正", body)
         self.assertIn("Example.mod", body)
         self.assertIn(f"- {self.loc.relative} ｜ {FALLBACK_NOTE}", body)

@@ -1,10 +1,12 @@
 import json
+import hashlib
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.test_env import resolve_luajit
@@ -13,7 +15,9 @@ from scripts.mod_update_orchestrate.loc_layout import (
     decode_lua_string, preserve_layout, unwrap_literal_outer_double_quotes,
 )
 from scripts.mod_update_orchestrate import localization
-from scripts.mod_update_orchestrate.localization import Localization, LocalizationError, read_json
+from scripts.mod_update_orchestrate.localization import (
+    Localization, LocalizationError, read_json, verified_localized_source_lint_keys,
+)
 from scripts.mod_update_orchestrate.report import prepare_term_reviews
 
 
@@ -28,6 +32,236 @@ UPSTREAM = '''return {
 BEFORE = UPSTREAM.replace("Stim Delay", "Combat Duration").replace("興奮劑延遲", "戰鬥持續時間")
 TRANSLATION = '"興奮劑延遲（秒）"'
 WRAPPED = r'"\"興奮劑延遲（秒）\""'
+
+
+class LocalizedSourceWorksetTests(unittest.TestCase):
+    @staticmethod
+    def unit(container_path, key, *, change_type="localized_source", action="NONE"):
+        return {
+            "unitId": f"{container_path}:{key}", "containerPath": container_path, "key": key,
+            "changeType": change_type, "action": action,
+        }
+
+    @staticmethod
+    def receipt(loc, **overrides):
+        return {
+            "result": "passed", "coverageAssurance": "document-proof-v2",
+            "worksetPath": str(loc.workset.resolve()), **overrides,
+        }
+
+    def test_UnitT15_only_receipt_verified_localized_source_none_units_are_mapped(self):
+        workset = {"units": [
+            self.unit("$", "loading_overlay_hotkey"),
+            self.unit("global", "loc_loading_mission"),
+            self.unit("$.section", "loc_loading_difficulty"),
+            self.unit("global.section", "loc_loading_circumstances"),
+            self.unit("$", "not_localized", change_type="missing_zh_tw"),
+            self.unit("$", "wrong_action", action="AI_REQUIRED"),
+        ]}
+        expected = {
+            'return["loading_overlay_hotkey"]',
+            'return[global]["loc_loading_mission"]',
+            'return["section"]["loc_loading_difficulty"]',
+            'return[global]["section"]["loc_loading_circumstances"]',
+        }
+        receipt = {"result": "passed", "coverageAssurance": "document-proof-v2"}
+        self.assertEqual(verified_localized_source_lint_keys(workset, receipt), expected)
+
+    def test_UnitT22_conflicting_duplicate_unit_disables_lint_exemption(self):
+        workset = {"units": [
+            self.unit("$", "duplicate"),
+            self.unit("$", "duplicate", action="AI_REQUIRED"),
+        ]}
+        receipt = {"result": "passed", "coverageAssurance": "document-proof-v2"}
+        self.assertEqual(verified_localized_source_lint_keys(workset, receipt), frozenset())
+
+    def test_UnitT16_missing_or_unverified_workset_has_no_lint_exceptions(self):
+        workset = {"units": [self.unit("$", "eligible")]}
+        receipt = {"result": "passed", "coverageAssurance": "document-proof-v2"}
+        self.assertEqual(verified_localized_source_lint_keys(None, receipt), frozenset())
+        self.assertEqual(verified_localized_source_lint_keys(workset, None), frozenset())
+        self.assertEqual(verified_localized_source_lint_keys(workset, {"result": "failed"}), frozenset())
+        for assurance in ("legacy-no-document-proof", None):
+            invalid_receipt = {"result": "passed"}
+            if assurance is not None:
+                invalid_receipt["coverageAssurance"] = assurance
+            with self.subTest(assurance=assurance):
+                self.assertEqual(verified_localized_source_lint_keys(workset, invalid_receipt), frozenset())
+
+    def test_UnitT17_unmappable_key_path_fails_closed(self):
+        workset = {"units": [
+            self.unit("$[dynamic]", "key"),
+            self.unit("$", "key.with.dot"),
+        ]}
+        self.assertEqual(verified_localized_source_lint_keys(
+            workset, {"result": "passed", "coverageAssurance": "document-proof-v2"},
+        ), frozenset())
+
+    def test_UnitT18_apply_sets_lint_keys_only_after_receipt_passes(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        loc = Localization(root, root / "run", root, root / "skill", "mods/Example",
+                           "base", "nexus-123", root / "cache")
+        loc.relative = "Example_localization.lua"
+        loc.stage.mkdir(parents=True)
+        loc.artifacts.mkdir(parents=True)
+        (loc.stage / loc.relative).write_bytes(b"return {}\n")
+        units = [self.unit("$", "eligible")]
+        loc.workset.write_text(json.dumps({"units": units}), encoding="utf-8")
+
+        receipt = self.receipt(loc)
+        with patch.object(loc, "powershell", side_effect=lambda script, *args: (
+                {"result": "passed"} if script == "Apply-LocalizationWorkset" else receipt)) as powershell:
+            loc.apply({"units": units}, {})
+        self.assertEqual(loc.localized_source_lint_keys, {'return["eligible"]'})
+        self.assertEqual([call.args[0] for call in powershell.call_args_list],
+                         ["Apply-LocalizationWorkset", "Test-LocalizationWorksetReceipt"])
+
+        loc.localized_source_lint_keys = frozenset()
+        with patch.object(loc, "powershell", side_effect=[{"result": "passed"}, {"result": "failed"}]):
+            with self.assertRaisesRegex(LocalizationError, "Receipt 未通過"):
+                loc.apply({"units": units}, {})
+        self.assertEqual(loc.localized_source_lint_keys, frozenset())
+
+    def test_UnitT19_apply_denies_legacy_or_missing_coverage_assurance(self):
+        for assurance in ("legacy-no-document-proof", None):
+            with self.subTest(assurance=assurance):
+                root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                loc = Localization(root, root / "run", root, root / "skill", "mods/Example",
+                                   "base", "nexus-123", root / "cache")
+                loc.relative = "Example_localization.lua"
+                loc.stage.mkdir(parents=True)
+                loc.artifacts.mkdir(parents=True)
+                (loc.stage / loc.relative).write_bytes(b"return {}\n")
+                units = [self.unit("$", "eligible")]
+                loc.workset.write_text(json.dumps({"units": units}), encoding="utf-8")
+                receipt = self.receipt(loc)
+                if assurance is None:
+                    receipt.pop("coverageAssurance")
+                else:
+                    receipt["coverageAssurance"] = assurance
+
+                def skill_step(script, *args):
+                    return {"result": "passed"} if script == "Apply-LocalizationWorkset" else receipt
+
+                with patch.object(loc, "powershell", side_effect=skill_step), patch.object(localization, "_log") as log:
+                    loc.apply({"units": units}, {})
+                self.assertEqual(loc.localized_source_lint_keys, frozenset())
+                self.assertIn("coverageAssurance", log.call_args.args[0])
+
+    def test_UnitT20_apply_denies_workset_hash_or_path_mismatch(self):
+        for mismatch in ("changed", "path"):
+            with self.subTest(mismatch=mismatch):
+                root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                loc = Localization(root, root / "run", root, root / "skill", "mods/Example",
+                                   "base", "nexus-123", root / "cache")
+                loc.relative = "Example_localization.lua"
+                loc.stage.mkdir(parents=True)
+                loc.artifacts.mkdir(parents=True)
+                (loc.stage / loc.relative).write_bytes(b"return {}\n")
+                units = [self.unit("$", "eligible")]
+                loc.workset.write_text(json.dumps({"units": units}), encoding="utf-8")
+                receipt = self.receipt(loc)
+
+                def skill_step(script, *args):
+                    if script == "Apply-LocalizationWorkset":
+                        return {"result": "passed"}
+                    if mismatch == "changed":
+                        loc.workset.write_bytes(loc.workset.read_bytes() + b" ")
+                    else:
+                        receipt["worksetPath"] = str(root / "other-workset.json")
+                    return receipt
+
+                with patch.object(loc, "powershell", side_effect=skill_step), patch.object(localization, "_log") as log:
+                    loc.apply({"units": units}, {})
+                self.assertEqual(loc.localized_source_lint_keys, frozenset())
+                expected_reason = "changed after Receipt" if mismatch == "changed" else "worksetPath"
+                self.assertIn(expected_reason, log.call_args.args[0])
+
+    def test_UnitT21_terminology_receipt_uses_the_captured_workset(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        loc = Localization(root, root / "run", root, root / "skill", "mods/Example",
+                           "base", "nexus-123", root / "cache")
+        loc.relative = "Example_localization.lua"
+        loc.stage.mkdir(parents=True)
+        loc.artifacts.mkdir(parents=True)
+        (loc.stage / loc.relative).write_bytes(b"return {}\n")
+        unit = self.unit("$", "eligible")
+        frozen_workset = {"units": [unit]}
+        loc.workset.write_text(json.dumps(frozen_workset), encoding="utf-8")
+        proof = {"fixture": "terminology-proof"}
+        request = SimpleNamespace(raw=b"request")
+
+        def skill_step(script, *args):
+            if script == "Apply-LocalizationWorkset":
+                saved = json.loads(loc.workset.read_text(encoding="utf-8"))
+                saved["apply"] = {"terminologyCorrection": proof}
+                loc.workset.write_text(json.dumps(saved), encoding="utf-8")
+                return {"result": "passed", "terminologyCorrection": proof}
+            saved = json.loads(loc.workset.read_text(encoding="utf-8"))
+            saved["receiptMutation"] = True
+            loc.workset.write_text(json.dumps(saved), encoding="utf-8")
+            return {
+                "result": "passed", "coverageAssurance": "document-proof-v2",
+                "worksetPath": str(loc.workset.resolve()), "terminologyCorrection": proof,
+                "outputSha256": hashlib.sha256(b"return {}\n").hexdigest(),
+            }
+
+        with patch.object(loc, "powershell", side_effect=skill_step), \
+                patch.object(localization, "verify_resume"), \
+                patch.object(localization, "verify_terminology_proof"), \
+                patch.object(localization, "_log") as log:
+            output, _ = loc._apply_terminology(
+                frozen_workset, request, 123, 456, b"return {}\n",
+            )
+        self.assertEqual(output, b"return {}\n")
+        self.assertEqual(loc.localized_source_lint_keys, frozenset())
+        self.assertIn("changed after Receipt", log.call_args.args[0])
+
+    def test_UnitT23_terminology_receipt_maps_only_a_matching_workset_sha256(self):
+        for mismatching_hash in (False, True):
+            with self.subTest(mismatching_hash=mismatching_hash):
+                root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                loc = Localization(root, root / "run", root, root / "skill", "mods/Example",
+                                   "base", "nexus-123", root / "cache")
+                loc.relative = "Example_localization.lua"
+                loc.stage.mkdir(parents=True)
+                loc.artifacts.mkdir(parents=True)
+                (loc.stage / loc.relative).write_bytes(b"return {}\n")
+                unit = self.unit("$", "eligible")
+                frozen_workset = {"units": [unit]}
+                loc.workset.write_text(json.dumps(frozen_workset), encoding="utf-8")
+                proof = {"fixture": "terminology-proof"}
+                request = SimpleNamespace(raw=b"request")
+
+                def skill_step(script, *args):
+                    if script == "Apply-LocalizationWorkset":
+                        saved = json.loads(loc.workset.read_text(encoding="utf-8"))
+                        saved["apply"] = {"terminologyCorrection": proof}
+                        loc.workset.write_text(json.dumps(saved), encoding="utf-8")
+                        return {"result": "passed", "terminologyCorrection": proof}
+                    snapshot_hash = hashlib.sha256(loc.workset.read_bytes()).hexdigest()
+                    return {
+                        "result": "passed", "coverageAssurance": "document-proof-v2",
+                        "worksetPath": str(loc.workset.resolve()),
+                        "worksetSha256": "0" * 64 if mismatching_hash else snapshot_hash,
+                        "terminologyCorrection": proof,
+                        "outputSha256": hashlib.sha256(b"return {}\n").hexdigest(),
+                    }
+
+                with patch.object(loc, "powershell", side_effect=skill_step), \
+                        patch.object(localization, "verify_resume"), \
+                        patch.object(localization, "verify_terminology_proof"), \
+                        patch.object(localization, "_log") as log:
+                    output, _ = loc._apply_terminology(
+                        frozen_workset, request, 123, 456, b"return {}\n",
+                    )
+                self.assertEqual(output, b"return {}\n")
+                expected = frozenset() if mismatching_hash else {'return["eligible"]'}
+                self.assertEqual(loc.localized_source_lint_keys, expected)
+                if mismatching_hash:
+                    self.assertIn("worksetSha256", log.call_args.args[0])
+                else:
+                    log.assert_not_called()
 
 
 class SkillOutputTests(unittest.TestCase):
@@ -323,6 +557,7 @@ class LocalizationQuoteTests(unittest.TestCase):
             raise AssertionError("找不到 LuaJIT，請執行 python -m scripts.test_env 檢查")
         self.unit["suggestedZhTwExpression"] = TRANSLATION
         self.staged.write_bytes(BEFORE.encode("utf-8"))
+        self.loc.workset.write_text(json.dumps({"units": [self.unit]}), encoding="utf-8")
 
         def skill_step(script, *args):
             if script == "Apply-LocalizationWorkset":

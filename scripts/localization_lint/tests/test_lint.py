@@ -68,7 +68,7 @@ class LocalizationLintTests(unittest.TestCase):
         # Then
         self.assertEqual(list(paths), [path])
         lint.assert_called_once_with(paths, read=ANY, mood_types=None, read_baseline=ANY, english_ok={}, report=ANY,
-                                     unchanged_renames=set())
+                                     unchanged_renames=set(), localized_source_keys_by_path=None)
         self.assertEqual(content, b"return {}")
         self.assertIn("base...head", git.call_args_list[0].args)
         git.assert_called_with("cat-file", "blob", f"head:{path}", raw=True)
