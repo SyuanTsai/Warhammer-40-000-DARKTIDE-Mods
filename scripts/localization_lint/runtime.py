@@ -172,7 +172,8 @@ def returned_entries(entries):
     return {key: fields for key, fields in entries.items() if key == "return" or key.startswith("return[")}
 
 
-def translation_coverage(old, new, *, english_ok=(), verified=None, localized_source_keys=()):
+def translation_coverage(old, new, *, english_ok=(), verified=None, localized_source_keys=(),
+                         missing_translation_keys=None, defer_missing_translation_errors=False):
     """回傳候選版本的繁中錯誤與覆蓋率診斷。"""
     verified = verified if verified is not None else set()
     localized_source_keys = frozenset(localized_source_keys or ())
@@ -194,6 +195,15 @@ def translation_coverage(old, new, *, english_ok=(), verified=None, localized_so
                           and (old_kind != "string" or value != old_value.strip()))
         tw = fields.get(TW, MISSING)
         tw_kind, translation = tw
+        missing_translation = (
+            tw_kind is None and (
+                (needs_coverage and not LOCALIZE_TOKEN.fullmatch(value)
+                 and not (field == POSITIONAL_EN and TW not in fields))
+                or (is_new and kind == "proxy" and field == EN)
+            )
+        )
+        if missing_translation and missing_translation_keys is not None:
+            missing_translation_keys.append(key)
         if (tw_kind is None and key in localized_source_keys and field == EN
                 and (needs_coverage or (is_new and kind == "proxy"))):
             diagnostics.append(Unverified(key, "Skill 判定由遊戲依語系解析，無法驗證繁中", strict_failure=False))
@@ -206,13 +216,16 @@ def translation_coverage(old, new, *, english_ok=(), verified=None, localized_so
             verified.add((key, TW))
         if not needs_coverage:
             if is_new and kind == "proxy" and tw_kind is None:
-                errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
+                if not (missing_translation and defer_missing_translation_errors
+                        and missing_translation_keys is not None):
+                    errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
             elif is_new and kind != "proxy" and (fields or key != "return"):
                 diagnostics.append(f"NOT CHECKED：{key}：缺少非空的英文文字")
             continue
         if old_kind == "proxy":
             diagnostics.append(Unverified(f"{key} 舊版欄位 {old_field}", f"動態內容無法比對；來源：{old_value}"))
-            continue
+            if not missing_translation:
+                continue
         game_key = LOCALIZE_TOKEN.fullmatch(value)
         if tw_kind is None and game_key:
             diagnostics.append(Unverified(key, f"由遊戲解析詞條 {game_key[1]}，無法驗證繁中"))
@@ -222,7 +235,8 @@ def translation_coverage(old, new, *, english_ok=(), verified=None, localized_so
             errors.append(f"{key}：無法判定繁中欄位（位置式）")
             continue
         if tw_kind is None:
-            errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
+            if not (defer_missing_translation_errors and missing_translation_keys is not None):
+                errors.append(f"{key} 欄位 {TW}：缺少繁中翻譯")
         elif tw_kind == "string" and key not in english_ok:
             english = _copy_comparison_text(value)
             if (_copy_comparison_text(translation) == english

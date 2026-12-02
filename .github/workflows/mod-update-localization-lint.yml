@@ -5,6 +5,9 @@ on:
     paths:
       - 'Warhammer 40,000 DARKTIDE/mods/**/*_localization.lua'
       - 'scripts/localization_lint/english_ok.json'
+      - 'scripts/localization_lint/**'
+      - '.github/workflows/mod-update-localization-lint.yml'
+      - '.github/actions/setup-luajit/**'
 
 permissions:
   contents: read
@@ -21,8 +24,53 @@ jobs:
         uses: ./.github/actions/setup-luajit
         with:
           config-path: config/test-environment.json
-      - name: Check changed localization files
+      - name: Precheck localization files and write Skill requests
+        id: precheck
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          REQUEST_PATH: ${{ runner.temp }}/localization-skill-requests.json
+        run: |
+          python3 -m scripts.localization_lint --diff "$PR_BASE" "$PR_HEAD" --skill-request-out "$REQUEST_PATH"
+          python3 -c 'import json, os; data=json.load(open(os.environ["REQUEST_PATH"], encoding="utf-8")); print("has_requests=" + str(bool(data["requests"])).lower())' >> "$GITHUB_OUTPUT"
+      - name: Checkout pinned localization Skill
+        if: steps.precheck.outputs.has_requests == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: SyuanTsai/Skill-Darktide-Translate
+          ref: ab6965bee496e73b21463f258f5f765adf17e1b6
+          path: .skill
+          persist-credentials: false
+      - name: Validate Skill and LuaJIT pins
+        if: steps.precheck.outputs.has_requests == 'true'
+        env:
+          SKILL_ROOT: ${{ github.workspace }}/.skill
+        run: python3 -c 'import os; from scripts.test_env import validate_skill_luajit_pin; validate_skill_luajit_pin(os.environ["SKILL_ROOT"])'
+      - name: Classify missing translations with the pinned Skill
+        if: steps.precheck.outputs.has_requests == 'true'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          REQUEST_PATH: ${{ runner.temp }}/localization-skill-requests.json
+          CLASSIFICATION_PATH: ${{ runner.temp }}/localization-skill-classifications.json
+          SKILL_ROOT: ${{ github.workspace }}/.skill
+        run: |
+          luajit_commit="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["luajit"]["commit"])' "$AI_TEST_ENV_ROOT/install-receipt.json")"
+          luajit_path="$AI_TEST_ENV_ROOT/luajit/$luajit_commit/luajit"
+          pwsh -NoProfile -NonInteractive -File scripts/localization_lint/classify_skill.ps1 \
+            -RequestPath "$REQUEST_PATH" -PrBase "$PR_BASE" -PrHead "$PR_HEAD" \
+            -SkillRoot "$SKILL_ROOT" -LuaJitPath "$luajit_path" \
+            -LuaJitReceiptPath "$AI_TEST_ENV_ROOT/install-receipt.json" > "$CLASSIFICATION_PATH"
+      - name: Final localization lint without Skill requests
+        if: steps.precheck.outputs.has_requests != 'true'
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 -m scripts.localization_lint --diff "$PR_BASE" "$PR_HEAD"
+      - name: Final localization lint with Skill classifications
+        if: steps.precheck.outputs.has_requests == 'true'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          CLASSIFICATION_PATH: ${{ runner.temp }}/localization-skill-classifications.json
+        run: python3 -m scripts.localization_lint --diff "$PR_BASE" "$PR_HEAD" --skill-classifications "$CLASSIFICATION_PATH"

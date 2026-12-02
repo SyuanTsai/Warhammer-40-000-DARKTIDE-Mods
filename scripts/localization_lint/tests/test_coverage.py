@@ -28,6 +28,60 @@ FIXTURES = Path(__file__).with_name("fixtures")
 
 
 class TranslationCoverageTests(unittest.TestCase):
+    def test_UnitT08_new_named_english_proxy_missing_translation_can_be_deferred(self):
+        proxy = 'TextUtils.localize_to_upper("loc_x")'
+        key = 'return["localized_upper"]'
+        missing = []
+
+        errors, _ = translation_coverage(
+            {}, {key: {EN: ("proxy", proxy)}}, missing_translation_keys=missing,
+            defer_missing_translation_errors=True)
+        self.assertEqual(errors, [])
+        self.assertEqual(missing, [key])
+        self.assertEqual(translation_coverage({}, {key: {EN: ("proxy", proxy)}})[0], [
+            f"{key} 欄位 {TW}：缺少繁中翻譯"
+        ])
+
+        positional_key = 'return["positional_proxy"]'
+        positional_missing = []
+        positional_errors, _ = translation_coverage(
+            {}, {positional_key: {"[1]": ("proxy", proxy)}},
+            missing_translation_keys=positional_missing, defer_missing_translation_errors=True)
+        self.assertEqual(positional_missing, [])
+        self.assertEqual(positional_errors, [
+            f"{positional_key} 欄位 {TW}：缺少繁中翻譯"
+        ])
+
+        non_english_missing = []
+        non_english_errors, _ = translation_coverage(
+            {}, {"return[\"french_proxy\"]": {'["fr"]': ("proxy", proxy)}},
+            missing_translation_keys=non_english_missing, defer_missing_translation_errors=True)
+        self.assertEqual(non_english_missing, [])
+        self.assertEqual(non_english_errors, [])
+
+    def test_UnitT09_structures_only_missing_zh_tw_errors(self):
+        old = {
+            "changed": {EN: ("string", "Before")},
+            "old_proxy": {EN: ("proxy", "TextUtils.localize_to_upper(loc_x)")},
+            "game_token": {EN: ("string", "Before token")},
+        }
+        new = {
+            "changed": {EN: ("string", "After")},
+            "blank": {EN: ("string", "Blank"), TW: ("string", " ")},
+            "bad_type": {EN: ("string", "Bad"), TW: ("number", "42")},
+            "old_proxy": {EN: ("string", "Changed from proxy")},
+            "game_token": {EN: ("string", "<localize:ui_text>")},
+        }
+        missing = []
+        errors, _ = translation_coverage(old, new, missing_translation_keys=missing)
+        self.assertEqual(missing, ["changed", "old_proxy"])
+        self.assertEqual(len(errors), 4)
+        deferred_missing = []
+        deferred, _ = translation_coverage(
+            old, new, missing_translation_keys=deferred_missing, defer_missing_translation_errors=True)
+        self.assertEqual(deferred_missing, ["changed", "old_proxy"])
+        self.assertEqual(deferred, errors[:2])
+
     # Scenario：新增或修改的英文有字串、空白與其他型別。
     # Purpose：只要求有可辨識英文的新詞條或英文異動補譯。
     def test_UnitT10_checks_new_and_changed_nonempty_english(self):
@@ -142,11 +196,26 @@ class TranslationCoverageTests(unittest.TestCase):
     def test_UnitT40_reports_unverifiable_baseline_english(self):
         old = {"key": {EN: ("proxy", "global.Unknown.label")}}
         new = {"key": {EN: ("string", "New")}}
-        errors, unverified = translation_coverage(old, new)
-        self.assertEqual(errors, [])
+        missing = []
+        errors, unverified = translation_coverage(old, new, missing_translation_keys=missing)
+        self.assertEqual(errors, [f"key 欄位 {TW}：缺少繁中翻譯"])
+        self.assertEqual(missing, ["key"])
         self.assertEqual(len(unverified), 1)
         self.assertEqual(unverified[0].subject, f"key 舊版欄位 {EN}")
         self.assertIn("global.Unknown.label", unverified[0].reason)
+
+    def test_UnitT41_old_and_new_proxy_keep_unverified_diagnostic_without_missing_error(self):
+        old = {"key": {EN: ("proxy", "global.Unknown.old_label")}}
+        new = {"key": {EN: ("proxy", "global.Unknown.new_label")}}
+        missing = []
+
+        errors, coverage_diagnostics = translation_coverage(old, new, missing_translation_keys=missing)
+        dynamic = list(dynamic_diagnostics(new))
+
+        self.assertEqual(errors, [])
+        self.assertEqual(missing, [])
+        self.assertEqual(coverage_diagnostics, [])
+        self.assertTrue(any(item.subject == f"key 欄位 {EN}" for item in dynamic))
 
     # Scenario：新增詞條的繁中值只含不可見字元，或同時含可見文字。
     # Purpose：辨識格式、控制、分隔、組合字元及空白填充字元。

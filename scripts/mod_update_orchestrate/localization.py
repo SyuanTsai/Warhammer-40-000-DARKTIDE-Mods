@@ -16,6 +16,7 @@ from pathlib import Path
 from threading import Lock
 
 from scripts import test_env
+from scripts.localization_lint.workset_keys import lint_key_for_workset_unit as _lint_key_for_workset_unit
 
 from .blocking import classify_workset_result, is_blocked_workset_result, is_ready_workset_result
 from .loc_layout import literal_has_boundary_quote, unwrap_literal_outer_double_quotes
@@ -24,32 +25,6 @@ from .reviewed import (
     TERMINOLOGY_CORRECTION, TerminologyEvidence, canonical_json, verify_resume, verify_terminology_proof,
 )
 from .tree import is_localization
-
-
-_LUA_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\Z")
-
-
-def _lint_key_for_workset_unit(unit):
-    """Map Skill's structured containerPath/key identity to localization_lint's emitted key."""
-    if not isinstance(unit, dict):
-        return None
-    key = unit.get("key")
-    container = unit.get("containerPath")
-    if not isinstance(key, str) or not _LUA_IDENTIFIER.fullmatch(key) or not isinstance(container, str):
-        return None
-    if container == "$":
-        prefix, parents = "return", ()
-    elif container == "global":
-        prefix, parents = "return[global]", ()
-    elif container.startswith("$."):
-        prefix, parents = "return", tuple(container[2:].split("."))
-    elif container.startswith("global."):
-        prefix, parents = "return[global]", tuple(container[7:].split("."))
-    else:
-        return None
-    if any(not _LUA_IDENTIFIER.fullmatch(parent) for parent in parents):
-        return None
-    return prefix + "".join(f'["{part}"]' for part in (*parents, key))
 
 
 def verified_localized_source_lint_keys(workset, receipt):
