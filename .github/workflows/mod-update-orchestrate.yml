@@ -154,7 +154,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install LuaJIT
-        if: matrix.action == 'update' && inputs.dry_run != true
+        if: matrix.action == 'update'
         uses: ./mods/.github/actions/setup-luajit
         with:
           config-path: mods/config/test-environment.json

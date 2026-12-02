@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -217,6 +218,61 @@ class TestEnvironmentTests(unittest.TestCase):
         result = resolve_luajit_with_receipt(configuration(tool_root), {"AI_TEST_ENV_ROOT": str(tool_root)})
 
         self.assertEqual(result, (str(executable.resolve()), None))
+
+    # Scenario: A Linux runner supplies AI_TEST_ENV_ROOT and has a managed LuaJIT install.
+    # Purpose: Resolve the Linux executable and receipt paths while preserving missing-receipt behavior.
+    def test_UnitT52_linux_tool_root_override_resolves_managed_luajit_and_receipt(self):
+        from scripts.test_env import resolve_luajit_with_receipt
+        from types import SimpleNamespace
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = configuration(root / "unused")
+        environ = {"AI_TEST_ENV_ROOT": str(root)}
+        linux_os = SimpleNamespace(name="posix", PathLike=os.PathLike, path=os.path)
+
+        with patch("scripts.test_env.os", linux_os), \
+                patch("scripts.test_env.platform.system", return_value="Linux"):
+            executable = root / "luajit" / COMMIT / "luajit"
+            executable.parent.mkdir(parents=True)
+            executable.touch()
+            expected_executable = str(executable.resolve())
+            receipt = root / "install-receipt.json"
+
+            self.assertEqual(resolve_luajit_with_receipt(config, environ), (expected_executable, None))
+
+            receipt.write_text("{}", encoding="utf-8")
+            self.assertEqual(resolve_luajit_with_receipt(config, environ),
+                             (expected_executable, str(receipt.resolve())))
+
+    def test_UnitT53_receipt_writer_hashes_installed_executable(self):
+        from scripts.test_env.write_receipt import write_receipt
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        executable = root / "luajit" / COMMIT / "luajit"
+        executable.parent.mkdir(parents=True)
+        executable.write_bytes(b"installed LuaJIT executable")
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=EXPECTED + " -- Copyright\n"))
+
+        receipt_path = write_receipt(root, COMMIT, EXPECTED, run=run)
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))["luajit"]
+
+        self.assertEqual(receipt["commit"], COMMIT)
+        self.assertEqual(receipt["version"], EXPECTED + " -- Copyright")
+        self.assertEqual(receipt["sha256"], hashlib.sha256(executable.read_bytes()).hexdigest())
+        self.assertTrue(receipt["installedAtUtc"].endswith("Z"))
+
+    def test_UnitT54_receipt_writer_rejects_wrong_executable_version(self):
+        from scripts.test_env.write_receipt import write_receipt
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        executable = root / "luajit" / COMMIT / "luajit"
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout="LuaJIT 2.1.0\n"))
+
+        with self.assertRaises(ValueError):
+            write_receipt(root, COMMIT, EXPECTED, run=run)
+        self.assertFalse((root / "install-receipt.json").exists())
 
     # Scenario: 明確的 LUAJIT 設定優先於受管理安裝，甚至可能指定同一檔案。
     # Purpose: 只有由 ToolRoot 解析的執行檔可搭配安裝收據。

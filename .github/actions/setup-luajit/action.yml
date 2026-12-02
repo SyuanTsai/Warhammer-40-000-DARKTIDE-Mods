@@ -47,3 +47,26 @@ runs:
           *) echo "Expected LuaJIT version prefix '$LUAJIT_EXPECTED', got '$version'." >&2; exit 1 ;;
         esac
         echo "$LUAJIT_SOURCE/src" >> "$GITHUB_PATH"
+    - name: Publish managed LuaJIT and install receipt
+      shell: bash
+      env:
+        AI_TEST_ENV_ROOT: ${{ runner.temp }}/ai-test-environment
+        LUAJIT_COMMIT: ${{ steps.config.outputs.commit }}
+        LUAJIT_EXPECTED: ${{ steps.config.outputs.expected }}
+        LUAJIT_SOURCE: ${{ runner.temp }}/luajit-${{ runner.os }}-${{ steps.config.outputs.commit }}
+        RECEIPT_WRITER: ${{ github.action_path }}/../../../scripts/test_env/write_receipt.py
+      run: |
+        set -euo pipefail
+        install_parent="$AI_TEST_ENV_ROOT/luajit"
+        install_directory="$install_parent/$LUAJIT_COMMIT"
+        mkdir -p "$install_parent"
+        staging_directory="$(mktemp -d "$install_parent/.${LUAJIT_COMMIT}.staging.XXXXXX")"
+        trap 'rm -rf -- "$staging_directory"' EXIT
+        install -m 0755 "$LUAJIT_SOURCE/src/luajit" "$staging_directory/luajit"
+        cp -R "$LUAJIT_SOURCE/src/jit" "$staging_directory/jit"
+        rm -rf -- "$install_directory"
+        mv -- "$staging_directory" "$install_directory"
+        trap - EXIT
+        python "$RECEIPT_WRITER" --tool-root "$AI_TEST_ENV_ROOT" \
+          --commit "$LUAJIT_COMMIT" --expected-version "$LUAJIT_EXPECTED"
+        echo "AI_TEST_ENV_ROOT=$AI_TEST_ENV_ROOT" >> "$GITHUB_ENV"
