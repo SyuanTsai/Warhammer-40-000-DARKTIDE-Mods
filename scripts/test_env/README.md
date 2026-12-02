@@ -1,6 +1,6 @@
 # LuaJIT 本機安裝收據
 
-使用本存放庫的 `scripts/test_env/Install-LuaJIT.ps1` 安裝 LuaJIT。Skill 的 `scripts/Install-LuaJit.ps1` 自 PR #76 起提供，目前固定的 Skill 版本 `ab6965b` 已含該安裝腳本與選用的 `-LuaJitReceiptPath`（PR #80），所以本機有收據時自動傳遞會啟用。CI 由 `.github/actions/setup-luajit` 把建置好的 LuaJIT 發佈到 `${{ runner.temp }}/ai-test-environment/luajit/<commit>/`，以 `scripts/test_env/write_receipt.py` 從實際執行檔計算 SHA-256 寫出同格式收據，並匯出 `AI_TEST_ENV_ROOT`，因此 CI 也會傳遞收據（SYP-743）。
+使用本存放庫的 `scripts/test_env/Install-LuaJIT.ps1` 安裝 LuaJIT。Skill 的 `scripts/Install-LuaJit.ps1` 自 PR #76 起提供，目前固定的 Skill 版本 `d8fa9e4` 已含該安裝腳本與選用的 `-LuaJitReceiptPath`（PR #80），所以本機有收據時自動傳遞會啟用。CI 由 `.github/actions/setup-luajit` 把建置好的 LuaJIT 發佈到 `${{ runner.temp }}/ai-test-environment/luajit/<commit>/`，以 `scripts/test_env/write_receipt.py` 從實際執行檔計算 SHA-256 寫出同格式收據，並匯出 `AI_TEST_ENV_ROOT`，因此 CI 也會傳遞收據（SYP-743）。
 
 只有從 `<ToolRoot>/luajit/<commit>/luajit[.exe]` 選到受管理的執行檔、實際目錄名稱與 commit 完全相符，且 `<ToolRoot>/install-receipt.json` 是一般檔案時，協調器才考慮傳遞收據。自動傳遞需要 `PATH` 上有 `pwsh`，由 PowerShell 查詢目標入口的參數中繼資料。當入口宣告 `-LuaJitReceiptPath`（Skill PR #80）時，協調器會傳入收據。入口未宣告參數或查詢失敗時，協調器會記錄略過完整性檢查的原因。
 
@@ -16,7 +16,7 @@ python -m scripts.test_env.replay_samples
 
 # 指定 Skill commit、單一樣本、輸出與每 MOD timeout
 python -m scripts.test_env.replay_samples `
-  --skill-ref ab6965bee496e73b21463f258f5f765adf17e1b6 `
+  --skill-ref d8fa9e4419288e0d1040a0a327c9683ced191fd4 `
   --only markers-improved-aio `
   --samples-root "$env:LOCALAPPDATA\Temp\syp743-samples" `
   --out "$env:LOCALAPPDATA\Temp\syp743-replay\candidate" `

@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 
-SKILL_SHA = "ab6965bee496e73b21463f258f5f765adf17e1b6"
+SKILL_SHA = "d8fa9e4419288e0d1040a0a327c9683ced191fd4"
 MOD_ROOT = "Warhammer 40,000 DARKTIDE/mods/"
 REQUEST_FIELDS = {"path", "modRelativePath", "key"}
 CLASSIFICATION_FIELDS = {
