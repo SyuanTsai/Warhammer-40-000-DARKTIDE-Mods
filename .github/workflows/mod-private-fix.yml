@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SyuanTsai/Skill-Darktide-Translate
-          ref: c04621f60d16ad61c817c23d5bc734dab10c6c0e
+          ref: ab6965bee496e73b21463f258f5f765adf17e1b6
           path: .skill
           persist-credentials: false
       - uses: actions/setup-python@v5

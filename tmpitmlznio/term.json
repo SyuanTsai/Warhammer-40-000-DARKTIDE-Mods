@@ -1,0 +1,31 @@
+ 
+{
+  "schemaVersion": 1,
+  "nexusId": 417,
+  "fileId": 9786,
+  "immutableContractSha256": "80621a680b5765eedb501df33228f67d46c063bb6800bda429469cbdc2021c5a",
+  "rulesSha256": "36bea88d66d213f528cef2db58027a618128d373b66feff585b409dc26de4d39",
+  "glossarySha256": "bdd25bee8a68121259554e42cf91945183bbc5ef97504108dc7239d4e343a2a6",
+  "oldSha256": "f6585fd364eb9bf9271c7718d8abc411cc1a5d334bb0896e738395a402f549bc",
+  "newSha256": "b22adc1ee1d3c15ad426b75f9da46a6e7e05c2dee8ecc2ed394b121e3ddb3993",
+  "reviewer": "operator-1",
+  "reviewReference": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+  "units": [],
+  "terminologyCorrection": {
+    "sourceId": "nexus-417",
+    "containerPath": "$",
+    "key": "staff",
+    "occurrence": 1,
+    "unitId": "nexus-417 :: $ :: staff :: 1",
+    "action": "NONE",
+    "old": {
+      "sourceRaw": "\"Staff Effect?\"",
+      "zhTwRaw": "\"舊詞？\""
+    },
+    "new": {
+      "sourceRaw": "\"Staff Effect?\"",
+      "zhTwRaw": "\"舊詞？\""
+    },
+    "translation": "新詞？"
+  }
+}
