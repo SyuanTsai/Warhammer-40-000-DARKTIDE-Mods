@@ -14,6 +14,7 @@ DETAIL_LIMIT = 50
 class Unverified:
     subject: str
     reason: str
+    strict_failure: bool = True
 
 
 def _single_line(text):
@@ -34,7 +35,7 @@ class LintReport:
     def record_unverified(self, path, item, *, revision=None):
         location = f"{revision} {path}" if revision else path
         self.unverified.append((location, item))
-        if self.strict_dynamic:
+        if self.strict_dynamic and item.strict_failure:
             self.failed += 1
 
     @staticmethod
@@ -44,8 +45,9 @@ class LintReport:
     def strict_errors(self):
         if not self.strict_dynamic:
             return []
-        errors = [f"嚴格動態檢查：{self.detail(path, item)}" for path, item in self.unverified[:DETAIL_LIMIT]]
-        total = len(self.unverified)
+        strict_items = [(path, item) for path, item in self.unverified if item.strict_failure]
+        errors = [f"嚴格動態檢查：{self.detail(path, item)}" for path, item in strict_items[:DETAIL_LIMIT]]
+        total = len(strict_items)
         if total > DETAIL_LIMIT:
             errors.append(f"嚴格動態檢查共 {total} 項，另有 {total - DETAIL_LIMIT} 項未列出")
         return errors

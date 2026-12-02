@@ -149,7 +149,7 @@ def require_current_terminology_target(git, github, number, receipt, route, base
 def candidate(root, git, github, drive, processed, issue, number, receipt, mod, paths, archive,
               new_tree, workspace, cache, skill, base_oid, *, max_items, dry_run, emit,
               route="update", upstream_oid=None, skipped_paths=(), review=None, review_template_only=False,
-              terminology_key=None, terminology_request=None):
+              terminology_key=None, terminology_request=None, localized_source_keys_by_path=None):
     nexus_id = receipt.nexus_id
     mod_path, _, hash_path = paths
     hash_fields = _read_hash(root / hash_path) if (root / hash_path).exists() else {}
@@ -368,7 +368,9 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
     if dry_run:
         if review is not None or formal:
             try:
-                lint_changes(git, base_oid)
+                lint_changes(git, base_oid, localized_source_keys_by_path={
+                    f"{mod_path}/{loc.relative}": loc.localized_source_lint_keys,
+                })
             finally:
                 restore(git, base_oid, paths)
         emit(f"{title}\n\nApply、Receipt、Gate 通過。\n\n{body}")
@@ -385,6 +387,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         if route != "new":
             restore(git, base_oid, paths)
         return None
+    if localized_source_keys_by_path is not None and loc.localized_source_lint_keys:
+        localized_source_keys_by_path[f"{mod_path}/{loc.relative}"] = loc.localized_source_lint_keys
     return (title, body, conflicts, evidence) if formal else (title, body, conflicts)
 
 
@@ -487,11 +491,13 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                     cleanup = paths
                     install_tree(root / mod_path, {}, new_tree)
                     upstream_oid = upstream_commit(git, base_oid, mod_path, new_tree, nexus_id)
+                localized_source_keys_by_path = {}
                 outcome = candidate(root, git, github, drive, processed, issue, number, receipt, mod,
                                     paths, archive, new_tree, workspace, cache, skill, base_oid,
                                     max_items=max_items, dry_run=dry_run, emit=emit,
                                     route=route, upstream_oid=upstream_oid, skipped_paths=skipped_paths,
                                     review=review, review_template_only=review_template_only,
+                                    localized_source_keys_by_path=localized_source_keys_by_path,
                                     **({"terminology_key": terminology_key} if terminology_key is not None else {}),
                                     **({"terminology_request": terminology_request} if formal else {}))
             if isinstance(outcome, PendingSkillEvidence):
@@ -510,7 +516,7 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
             # 使用 main 基準，涵蓋新增 MOD 的上游提交與最終候選。
             try:
                 with log_stage("Gate 本地化語法"):
-                    lint_changes(git, base_oid)
+                    lint_changes(git, base_oid, localized_source_keys_by_path=localized_source_keys_by_path)
             except (LocalizationSyntaxError, ValueError):
                 if route != "new":
                     restore(git, base_oid, paths)

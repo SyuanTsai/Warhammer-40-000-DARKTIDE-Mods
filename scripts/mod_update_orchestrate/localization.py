@@ -26,6 +26,63 @@ from .reviewed import (
 from .tree import is_localization
 
 
+_LUA_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\Z")
+
+
+def _lint_key_for_workset_unit(unit):
+    """Map Skill's structured containerPath/key identity to localization_lint's emitted key."""
+    if not isinstance(unit, dict):
+        return None
+    key = unit.get("key")
+    container = unit.get("containerPath")
+    if not isinstance(key, str) or not _LUA_IDENTIFIER.fullmatch(key) or not isinstance(container, str):
+        return None
+    if container == "$":
+        prefix, parents = "return", ()
+    elif container == "global":
+        prefix, parents = "return[global]", ()
+    elif container.startswith("$."):
+        prefix, parents = "return", tuple(container[2:].split("."))
+    elif container.startswith("global."):
+        prefix, parents = "return[global]", tuple(container[7:].split("."))
+    else:
+        return None
+    if any(not _LUA_IDENTIFIER.fullmatch(parent) for parent in parents):
+        return None
+    return prefix + "".join(f'["{part}"]' for part in (*parents, key))
+
+
+def verified_localized_source_lint_keys(workset, receipt):
+    """Return only Receipt-verified Skill units that explicitly need no zh-tw."""
+    if (not isinstance(workset, dict) or not isinstance(receipt, dict)
+            or receipt.get("result") != "passed"
+            or receipt.get("coverageAssurance") != "document-proof-v2"):
+        return frozenset()
+    units = workset.get("units")
+    if not isinstance(units, list):
+        return frozenset()
+    groups = {}
+    for unit in units:
+        key = _lint_key_for_workset_unit(unit)
+        if key is None:
+            continue
+        eligible = unit.get("changeType") == "localized_source" and unit.get("action") == "NONE"
+        groups.setdefault(key, []).append(eligible)
+    return frozenset(key for key, statuses in groups.items() if all(statuses))
+
+
+def _normalized_workset_path(path, base):
+    if not isinstance(path, (str, os.PathLike)) or not str(path).strip():
+        return None
+    try:
+        candidate = Path(path)
+        if not candidate.is_absolute():
+            candidate = Path(base) / candidate
+        return os.path.normcase(os.path.normpath(str(candidate.resolve(strict=False))))
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return None
+
+
 _RECEIPT_PARAMETER_QUERY = (
     "$ErrorActionPreference = 'Stop'; "
     "$path = [Text.Encoding]::UTF8.GetString($args[0]); "
@@ -163,6 +220,7 @@ class Localization:
         self.artifacts = run / "review-artifacts"
         self.workset = self.artifacts / "localization-workset.json"
         self.summary = workspace / "summary.json"
+        self.localized_source_lint_keys = frozenset()
 
     def powershell(self, script, *args):
         luajit, receipt = test_env.resolve_luajit_with_receipt()
@@ -187,6 +245,49 @@ class Localization:
         except (OSError, ValueError):
             pass
         raise LocalizationError(f"Skill {script} 執行或驗證失敗") from None
+
+    def _localized_source_lint_keys_from_receipt(self, snapshot, snapshot_sha256, invoked_path, receipt):
+        if not isinstance(receipt, dict) or receipt.get("result") != "passed":
+            return frozenset()
+        if receipt.get("coverageAssurance") != "document-proof-v2":
+            _log("localization lint exemption denied: Receipt coverageAssurance is not document-proof-v2")
+            return frozenset()
+
+        receipt_path = _normalized_workset_path(receipt.get("worksetPath"), self.root)
+        if invoked_path is None or receipt_path is None or receipt_path != invoked_path:
+            _log("localization lint exemption denied: Receipt worksetPath differs from the invoked path")
+            return frozenset()
+
+        # The pinned Skill returns inputSha256 for raw NEW bytes, not a workset digest.
+        # Honor an explicit worksetSha256 field before relying on the local post-Receipt read.
+        if "worksetSha256" in receipt and receipt.get("worksetSha256") != snapshot_sha256:
+            _log("localization lint exemption denied: Receipt worksetSha256 differs from the snapshot")
+            return frozenset()
+
+        try:
+            current_sha256 = hashlib.sha256(self.workset.read_bytes()).hexdigest()
+        except OSError:
+            _log("localization lint exemption denied: unable to re-read workset after Receipt")
+            return frozenset()
+        if current_sha256 != snapshot_sha256:
+            _log("localization lint exemption denied: workset changed after Receipt")
+            return frozenset()
+        if hashlib.sha256(snapshot).hexdigest() != snapshot_sha256:
+            _log("localization lint exemption denied: captured workset snapshot digest is inconsistent")
+            return frozenset()
+        try:
+            workset = json.loads(snapshot.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            _log("localization lint exemption denied: captured workset snapshot is invalid JSON")
+            return frozenset()
+        return verified_localized_source_lint_keys(workset, receipt)
+
+    def _snapshot_workset_for_receipt(self):
+        try:
+            snapshot = self.workset.read_bytes()
+        except OSError as error:
+            raise LocalizationError("could not snapshot localization workset before Receipt") from error
+        return snapshot, hashlib.sha256(snapshot).hexdigest(), _normalized_workset_path(self.workset, self.root)
 
     def generate(self, new_files):
         locations = [path for path in new_files if is_localization(path)]
@@ -250,6 +351,7 @@ class Localization:
         return status, summary, read_json(self.workset)
 
     def apply(self, document, summary, *, rewrite_workset=False, reviewed_ids=(), terminology=None):
+        self.localized_source_lint_keys = frozenset()
         if blocked_units(document, summary):
             raise LocalizationError("工作集含未核准或 BLOCKED 項目")
         units = []
@@ -277,6 +379,7 @@ class Localization:
             raise LocalizationError("Apply 未通過")
         merged = self.artifacts / "merged.lua"
         shutil.copyfile(self.stage / self.relative, merged)
+        workset_snapshot, workset_sha256, workset_path = self._snapshot_workset_for_receipt()
         checked = self.powershell(
             "Test-LocalizationWorksetReceipt", "-WorksetPath", self.workset,
             "-NewPath", self.artifacts / "new.lua", "-MergedPath", merged,
@@ -285,7 +388,12 @@ class Localization:
         )
         if checked.get("result") != "passed":
             raise LocalizationError("Receipt 未通過")
-        return merged.read_bytes(), unquoted_keys
+        localized_source_lint_keys = self._localized_source_lint_keys_from_receipt(
+            workset_snapshot, workset_sha256, workset_path, checked,
+        )
+        merged_bytes = merged.read_bytes()
+        self.localized_source_lint_keys = localized_source_lint_keys
+        return merged_bytes, unquoted_keys
 
     def _apply_terminology(self, frozen_workset, request, nexus_id, file_id, frozen_new):
         relative_path = f"{self.mod_path}/{self.relative}"
@@ -325,12 +433,16 @@ class Localization:
                 raise LocalizationError("workset lacks matching terminology Apply proof")
 
         verify_artifacts()
+        workset_snapshot, workset_sha256, workset_path = self._snapshot_workset_for_receipt()
         applied = staged.read_bytes()
         merged.write_bytes(applied)
         checked = self.powershell("Test-LocalizationWorksetReceipt", *options,
                                   "-RunRoot", self.run, "-MergedPath", merged)
         if not isinstance(checked, dict) or checked.get("result") != "passed":
             raise LocalizationError("terminology Receipt did not pass")
+        localized_source_lint_keys = self._localized_source_lint_keys_from_receipt(
+            workset_snapshot, workset_sha256, workset_path, checked,
+        )
         if canonical_json(checked.get(TERMINOLOGY_CORRECTION)) != proof_bytes:
             raise LocalizationError("terminology Receipt proof differs from Apply proof")
         verify_artifacts()
@@ -340,4 +452,5 @@ class Localization:
         raw_sha256 = checked.get("outputSha256")
         if raw_sha256 != hashlib.sha256(raw_output).hexdigest():
             raise LocalizationError("terminology Receipt outputSha256 does not match the raw merged bytes")
+        self.localized_source_lint_keys = localized_source_lint_keys
         return raw_output, TerminologyEvidence(request.raw, proof, raw_sha256)

@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from scripts.test_env import resolve_luajit
 from .report import Unverified, lint_reporting
-from .runtime import (TW, LocalizationValidationError, compare_survival, dynamic_diagnostics,
+from .runtime import (EN, TW, LocalizationValidationError, compare_survival, dynamic_diagnostics,
                       load_localization, resolve_mood_types, returned_entries, translation_coverage)
 
 SUFFIX = "_localization.lua"
@@ -40,11 +40,13 @@ def lint_paths(paths, *, read=lambda path: Path(path).read_bytes(), mood_types=N
         _lint_paths(paths, read=read, mood_types=mood_types, report=report)
 
 
-def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_ok=None, unchanged_renames=()):
+def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_ok=None, unchanged_renames=(),
+                localized_source_keys_by_path=None):
     errors = []
     luajit = None
     moods = None
     english_ok = english_ok or {}
+    localized_source_keys_by_path = localized_source_keys_by_path or {}
     paths = tuple(dict.fromkeys(paths))
     changed = set(paths)
     for path in (*paths, *sorted(english_ok.keys() - changed)):
@@ -73,12 +75,14 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
             errors.append(f"{path}:{detail}" if separator else f"{path}: {diagnostic}")
             continue
         check_dynamic = path in changed and path not in unchanged_renames
+        localized_source_keys = localized_source_keys_by_path.get(path, ())
         try:
             if moods is None:
                 moods = resolve_mood_types(mood_types)
-            entries = load_localization(source, mood_types=moods, allow_invalid_tw=read_baseline is not None)
+            entries = load_localization(source, mood_types=moods, allow_invalid_tw=read_baseline is not None,
+                                        localized_source_keys=localized_source_keys)
             if check_dynamic:
-                for item in dynamic_diagnostics(entries):
+                for item in dynamic_diagnostics(entries, localized_source_keys=localized_source_keys):
                     report.record_unverified(path, item)
             returned = returned_entries(entries)
             allowed_keys = english_ok.get(path, frozenset())
@@ -92,7 +96,14 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
                     if before is not None:
                         old = load_localization(before, mood_types=moods)
                         if check_dynamic:
-                            for item in dynamic_diagnostics(old):
+                            unchanged_localized_source_keys = {
+                                key for key in localized_source_keys
+                                if key in old and key in entries
+                                and EN in old[key] and EN in entries[key]
+                                and old[key][EN] == entries[key][EN]
+                            }
+                            for item in dynamic_diagnostics(
+                                    old, localized_source_keys=unchanged_localized_source_keys):
                                 report.record_unverified(path, item, revision="OLD")
                 except (LocalizationValidationError, OSError, subprocess.CalledProcessError) as error:
                     errors.append(f"{path}: {error}")
@@ -111,8 +122,9 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
             if before is not None:
                 survival_errors, deleted = compare_survival(old, entries, old_source=before, new_source=source,
                                                             verified=verified)
-            coverage_errors, diagnostics = translation_coverage(old, returned, english_ok=allowed_keys,
-                                                                verified=verified)
+            coverage_errors, diagnostics = translation_coverage(
+                old, returned, english_ok=allowed_keys, verified=verified,
+                localized_source_keys=localized_source_keys_by_path.get(path, ()))
             report.verified += len(verified)
             errors.extend(f"{path}: {error}" for error in coverage_errors)
             for diagnostic in diagnostics:
@@ -249,13 +261,14 @@ def _read_english_ok(read, tracked):
     return {path: frozenset(keys) for path, keys in entries.items()}
 
 
-def lint_changes(git, base, head=None, *, mood_types=None, report=None):
+def lint_changes(git, base, head=None, *, mood_types=None, report=None, localized_source_keys_by_path=None):
     """比對 PR 的 base...head，或比對 base 與待發布的 index。"""
     with lint_reporting(report) as report:
-        _lint_changes(git, base, head, mood_types=mood_types, report=report)
+        _lint_changes(git, base, head, mood_types=mood_types, report=report,
+                      localized_source_keys_by_path=localized_source_keys_by_path)
 
 
-def _lint_changes(git, base, head, *, mood_types, report):
+def _lint_changes(git, base, head, *, mood_types, report, localized_source_keys_by_path=None):
     revisions = (f"{base}...{head}",) if head else ("--cached", base)
     # 先讓 Git 配對改名，以涵蓋從 MOD 目錄外移入的 localization。
     changes = _git_path_records(git, "diff", "--no-relative", "--name-status", "-M20%", "-z", *revisions,
@@ -297,4 +310,5 @@ def _lint_changes(git, base, head, *, mood_types, report):
     # Git 也可能把行序變動標成 R100，純改名須比對 blob 內容。
     unchanged_renames = {path for path in full_similarity_renames if read(path) == read_baseline(path)}
     _lint_paths(paths, read=read, mood_types=mood_types, read_baseline=read_baseline, english_ok=english_ok,
-                report=report, unchanged_renames=unchanged_renames)
+                report=report, unchanged_renames=unchanged_renames,
+                localized_source_keys_by_path=localized_source_keys_by_path)

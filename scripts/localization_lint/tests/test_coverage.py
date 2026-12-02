@@ -10,7 +10,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.localization_lint import LocalizationSyntaxError, lint_changes
-from scripts.localization_lint.runtime import EN, TW, load_localization, translation_coverage
+from scripts.localization_lint.report import LintReport
+from scripts.localization_lint.runtime import (
+    EN, TW, dynamic_diagnostics, load_localization, returned_entries, translation_coverage,
+)
 from scripts.test_env import resolve_luajit
 
 
@@ -41,6 +44,30 @@ class TranslationCoverageTests(unittest.TestCase):
         self.assertEqual(len(unverified), 2)
         for line, key in zip(unverified, ("blank", "number")):
             self.assertTrue(line.startswith(f"NOT CHECKED：{key}"), line)
+
+    def test_UnitT15_receipt_verified_localized_source_keys_are_not_missing_translation_errors(self):
+        root_key = 'return["loading_overlay_hotkey"]'
+        global_key = 'return[global]["loc_loading_mission"]'
+        nested_key = 'return["section"]["loc_loading_mission"]'
+        new = {
+            root_key: {EN: ("string", 'Localize("loc_a") .. ": " .. Localize("loc_b")')},
+            global_key: {EN: ("proxy", "global.TextUtils.localize_to_upper(loc_x)")},
+            nested_key: {EN: ("string", "TextUtils.localize_to_upper(\"loc_y\")")},
+        }
+        errors, unverified = translation_coverage(
+            {}, new, localized_source_keys={root_key, global_key, nested_key})
+        self.assertEqual(errors, [])
+        self.assertEqual({item.subject for item in unverified}, {root_key, global_key, nested_key})
+        self.assertTrue(all(item.reason == "Skill 判定由遊戲依語系解析，無法驗證繁中" for item in unverified))
+
+        for allowed in (set(), {global_key, nested_key, 'return["unrelated"]'}):
+            with self.subTest(allowed=allowed):
+                errors, _ = translation_coverage({}, {root_key: new[root_key]}, localized_source_keys=allowed)
+                self.assertEqual(errors, [f"{root_key} 欄位 {TW}：缺少繁中翻譯"])
+        errors, _ = translation_coverage(
+            {}, {root_key: {EN: new[root_key][EN], TW: ("string", "")}},
+            localized_source_keys={root_key})
+        self.assertEqual(errors, [f"{root_key} 欄位 {TW}：繁中翻譯為空白"])
 
     # Scenario：新增詞條的繁中欄位可能為空、非字串、複製英文或共用符號。
     # Purpose：只在字串完全相等且含 ASCII 字母時判定為複製英文。
@@ -77,6 +104,11 @@ class TranslationCoverageTests(unittest.TestCase):
             "single：無法判定繁中欄位（位置式）",
         ], []))
         self.assertEqual(translation_coverage({"list": new["list"]}, {"list": new["list"]}), ([], []))
+        positional = {"position": {"[1]": ("string", "First")}}
+        with_source_key = translation_coverage({}, positional, localized_source_keys={"position"})
+        self.assertEqual(with_source_key, translation_coverage({}, positional))
+        self.assertIn("position", with_source_key[0][0])
+        self.assertIn("\u4f4d\u7f6e\u5f0f", with_source_key[0][0])
 
     # Scenario：既有位置式詞條變更英文，並可能提供具名繁中。
     # Purpose：異動需要可用的繁中，英文原樣保留時仍可沿用缺譯。
@@ -254,6 +286,113 @@ class ChangedTranslationTests(unittest.TestCase):
     def test_InterT30_diff_rejects_changed_english_without_translation(self):
         self.write(EXISTING, 'legacy = {en="Updated"}')
         self.assert_diff_rejected(f'{EXISTING}: return["legacy"] 欄位 ["zh-tw"]：缺少繁中翻譯')
+
+    def test_InterT31_diff_uses_only_explicitly_supplied_receipt_verified_keys(self):
+        self.write(ADDED, 'game_localized = {en="Game localized text"}')
+        head = self.commit("新增由遊戲依語系解析的詞條")
+        expected = f'{ADDED}: return["game_localized"] 欄位 ["zh-tw"]：缺少繁中翻譯'
+        with self.assertRaises(LocalizationSyntaxError) as context:
+            lint_changes(self.git, self.base, head)
+        self.assertEqual(str(context.exception), expected)
+        report = LintReport(strict_dynamic=True)
+        lint_changes(self.git, self.base, head, report=report,
+                     localized_source_keys_by_path={ADDED: {'return["game_localized"]'}})
+        self.assertEqual(report.failed, 0)
+        self.assertEqual(report.strict_errors(), [])
+        self.assertEqual(report.unverified[0][1].reason, "Skill 判定由遊戲依語系解析，無法驗證繁中")
+        self.assertEqual(self.run_diff(head).returncode, 1)
+
+    # Scenario：候選 Lua 含遊戲依語系解析的英文 proxy。
+    # Purpose：只豁免收據驗證的 EN 欄位，zh-tw proxy 仍維持嚴格檢查。
+    def test_InterT32_real_lua_localized_source_proxy_is_not_a_strict_dynamic_failure(self):
+        source = FIXTURES.joinpath("localized_source.lua").read_bytes()
+        (self.repo / EXISTING).write_bytes(source)
+        head = self.commit("localized source proxy fixture")
+        concat_key = 'return["loading_overlay_hotkey"]'
+        proxy_key = 'return["localized_upper"]'
+        localized_keys = {concat_key, proxy_key}
+
+        loaded = returned_entries(load_localization(source))
+        self.assertEqual(loaded[concat_key][EN][0], "string")
+        self.assertEqual(loaded[proxy_key][EN][0], "proxy")
+        self.assertIn("localize_to_upper", loaded[proxy_key][EN][1])
+        old = {'return["legacy"]': {EN: ("string", "Legacy")}}
+        without_exemption, _ = translation_coverage(old, loaded)
+        self.assertEqual(len(without_exemption), 2)
+        self.assertTrue(any(concat_key in error for error in without_exemption))
+        self.assertTrue(any(proxy_key in error for error in without_exemption))
+
+        proxy_diagnostic = next(item for item in dynamic_diagnostics(
+            load_localization(source), localized_source_keys=localized_keys)
+            if item.subject.startswith(proxy_key) and item.subject.endswith(EN))
+        self.assertFalse(proxy_diagnostic.strict_failure)
+        unrelated_proxy = next(item for item in dynamic_diagnostics(
+            load_localization(source), localized_source_keys={concat_key})
+            if item.subject.startswith(proxy_key) and item.subject.endswith(EN))
+        self.assertTrue(unrelated_proxy.strict_failure)
+        field_diagnostics = list(dynamic_diagnostics(
+            {"same": {EN: ("proxy", "en-source"), TW: ("proxy", "tw-source")}},
+            localized_source_keys={"same"},
+        ))
+        self.assertFalse(next(item for item in field_diagnostics if item.subject.endswith(EN)).strict_failure)
+        self.assertTrue(next(item for item in field_diagnostics if item.subject.endswith(TW)).strict_failure)
+
+        with self.assertRaises(LocalizationSyntaxError) as missing:
+            lint_changes(self.git, self.base, head)
+        self.assertTrue(any(concat_key in error for error in str(missing.exception).splitlines()))
+        self.assertTrue(any(proxy_key in error for error in str(missing.exception).splitlines()))
+
+        report = LintReport(strict_dynamic=True)
+        lint_changes(self.git, self.base, head, report=report,
+                     localized_source_keys_by_path={EXISTING: localized_keys})
+        self.assertEqual(report.failed, 0)
+        self.assertEqual(report.strict_errors(), [])
+        self.assertTrue(any(item.subject.startswith(proxy_key) and item.subject.endswith(EN)
+                            and not item.strict_failure
+                            for _, item in report.unverified))
+
+    # Scenario：基準已有 localized_source 的 EN proxy，後續 commit 只修改其他詞條。
+    # Purpose：相同 EN proxy 在 OLD 與 NEW 都不造成 strict_dynamic 失敗。
+    def test_InterT33_strict_dynamic_accepts_unchanged_baseline_localized_source_proxy(self):
+        localized_key = 'return["localized"]'
+        proxy = 'localized = {en=Unknown.other}'
+        self.write(EXISTING, proxy, 'other = {en="Other", ["zh-tw"]="Translated"}')
+        self.base = self.commit("baseline with localized source proxy")
+        self.write(EXISTING, proxy, 'other = {en="Other", ["zh-tw"]="Updated"}')
+        head = self.commit("update unrelated translation")
+
+        report = LintReport(strict_dynamic=True)
+        lint_changes(self.git, self.base, head, report=report,
+                     localized_source_keys_by_path={EXISTING: {localized_key}})
+
+        self.assertEqual(report.failed, 0)
+        self.assertEqual(report.strict_errors(), [])
+        old_proxy = next(item for location, item in report.unverified
+                         if location == f"OLD {EXISTING}" and item.subject.endswith(EN))
+        self.assertFalse(old_proxy.strict_failure)
+
+    # Scenario：基準含 localized_source 的 EN proxy，而候選版本改成不同的 proxy。
+    # Purpose：變更的舊 EN proxy 仍是 strict_dynamic failure。
+    def test_InterT34_strict_dynamic_rejects_changed_baseline_localized_source_proxy(self):
+        localized_key = 'return["localized"]'
+        self.write(EXISTING, 'localized = {en=Unknown.other}',
+                   'other = {en="Other", ["zh-tw"]="Translated"}')
+        self.base = self.commit("baseline with localized source proxy")
+        self.write(EXISTING, 'localized = {en=Unknown.changed}',
+                   'other = {en="Other", ["zh-tw"]="Translated"}')
+        head = self.commit("change localized source proxy")
+
+        report = LintReport(strict_dynamic=True)
+        with self.assertRaises(LocalizationSyntaxError) as context:
+            lint_changes(self.git, self.base, head, report=report,
+                         localized_source_keys_by_path={EXISTING: {localized_key}})
+
+        old_proxy = next(item for location, item in report.unverified
+                         if location == f"OLD {EXISTING}" and item.subject.endswith(EN))
+        self.assertTrue(old_proxy.strict_failure)
+        self.assertEqual(report.failed, 1)
+        self.assertEqual(len(report.strict_errors()), 1)
+        self.assertIn(f"NOT VERIFIED OLD {EXISTING}", str(context.exception))
 
     # Scenario：候選檔案只有空字串與全空白的繁中。
     # Purpose：兩種空白內容都會讓 CI 失敗。
