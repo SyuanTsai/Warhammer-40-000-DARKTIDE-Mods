@@ -13,7 +13,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$script:SkillCommit = 'ab6965bee496e73b21463f258f5f765adf17e1b6'
+$script:SkillCommit = 'd8fa9e4419288e0d1040a0a327c9683ced191fd4'
 $script:ModRoot = 'Warhammer 40,000 DARKTIDE/mods/'
 
 function Invoke-GitText {

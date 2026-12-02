@@ -133,7 +133,7 @@ Describe 'Skill localization lint classification bridge' {
         $null = Invoke-ClassificationTestGit -Repository $skillRoot -Arguments @('init', '-q')
         $skillBranch = Invoke-ClassificationTestGit -Repository $skillRoot -Arguments @('symbolic-ref', '--short', 'HEAD')
         $skillHeadReference = Join-Path $skillRoot ('.git/refs/heads/' + $skillBranch)
-        Set-Content -LiteralPath $skillHeadReference -Value 'ab6965bee496e73b21463f258f5f765adf17e1b6' -NoNewline
+        Set-Content -LiteralPath $skillHeadReference -Value 'd8fa9e4419288e0d1040a0a327c9683ced191fd4' -NoNewline
         $fakeSkillContent = @'
 [CmdletBinding()]
 param(
