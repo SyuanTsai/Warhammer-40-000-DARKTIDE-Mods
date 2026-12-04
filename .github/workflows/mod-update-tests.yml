@@ -7,6 +7,8 @@ on:
       - 'scripts/mod_update_watch/**'
       - 'scripts/mod_update_orchestrate/**'
       - 'scripts/test_env/**'
+      - 'scripts/skill_pin.py'
+      - 'config/skill-pin.json'
       - 'config/test-environment.json'
       - '.github/actions/setup-luajit/**'
       - '.github/workflows/mod-update-*.yml'
@@ -32,10 +34,13 @@ jobs:
         with:
           path: mods
           persist-credentials: false
+      - name: Read Skill pin
+        id: skill_pin
+        run: python3 scripts/skill_pin.py >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          repository: SyuanTsai/Skill-Darktide-Translate
-          ref: ab6965bee496e73b21463f258f5f765adf17e1b6
+          repository: ${{ steps.skill_pin.outputs.repository }}
+          ref: ${{ steps.skill_pin.outputs.sha }}
           path: .skill
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -52,7 +57,7 @@ jobs:
       - name: Check for undefined Python names
         run: |
           python -m pip install flake8
-          python -m flake8 --select=F821 scripts/mod_update_watch scripts/mod_update_orchestrate scripts/test_env scripts/localization_lint
+          python -m flake8 --select=F821 scripts/mod_update_watch scripts/mod_update_orchestrate scripts/test_env scripts/localization_lint scripts/skill_pin.py
       - name: Run test environment tests
         run: python -m unittest discover -s scripts/test_env/tests -t .
       - name: Run MOD update watch tests

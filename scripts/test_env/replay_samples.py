@@ -23,17 +23,16 @@ from scripts.mod_update_orchestrate.blocking import (
     summary_lines,
 )
 from scripts.mod_update_orchestrate.localization import Localization, read_json
-from scripts.mod_update_orchestrate.report import SKILL_SHA
 from scripts.mod_update_orchestrate.tree import MODS, is_localization, locate_mod, read_tree
 from scripts.mod_update_watch.registry import load_registry, parse_hash
 from scripts.mod_update_watch.safe_extract import (
     ArchiveEntry, CorruptArchive, DEFAULT_LIMITS, UnsupportedArchive, UnsafeArchive,
     _path_parts, _reparse, _validate, extract,
 )
+from scripts.skill_pin import load_skill_pin
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SKILL_REPOSITORY = "https://github.com/SyuanTsai/Skill-Darktide-Translate.git"
 SAMPLE_SLUGS = ("loadout-monitor", "numeric-ui", "markers-improved-aio", "uptime")
 AFFECTED_ACTIONS = {"AI_REQUIRED", "BLOCKED", "RESTORE_OLD_ZH_TW", "ACCEPT_REMOVAL"}
 RUN_PREFIX = ".p3-localization-"
@@ -52,6 +51,18 @@ OLD_BEHAVIOR = {
     "uptime": {"status": "blocked", "reason": "unsupported-localization-layout",
                "classification": "needs-human", "blocked_count": 30, "item_total": 74},
 }
+
+
+def _skill_pin_value(name):
+    if name in globals():
+        return globals()[name]
+    return load_skill_pin()[{"SKILL_SHA": "sha", "SKILL_REPOSITORY": "repository"}[name]]
+
+
+def __getattr__(name):
+    if name in ("SKILL_SHA", "SKILL_REPOSITORY"):
+        return _skill_pin_value(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _default_samples_root():
@@ -139,7 +150,7 @@ def resolve_skill(skill_ref=None, skill_path=None):
             "dirty_content_sha256": content_hash, "display": display,
         }
 
-    reference = (skill_ref or SKILL_SHA).lower()
+    reference = (skill_ref or _skill_pin_value("SKILL_SHA")).lower()
     if not re.fullmatch(r"[0-9a-f]{40}", reference):
         raise ValueError("--skill-ref 必須是完整 40 碼 commit SHA")
     cache = (_cache_root() / reference).resolve()
@@ -147,7 +158,8 @@ def resolve_skill(skill_ref=None, skill_path=None):
         cache.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=f"{reference[:12]}-", dir=cache.parent) as temporary:
             checkout = Path(temporary, "checkout")
-            _git("clone", "--filter=blob:none", "--no-checkout", SKILL_REPOSITORY, checkout)
+            repository = _skill_pin_value("SKILL_REPOSITORY")
+            _git("clone", "--filter=blob:none", "--no-checkout", f"https://github.com/{repository}.git", checkout)
             _git("fetch", "--depth", "1", "origin", reference, cwd=checkout)
             _git("checkout", "--detach", reference, cwd=checkout)
             checkout.rename(cache)

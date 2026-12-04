@@ -133,7 +133,9 @@ Describe 'Skill localization lint classification bridge' {
         $null = Invoke-ClassificationTestGit -Repository $skillRoot -Arguments @('init', '-q')
         $skillBranch = Invoke-ClassificationTestGit -Repository $skillRoot -Arguments @('symbolic-ref', '--short', 'HEAD')
         $skillHeadReference = Join-Path $skillRoot ('.git/refs/heads/' + $skillBranch)
-        Set-Content -LiteralPath $skillHeadReference -Value 'ab6965bee496e73b21463f258f5f765adf17e1b6' -NoNewline
+        $skillCommit = & (Get-Command python).Source (Join-Path $script:PythonRepoRoot 'scripts/skill_pin.py') --sha
+        if ($LASTEXITCODE -ne 0) { throw 'Could not read the validated Skill pin.' }
+        Set-Content -LiteralPath $skillHeadReference -Value $skillCommit -NoNewline
         $fakeSkillContent = @'
 [CmdletBinding()]
 param(

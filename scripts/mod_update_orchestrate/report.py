@@ -5,9 +5,10 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 
+from scripts.skill_pin import load_skill_pin
+
 from .loc_layout import decode_lua_string
 
-SKILL_SHA = "ab6965bee496e73b21463f258f5f765adf17e1b6"
 TERM_REVIEW_HEADING = "## 待審查術語"
 _TERM_REVIEW_COLUMNS = ("| 鍵值 | 英文原文 | 標記詞彙 | 採用譯文 |", "| --- | --- | --- | --- |")
 _TEXT_REVIEW_COLUMNS = ("| 鍵值 | 英文原文 | 原因 | 實際採用值 | 待確認詞 |", "| --- | --- | --- | --- | --- |")
@@ -18,6 +19,18 @@ _ADOPTION_LABELS = {
 _TERM_REVIEW_DATA = "<!-- term-review-data:"
 _TABLE_ESCAPES = {ord(char): f"&#{ord(char)};" for char in "\\`*_~[]<>|#@"}
 _TABLE_ESCAPES.update({ord("&"): "&amp;", ord("\n"): "<br>"})
+
+
+def _skill_sha():
+    if "SKILL_SHA" in globals():
+        return globals()["SKILL_SHA"]
+    return load_skill_pin()["sha"]
+
+
+def __getattr__(name):
+    if name == "SKILL_SHA":
+        return _skill_sha()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def plain(value):
@@ -278,7 +291,7 @@ def pr_body(number, has_base, workset, rendition, conflicts, changes, nexus_id, 
         "", "## 規則與版本", "",
         f"- 規則 SHA：{binding['rulesSha256']}",
         f"- 詞彙表 SHA：{binding['glossarySha256']}",
-        f"- Skill SHA：{SKILL_SHA}", "", "## 程式碼變更摘要", "",
+        f"- Skill SHA：{_skill_sha()}", "", "## 程式碼變更摘要", "",
         *([f"- {cell(path)} ｜ {delta}" for path, delta in changes] or ["無"]),
         "", f"<!-- mod-update-orchestrate:pr nexus_id={nexus_id} file_id={file_id} -->",
     ]

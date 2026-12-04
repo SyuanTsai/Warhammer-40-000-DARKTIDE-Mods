@@ -13,7 +13,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$script:SkillCommit = 'ab6965bee496e73b21463f258f5f765adf17e1b6'
+$script:SkillPinReader = Join-Path (Split-Path -Parent $PSScriptRoot) 'skill_pin.py'
 $script:ModRoot = 'Warhammer 40,000 DARKTIDE/mods/'
 
 function Invoke-GitText {
@@ -208,11 +208,16 @@ function Invoke-LocalizationSkillClassification {
     foreach ($value in @($Base, $Head)) {
         if ($value -notmatch '^[0-9a-f]{40}$') { throw 'PR base/head must be full commit OIDs.' }
     }
+    $pinOutput = @(& $PythonExecutable $script:SkillPinReader '--sha' 2>&1)
+    if ($LASTEXITCODE -ne 0 -or $pinOutput.Count -ne 1 -or $pinOutput[0] -cnotmatch '\A[0-9a-f]{40}\z') {
+        throw 'Unable to read the validated Skill pin.'
+    }
+    $skillCommit = [string]$pinOutput[0]
     $repoRoot = Invoke-GitText -WorkingDirectory (Get-Location).Path -Arguments @('rev-parse', '--show-toplevel')
     $skillRootFull = [IO.Path]::GetFullPath($PinnedSkillRoot)
     if (-not (Test-Path -LiteralPath $skillRootFull -PathType Container)) { throw 'Skill root does not exist.' }
     $actualSkillCommit = Invoke-GitText -WorkingDirectory $skillRootFull -Arguments @('rev-parse', 'HEAD')
-    if (-not [string]::Equals($actualSkillCommit, $script:SkillCommit, [StringComparison]::Ordinal)) {
+    if (-not [string]::Equals($actualSkillCommit, $skillCommit, [StringComparison]::Ordinal)) {
         throw 'Skill checkout does not match the pinned commit.'
     }
     Assert-LuaJitInstallInputs -LuaJitPath $PinnedLuaJitPath -LuaJitReceiptPath $PinnedLuaJitReceiptPath
@@ -316,7 +321,7 @@ function Invoke-LocalizationSkillClassification {
     }
 
     [ordered]@{
-        schemaVersion = 1; skillOid = $script:SkillCommit
+        schemaVersion = 1; skillOid = $skillCommit
         prBaseOid = $Base; baseOid = $baseOid; headOid = $Head
         classifications = $classifications.ToArray()
     }

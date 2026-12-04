@@ -62,10 +62,13 @@ jobs:
           ref: main
           path: mods
           persist-credentials: false
+      - name: Read Skill pin
+        id: skill_pin
+        run: python3 scripts/skill_pin.py >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          repository: SyuanTsai/Skill-Darktide-Translate
-          ref: ab6965bee496e73b21463f258f5f765adf17e1b6
+          repository: ${{ steps.skill_pin.outputs.repository }}
+          ref: ${{ steps.skill_pin.outputs.sha }}
           path: .skill
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -143,11 +146,15 @@ jobs:
           ref: main
           path: mods
           persist-credentials: true
+      - name: Read Skill pin
+        id: skill_pin
+        if: matrix.action == 'update'
+        run: python3 scripts/skill_pin.py >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: matrix.action == 'update'
         with:
-          repository: SyuanTsai/Skill-Darktide-Translate
-          ref: ab6965bee496e73b21463f258f5f765adf17e1b6
+          repository: ${{ steps.skill_pin.outputs.repository }}
+          ref: ${{ steps.skill_pin.outputs.sha }}
           path: .skill
           persist-credentials: false
       - uses: actions/setup-python@v5
