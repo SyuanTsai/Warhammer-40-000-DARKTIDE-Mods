@@ -106,6 +106,6 @@ localization 路徑，使用 `/` 分隔。每個路徑對應完整詞條 key 的
 
 GitHub Actions 先以 `--skill-request-out` 執行 lint 預檢，只把結構化的「缺少繁中翻譯」鍵寫入請求檔；語法、空白譯文、型別、舊譯文存續等其他錯誤仍會使預檢失敗。沒有請求時不 checkout Skill。
 
-有請求時，workflow checkout 固定版本 `d8fa9e4419288e0d1040a0a327c9683ced191fd4`，使用 LuaJIT 安裝收據，並以 PR base/head 的 merge-base 和 head MOD archive 呼叫 `New-LocalizationWorkset.ps1`。只有 workset 為 ready、無 blockers、coverage 為 `document-proof-v2`，且請求鍵精確對應到唯一 Skill unit 時，分類結果才會交給最終 lint。
+有請求時，workflow checkout `config/skill-pin.json` 固定的 Skill 版本，使用 LuaJIT 安裝收據，並以 PR base/head 的 merge-base 和 head MOD archive 呼叫 `New-LocalizationWorkset.ps1`。只有 workset 為 ready、無 blockers、coverage 為 `document-proof-v2`，且請求鍵精確對應到唯一 Skill unit 時，分類結果才會交給最終 lint。
 
 最終 lint 只略過精確匹配的 `changeType=localized_source`、`action=NONE`。分類 JSON、OID、Skill pin、鍵對應、workset 狀態或 coverage 證據有任何問題時，保留原缺譯錯誤並以失敗結束。Workset 暫存資料會在 checkout 內建立並於分類後清除。

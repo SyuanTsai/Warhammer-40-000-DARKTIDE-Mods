@@ -6,8 +6,9 @@ import re
 import tempfile
 from pathlib import Path, PurePosixPath
 
+from scripts.skill_pin import load_skill_pin
 
-SKILL_SHA = "d8fa9e4419288e0d1040a0a327c9683ced191fd4"
+
 MOD_ROOT = "Warhammer 40,000 DARKTIDE/mods/"
 REQUEST_FIELDS = {"path", "modRelativePath", "key"}
 CLASSIFICATION_FIELDS = {
@@ -16,6 +17,18 @@ CLASSIFICATION_FIELDS = {
 }
 ROOT_FIELDS = {"schemaVersion", "skillOid", "prBaseOid", "baseOid", "headOid", "classifications"}
 _OID = re.compile(r"[0-9a-f]{40}\Z")
+
+
+def _skill_sha():
+    if "SKILL_SHA" in globals():
+        return globals()["SKILL_SHA"]
+    return load_skill_pin()["sha"]
+
+
+def __getattr__(name):
+    if name == "SKILL_SHA":
+        return _skill_sha()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _unique_json_members(pairs):
@@ -114,7 +127,7 @@ def read_skill_classifications(path, *, pr_base_oid, base_oid, head_oid):
         raise ValueError("Skill classification JSON has an invalid shape")
     if type(data["schemaVersion"]) is not int or data["schemaVersion"] != 1:
         raise ValueError("Skill classification JSON has an unsupported schema")
-    if data["skillOid"] != SKILL_SHA:
+    if data["skillOid"] != _skill_sha():
         raise ValueError("Skill classification was not produced by the pinned Skill commit")
     expected_oids = {"prBaseOid": pr_base_oid, "baseOid": base_oid, "headOid": head_oid}
     for field, expected in expected_oids.items():

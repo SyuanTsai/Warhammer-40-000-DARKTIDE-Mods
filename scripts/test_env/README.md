@@ -1,6 +1,6 @@
 # LuaJIT 本機安裝收據
 
-使用本存放庫的 `scripts/test_env/Install-LuaJIT.ps1` 安裝 LuaJIT。Skill 的 `scripts/Install-LuaJit.ps1` 自 PR #76 起提供，目前固定的 Skill 版本 `d8fa9e4` 已含該安裝腳本與選用的 `-LuaJitReceiptPath`（PR #80），所以本機有收據時自動傳遞會啟用。CI 由 `.github/actions/setup-luajit` 把建置好的 LuaJIT 發佈到 `${{ runner.temp }}/ai-test-environment/luajit/<commit>/`，以 `scripts/test_env/write_receipt.py` 從實際執行檔計算 SHA-256 寫出同格式收據，並匯出 `AI_TEST_ENV_ROOT`，因此 CI 也會傳遞收據（SYP-743）。
+使用本存放庫的 `scripts/test_env/Install-LuaJIT.ps1` 安裝 LuaJIT。Skill 的 `scripts/Install-LuaJit.ps1` 自 PR #76 起提供，目前固定於 `config/skill-pin.json` 的 Skill 版本已含該安裝腳本與選用的 `-LuaJitReceiptPath`（PR #80），所以本機有收據時自動傳遞會啟用。CI 由 `.github/actions/setup-luajit` 把建置好的 LuaJIT 發佈到 `${{ runner.temp }}/ai-test-environment/luajit/<commit>/`，以 `scripts/test_env/write_receipt.py` 從實際執行檔計算 SHA-256 寫出同格式收據，並匯出 `AI_TEST_ENV_ROOT`，因此 CI 也會傳遞收據（SYP-743）。
 
 只有從 `<ToolRoot>/luajit/<commit>/luajit[.exe]` 選到受管理的執行檔、實際目錄名稱與 commit 完全相符，且 `<ToolRoot>/install-receipt.json` 是一般檔案時，協調器才考慮傳遞收據。自動傳遞需要 `PATH` 上有 `pwsh`，由 PowerShell 查詢目標入口的參數中繼資料。當入口宣告 `-LuaJitReceiptPath`（Skill PR #80）時，協調器會傳入收據。入口未宣告參數或查詢失敗時，協調器會記錄略過完整性檢查的原因。
 
@@ -14,9 +14,10 @@
 # 使用 repo 目前固定的 Skill commit；預設讀取 %LOCALAPPDATA%\Temp\syp743-samples
 python -m scripts.test_env.replay_samples
 
-# 指定 Skill commit、單一樣本、輸出與每 MOD timeout
+# 指定另一個完整 Skill commit、單一樣本、輸出與每 MOD timeout
+$otherSkillSha = '<40 位小寫十六進位 commit SHA>'
 python -m scripts.test_env.replay_samples `
-  --skill-ref d8fa9e4419288e0d1040a0a327c9683ced191fd4 `
+  --skill-ref $otherSkillSha `
   --only markers-improved-aio `
   --samples-root "$env:LOCALAPPDATA\Temp\syp743-samples" `
   --out "$env:LOCALAPPDATA\Temp\syp743-replay\candidate" `
@@ -34,4 +35,4 @@ python -m scripts.test_env.replay_samples `
 
 RAR 樣本仍優先使用可由 `PATH` 找到的 7-Zip（`7zz` 或 `7z`）。只有 Windows 找不到 7-Zip 時，才改用 `%SystemRoot%\System32\tar.exe` 的 libarchive：先以 `-tf` 純檔名清單驗證路徑，再以 `-tvf` 固定 ASCII 欄位驗證項目類型與宣告大小，在解壓前拒絕連結、裝置檔、超量與高壓縮比項目；解壓後仍掃描實際類型、連結與大小。結果會記錄 `7z`、`tar` 或 `zip`，且 7z magic 不會誤標成 ZIP。工具不會自行下載或安裝；非 Windows、內建 tar 不存在，或其他不支援情況仍回報「缺 7-Zip，無法解壓 rar」。
 
-`--skill-ref` 只接受完整 commit SHA，會用 git CLI 取得並驗證後快取於 `%LOCALAPPDATA%\Temp\syp743-skill\<sha>`。`--skill-path` 會記錄絕對路徑與 HEAD SHA；若 checkout 含已追蹤或未追蹤異動，版本顯示為 `<sha>+dirty(<內容雜湊前12碼>)`。兩者不可並用，未指定時採用 `scripts/mod_update_orchestrate/report.py` 的目前固定 SHA。
+`--skill-ref` 只接受完整 commit SHA，會用 git CLI 取得並驗證後快取於 `%LOCALAPPDATA%\Temp\syp743-skill\<sha>`。`--skill-path` 會記錄絕對路徑與 HEAD SHA；若 checkout 含已追蹤或未追蹤異動，版本顯示為 `<sha>+dirty(<內容雜湊前12碼>)`。兩者不可並用，未指定時採用 `config/skill-pin.json` 的固定 SHA，並透過共用讀取函式驗證。

@@ -61,10 +61,13 @@ jobs:
           path: mods
           fetch-depth: 0
           persist-credentials: true
+      - name: Read Skill pin
+        id: skill_pin
+        run: python3 scripts/skill_pin.py >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          repository: SyuanTsai/Skill-Darktide-Translate
-          ref: d8fa9e4419288e0d1040a0a327c9683ced191fd4
+          repository: ${{ steps.skill_pin.outputs.repository }}
+          ref: ${{ steps.skill_pin.outputs.sha }}
           path: .skill
           persist-credentials: false
       - uses: actions/setup-python@v5
