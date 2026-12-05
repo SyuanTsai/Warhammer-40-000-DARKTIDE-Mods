@@ -956,7 +956,7 @@ return {
 
     ["color_chaos_lesser_mutated_poxwalker"] = {
         ["en"] = "Lesser Mutated Poxwalker",
-        ["zh-tw"] = "變異瘟疫行者",
+        ["zh-tw"] = "低階變異瘟疫行者",
     },
 
     ["color_chaos_lesser_mutated_poxwalker_r"] = {
@@ -1685,7 +1685,7 @@ return {
  enemy_display_chaos_daemonhost={en="Daemonhost", ["zh-tw"] = "惡魔宿主",},
  enemy_display_chaos_hound={en="Hound", ["zh-tw"] = "瘟疫獵犬",},
  enemy_display_chaos_hound_mutator={en="Hound Mutator", ["zh-tw"] = "瘟疫獵犬（變種）",},
- enemy_display_chaos_lesser_mutated_poxwalker={en="Lesser Mutated Poxwalker", ["zh-tw"] = "變異瘟疫行者",},
+ enemy_display_chaos_lesser_mutated_poxwalker={en="Lesser Mutated Poxwalker", ["zh-tw"] = "低階變異瘟疫行者",},
  enemy_display_chaos_mutated_poxwalker={en="Mutated Poxwalker", ["zh-tw"] = "觸手瘟疫行者",},
  enemy_display_chaos_mutator_daemonhost={en="Mutator Daemonhost", ["zh-tw"] = "魔縛惡魔宿主（變種）",},
  enemy_display_chaos_mutator_ritualist={en="Mutator Ritualist", ["zh-tw"] = "渣滓祭司（變種）",},
