@@ -428,7 +428,7 @@ return {
         ["zh-cn"] = "尸潮",
         ja = "ホード",
         ko = "호드",
-        ["zh-tw"] = "屍潮",
+        ["zh-tw"] = "群怪",
     },
     loc_damage_elite = {
         en = "Elite",
