@@ -1397,7 +1397,7 @@ local localization = {
 	row_boss_beast_of_nurgle = {
 	    en = "Beast of Nurgle",
 	    ["zh-cn"] = "纳垢兽",
-	    ["zh-tw"] = "納垢獸",
+	    ["zh-tw"] = "納垢巨獸",
 	},
 	row_boss_daemonhost = {
 	    en = "Daemonhost",
@@ -1422,7 +1422,7 @@ local localization = {
 	row_boss_scab_captain = {
 	    en = "Scab Captain",
 	    ["zh-cn"] = "血痂连长",
-	    ["zh-tw"] = "血痂連長",
+	    ["zh-tw"] = "血痂隊長",
 	},
 	row_boss_dreg_captain = {
 	    en = "Dreg Captain",
@@ -1441,7 +1441,7 @@ local localization = {
 	},
 	row_boss_prophet_of_decay = {
 	    en = "Prophet of Decay",
-	    ["zh-tw"] = "腐朽先知",
+	    ["zh-tw"] = "腐朽的先知",
 	},
 	row_boss_twins = {
 	    en = "Twins",
