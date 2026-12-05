@@ -225,6 +225,50 @@ class BlockFingerprintDiscoverTests(unittest.TestCase):
                     self.human["body"] = self.human["body"].replace("human-localization -->", "human-localization-decision -->")
                 self.assertTrue(self.run_discover()[0])
 
+    # Scenario: Real schedules use default/manual or auto mode; local and other events also run.
+    # Purpose: Event identity alone controls skipping while manual invocations retain updates.
+    def test_UnitT12_schedule_manual_skips_same_fingerprint(self):
+        for mode, event, expected in ((None, "schedule", 0), ("manual", "schedule", 0),
+                                      ("auto", "schedule", 0), (None, "", 1),
+                                      ("auto", "push", 1)):
+            with self.subTest(mode=mode, event=event):
+                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}, clear=True), patch(
+                        "scripts.mod_update_orchestrate.discover.block_fingerprint", return_value=self.fingerprint):
+                    matrix, notes = discover(Path.cwd(), self.github, self.mods,
+                                             **({"mode": mode} if mode else {}))
+                self.assertEqual(len(matrix), expected)
+                self.assertEqual(bool(notes), expected == 0)
+        from scripts.mod_update_orchestrate.discover import blocked_unchanged
+        for event in ("", "push", "workflow_dispatch"):
+            with self.subTest(non_schedule=event), patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}, clear=True):
+                self.assertFalse(blocked_unchanged(Path.cwd(), Mock(), [], None, None))
+
+    # Scenario: A blocked schedule still finds an existing ordinary update PR.
+    # Purpose: Preserve the full merge-check entry and original flags/version branches.
+    def test_UnitT15_schedule_preserves_existing_pr_merge_check(self):
+        from dataclasses import asdict
+        from scripts.mod_update_orchestrate.discover import latest_receipt
+        self.mods[123].name = "Example"
+        expected = {**asdict(latest_receipt(self.github.comments.return_value, 123)),
+                    "issue": 7, "action": "merge-check", "route": "update"}
+        for existing, mode, skip, recorded in ((True, "auto", False, False),
+                                               (True, "auto", True, True),
+                                               (True, "manual", False, False),
+                                               (False, "auto", False, False),
+                                               (False, "auto", True, False),
+                                               (False, "auto", False, True)):
+            with self.subTest(existing=existing, mode=mode, skip=skip, recorded=recorded):
+                lookup = Mock(return_value=("branch", existing))
+                self.mods[123].baseline_version = "2" if recorded else "1"
+                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}, clear=True), patch(
+                        "scripts.mod_update_orchestrate.discover.block_fingerprint", return_value=self.fingerprint):
+                    matrix, notes = discover(Path.cwd(), self.github, self.mods, mode=mode,
+                                             skip_updates=skip, lookup_update=lookup)
+                lookup.assert_called_once_with(123, 9001, "Example", "2")
+                self.assertEqual(matrix, [expected] if existing and mode == "auto" else [])
+                if not existing and not skip and recorded:
+                    self.assertIn("repo 紀錄已是版本", notes[0])
+
     # Scenario: Each fingerprint field changes independently.
     # Purpose: Changed inputs must be retried.
     def test_UnitT20_changed_fingerprint_retries(self):
@@ -236,9 +280,13 @@ class BlockFingerprintDiscoverTests(unittest.TestCase):
     # Scenario: Manual dispatch uses each supported review and regeneration mode.
     # Purpose: A dispatch never triggers the scheduled skip.
     def test_UnitT30_dispatch_does_not_skip(self):
-        for mode, regenerate in (("manual", False), ("auto", False), ("manual", True)):
-            with self.subTest(mode=mode, regenerate=regenerate):
-                self.assertTrue(self.run_discover(mode, "workflow_dispatch", regenerate)[0])
+        for mode, event, regenerate in (("", "workflow_dispatch", False),
+                                        ("manual", "workflow_dispatch", False),
+                                        ("auto", "workflow_dispatch", False),
+                                        ("manual", "workflow_dispatch", True),
+                                        ("manual", "schedule", True)):
+            with self.subTest(mode=mode, event=event, regenerate=regenerate):
+                self.assertTrue(self.run_discover(mode, event, regenerate)[0])
 
     # Scenario: A legacy or incomplete localization comment is present.
     # Purpose: Missing evidence retains the prior behavior.

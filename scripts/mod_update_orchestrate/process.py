@@ -20,7 +20,7 @@ from scripts.mod_update_watch.safe_extract import ArchiveError, DEFAULT_LIMITS, 
 
 from .base import digest, find_base, folder_id
 from .blocking import headline, issue_markdown, summary_lines, workflow_command_text
-from .discover import block_fingerprint, already_recorded, latest_receipt, matches_issue, receipt_key, recorded_version, unresolved_external_label
+from .discover import block_fingerprint, blocked_unchanged, already_recorded, latest_receipt, matches_issue, receipt_key, recorded_version, unresolved_external_label
 from .eol import FORMAT_ONLY, MIXED_EOL, default_format, matches_except_uniform_eol, normalize, repo_bytes
 from .gameplay_context import gameplay_translation_args
 from .gate import validate_git, validate_paths, validate_upstream
@@ -422,14 +422,6 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
     terminology = formal or terminology_key is not None or preview_replay
     if git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("編排需要乾淨的 checkout")
-    try:
-        skill_root = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=skill, check=True,
-                                    capture_output=True, text=True).stdout.strip()
-        skill_sha = (subprocess.run(["git", "rev-parse", "HEAD"], cwd=skill, check=True,
-                                    capture_output=True, text=True).stdout.strip()
-                     if Path(skill_root).resolve() == Path(skill).resolve() else "")
-    except (OSError, subprocess.SubprocessError):
-        skill_sha = ""
     for attempt in range(2):
         issue = github.issue(number)
         comments = github.comments(number)
@@ -448,6 +440,14 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
         base_oid = git("rev-parse", "HEAD") if read_current_head else latest(git)
         if not read_current_head and git("rev-parse", "HEAD") != base_oid:
             git("switch", "--detach", base_oid)
+        try:
+            skill_root = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=skill, check=True,
+                                        capture_output=True, text=True).stdout.strip()
+            skill_sha = (subprocess.run(["git", "rev-parse", "HEAD"], cwd=skill, check=True,
+                                        capture_output=True, text=True).stdout.strip()
+                         if Path(skill_root).resolve() == Path(skill).resolve() else "")
+        except (OSError, subprocess.SubprocessError):
+            skill_sha = ""
         cleanup = None
         upstream_oid = None
         try:
@@ -483,6 +483,11 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                 if not dry_run:
                     sync_term_review(github, previous, previous.get("body") or "", nexus_id, file_id, emit=emit)
                 emit("同主檔已有開啟中的 PR，略過")
+                return
+            if (route != "new" and not regenerate and not reviewing
+                    and blocked_unchanged(root, issue, comments, receipt, mod,
+                                          base=base_oid, skill_sha=skill_sha)):
+                emit("BLOCKED 待人工，指紋未變，略過")
                 return
             with tempfile.TemporaryDirectory(dir=scratch, prefix=f"mod-{nexus_id}-") as work:
                 workspace = Path(work)

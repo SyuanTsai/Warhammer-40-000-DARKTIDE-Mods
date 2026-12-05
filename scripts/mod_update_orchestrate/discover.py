@@ -64,6 +64,22 @@ def matches_issue(issue, receipt, route):
             and (route == "new" or file_id == receipt.file_id))
 
 
+def blocked_unchanged(root, issue, comments, receipt, mod, *, base="HEAD", skill_sha=None):
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+        return False
+    labels = {label["name"] if isinstance(label, dict) else label for label in issue.get("labels", [])}
+    if "needs-human" not in labels:
+        return False
+    fingerprint = block_fingerprint(root, receipt, mod, base=base, skill_sha=skill_sha)
+    return bool(fingerprint and any(
+        (comment.get("user") or {}).get("login") == BOT
+        and (body := comment.get("body") or "").startswith(
+            "<!-- mod-update-orchestrate:human-localization -->\n")
+        and body.endswith("\n" + fingerprint)
+        for comment in comments
+    ))
+
+
 def latest_receipt(comments, nexus_id):
     markers = [replace(mark, received_at=comment.get("created_at") or "")
                for comment in comments if (comment.get("user") or {}).get("login") == BOT
@@ -146,18 +162,6 @@ def discover(root, github, mods, *, nexus_filter=None, dry_run=False, current=No
             notes.append(f"Issue #{number}：" + ("hotfix 收件資料不完整" if route == "hotfix"
                          else f"等待主檔 {file_id} 收件" if file_id else "主檔或基準未確認，略過"))
             continue
-        labels = {label["name"] if isinstance(label, dict) else label for label in issue.get("labels", [])}
-        if mode == "auto" and os.environ.get("GITHUB_EVENT_NAME") == "schedule" and "needs-human" in labels:
-            fingerprint = block_fingerprint(root, receipt, mod)
-            if fingerprint and any(
-                (comment.get("user") or {}).get("login") == BOT
-                and (body := comment.get("body") or "").startswith(
-                    "<!-- mod-update-orchestrate:human-localization -->\n")
-                and body.endswith("\n" + fingerprint)
-                for comment in comments
-            ):
-                notes.append(f"Issue #{number}：BLOCKED 待人工，指紋未變，略過")
-                continue
         if nexus_id in seen or already_recorded(root, mod, receipt, match_version=False):
             continue
         existing = False
@@ -181,6 +185,10 @@ def discover(root, github, mods, *, nexus_filter=None, dry_run=False, current=No
             continue
         else:
             action = "update"
+        if (action == "update" and route != "new" and not regenerate
+                and blocked_unchanged(root, issue, comments, receipt, mod)):
+            notes.append(f"Issue #{number}：BLOCKED 待人工，指紋未變，略過")
+            continue
         seen.add(nexus_id)
         entry = {**asdict(receipt), "issue": number, "action": action, "route": route}
         if regenerate:

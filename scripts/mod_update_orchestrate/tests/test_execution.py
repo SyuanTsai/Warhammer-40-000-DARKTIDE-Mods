@@ -349,6 +349,123 @@ class ExecutionTests(unittest.TestCase):
                 self.assertEqual([item[:2] for item in writes],
                                  [("POST", "issues/7/comments"), ("POST", "issues/7/labels")])
 
+    # Scenario: Discover queues work before another process records a matching BLOCKED result.
+    # Purpose: Reread receipt/comments and compare actual checkout/base inputs before any download or translation.
+    def test_InterT18_queued_schedule_rechecks_blocked_fingerprint(self):
+        from scripts.mod_update_orchestrate.discover import block_fingerprint, discover
+        from scripts.mod_update_orchestrate.github import BOT
+        from scripts.mod_update_watch.handoff import build_received_marker
+
+        def commit(path):
+            subprocess.run(["git", "init", "-q", str(path)], check=True)
+            subprocess.run(["git", "-C", str(path), "add", "--all"], check=True)
+            subprocess.run(["git", "-C", str(path), "-c", "user.name=Fixture",
+                            "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"], check=True)
+            return subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True).strip()
+
+        skill = self.scratch / "queued-skill"
+        skill.mkdir()
+        (skill / "fixture").write_text("skill", encoding="utf-8")
+        sha = commit(skill)
+        (self.root / MOD / "fixture.lua").write_text("return {}", encoding="utf-8")
+        (self.root / "config").mkdir()
+        (self.root / "config" / "skill-pin.json").write_text(json.dumps({
+            "repository": "SyuanTsai/Skill-Darktide-Translate", "sha": sha}), encoding="utf-8")
+        base = commit(self.root)
+        fingerprint = block_fingerprint(self.root, RECEIPT, self.mod, base=base, skill_sha=sha)
+        # A different main commit with an identical MOD tree remains the same fingerprint.
+        (self.root / "unrelated").write_text("main moved", encoding="utf-8")
+        same_tree_base = commit(self.root)
+        (self.root / MOD / "fixture.lua").write_text("return {changed=true}", encoding="utf-8")
+        changed_base = commit(self.root)
+        (skill / "fixture").write_text("changed skill", encoding="utf-8")
+        changed_sha = commit(skill)
+        for variant in ("matching", "manual", "same-tree", "receipt", "skill", "tree", "new",
+                        "dispatch", "local", "regenerate", "review", "hotfix", "stale-receipt"):
+            with self.subTest(variant=variant):
+                subprocess.run(["git", "-C", str(skill), "switch", "--quiet", "--detach",
+                                changed_sha if variant == "skill" else sha], check=True)
+                state = {"issue": {**ISSUE, "labels": []}, "comments": [{"user": {"login": BOT},
+                         "body": build_received_marker(123, 9001, "drive", "a" * 32, "MAIN", "2")}],
+                         "calls": []}
+                def transport(method, url, headers, data):
+                    path = url.split("/repos/owner/mods/")[-1]
+                    state["calls"].append((method, path))
+                    self.assertEqual(method, "GET", "GitHub writes must remain zero")
+                    if path.startswith("issues?"):
+                        result = [state["issue"]]
+                    elif path.startswith("issues/7/comments"):
+                        result = state["comments"]
+                    elif path == "issues/7":
+                        result = state["issue"]
+                    elif path.startswith("pulls?"):
+                        result = []
+                    else:
+                        self.fail(f"Unexpected fake GitHub request: {path}")
+                    return 200, {}, json.dumps(result).encode()
+
+                with patch.dict(os.environ, {"GITHUB_TOKEN": "fake", "GITHUB_REPOSITORY": "owner/mods",
+                                             "GITHUB_EVENT_NAME": "schedule"}):
+                    github = GitHub(transport)
+                    matrix, _ = discover(self.root, github, {123: self.mod})
+                    self.assertEqual(len(matrix), 1)
+                    # This state appears only after discovery; process must reread it.
+                    state["issue"]["labels"] = ["needs-human"]
+                    state["comments"].append({"user": {"login": BOT}, "body":
+                        "<!-- mod-update-orchestrate:human-localization -->\n\nBLOCKED\n" + fingerprint})
+                    identity = matrix[0]["file_id"]
+                    route = "new" if variant == "new" else "update"
+                    if variant in {"receipt", "stale-receipt"}:
+                        state["issue"]["body"] = ISSUE["body"].replace("9001", "9002")
+                        state["comments"].append({"user": {"login": BOT}, "body":
+                            build_received_marker(123, 9002, "drive-new", "b" * 32, "MAIN", "2")})
+                        if variant == "receipt":
+                            identity = 9002
+                    if variant == "hotfix":
+                        hotfix = replace(RECEIPT, file_id=None, source="hotfix", sha256="b" * 64,
+                                         source_url="https://example.invalid/fix", filename="fix.zip")
+                        state["comments"].append({"user": {"login": BOT}, "body": build_received_marker(
+                            123, None, "drive", "a" * 32, "MAIN", "2", source="hotfix", sha256="b" * 64,
+                            source_url=hotfix.source_url, filename=hotfix.filename)})
+                        route, identity = "hotfix", "sha256-" + "b" * 64
+                        state["comments"][-2]["body"] = state["comments"][-2]["body"].replace(
+                            fingerprint, block_fingerprint(self.root, hotfix, self.mod, base=base, skill_sha=sha))
+                    state["calls"].clear()
+                    self.loc.reset_mock()
+                    drive, emit = Mock(), Mock()
+                    actual_base = changed_base if variant == "tree" else same_tree_base if variant == "same-tree" else base
+                    git = Mock(side_effect=lambda command, *args: actual_base if command == "rev-parse" else "")
+                    options = {"regenerate": variant in {"regenerate", "review"}}
+                    if variant == "review":
+                        options["review"] = {}
+                    event = "workflow_dispatch" if variant == "dispatch" else "" if variant == "local" else "schedule"
+                    with (patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}),
+                          patch("scripts.mod_update_orchestrate.process.registry_mod",
+                                return_value=None if route == "new" else self.mod),
+                          patch("scripts.mod_update_orchestrate.process.latest", return_value=actual_base),
+                          patch("scripts.mod_update_orchestrate.process.download",
+                                side_effect=RuntimeError("download sentinel")) as download_call):
+                        args = (self.root, git, github, drive, "processed", 7, 123, identity,
+                                skill, self.scratch, self.scratch)
+                        skip = variant in {"matching", "manual", "same-tree", "hotfix", "stale-receipt"}
+                        if skip:
+                            try:
+                                process(*args, mode="auto" if variant == "matching" else "manual",
+                                        route=route, emit=emit, **options)
+                            except RuntimeError as error:
+                                self.fail(f"Expected zero downloads: {error}")
+                            download_call.assert_not_called()
+                            self.assertIn("目標已變更" if variant == "stale-receipt" else "指紋未變",
+                                          emit.call_args.args[0])
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "download sentinel"):
+                                process(*args, route=route, emit=emit, **options)
+                            download_call.assert_called_once()
+                    self.assertIn(("GET", "issues/7"), state["calls"])
+                    self.assertTrue(any(path.startswith("issues/7/comments") for _, path in state["calls"]))
+                    drive.download.assert_not_called()
+                    self.loc.translate.assert_not_called()
+
     def run_update(self, *, dry_run=False, mode="manual", git_metadata=(), reviewed_args=(), lint_error=None,
                    prior_reviewed=False):
         self.loc.relative = "Example_localization.lua"
