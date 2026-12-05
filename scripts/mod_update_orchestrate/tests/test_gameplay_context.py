@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 import tempfile
 import unittest
@@ -9,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from scripts.mod_update_orchestrate.localization import Localization, LocalizationError
 from scripts.mod_update_orchestrate.pr import run_git
-from scripts.mod_update_orchestrate.process import candidate, process
+from scripts.mod_update_orchestrate.process import blocked_unchanged, candidate, process
 from scripts.mod_update_orchestrate.tree import MODS
 
 
@@ -168,6 +169,8 @@ class GameplayContextTests(unittest.TestCase):
         path.parent.mkdir(parents=True)
         path.write_bytes(self.new[LOCALIZATION])
         github = Mock()
+        github.issue.return_value = {"labels": []}
+        github.comments.return_value = []
         github.pulls.return_value = []
         receipt = SimpleNamespace(nexus_id=123, drive_file_id="archive", version="2")
         mod = SimpleNamespace(directory="ChatBlock", hash_file=None, name="ChatBlock")
@@ -197,6 +200,62 @@ class GameplayContextTests(unittest.TestCase):
         self.assertIn("ChatBlock.lua", github.needs_human.call_args.args[2])
         self.adapter.assert_not_called()
         publish.assert_not_called()
+
+    # Scenario: A scheduled update discovers ChatBlock.lua without a candidate runtime.
+    # Purpose: Keep an issue without a matching BLOCKED fingerprint on the needs-human path.
+    # Given: A missing runtime and a GitHub-shaped issue with no labels or comments.
+    # When: The update process evaluates the issue during schedule.
+    # Then: It must mark needs-human and avoid translation and publication.
+    def test_InterT26_schedule_missing_runtime_marks_localization_needs_human(self):
+        self.new.pop(RUNTIME)
+        incoming = self.workspace / "incoming"
+        path = incoming / LOCALIZATION
+        path.parent.mkdir(parents=True)
+        path.write_bytes(self.new[LOCALIZATION])
+        github = Mock()
+        github.issue.return_value = {"labels": []}
+        github.comments.return_value = []
+        github.pulls.return_value = []
+        receipt = SimpleNamespace(nexus_id=123, drive_file_id="archive", version="2")
+        mod = SimpleNamespace(directory="ChatBlock", hash_file=None, name="ChatBlock")
+        observations = []
+
+        def git(*args, **kwargs):
+            if args[0] == "status":
+                return ""
+            if args == ("rev-parse", "HEAD"):
+                return self.base
+            return self.git(*args, **kwargs)
+
+        def observe_blocked_unchanged(*args, **kwargs):
+            event = os.environ.get("GITHUB_EVENT_NAME")
+            result = blocked_unchanged(*args, **kwargs)
+            observations.append((event, result))
+            return result
+
+        with (patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}),
+              patch(f"{PROCESS}.blocked_unchanged", wraps=blocked_unchanged) as blocked_spy,
+              patch(f"{PROCESS}.unresolved_external_label", return_value=False),
+              patch(f"{PROCESS}.latest_receipt", return_value=receipt),
+              patch(f"{PROCESS}.matches_issue", return_value=True),
+              patch(f"{PROCESS}.receipt_key", return_value=9001),
+              patch(f"{PROCESS}.latest", return_value=self.base),
+              patch(f"{PROCESS}.registry_mod", return_value=mod),
+              patch(f"{PROCESS}.already_recorded", return_value=False),
+              patch(f"{PROCESS}.download"),
+              patch(f"{PROCESS}.locate_mod", return_value=incoming),
+              patch(f"{PROCESS}.find_base", return_value=None),
+              patch(f"{PROCESS}.publish") as publish):
+            blocked_spy.side_effect = observe_blocked_unchanged
+            process(self.repo, git, github, Mock(), "processed", 7, 123, 9001,
+                    self.workspace / "skill", self.workspace, self.workspace / "cache", emit=Mock())
+        github.needs_human.assert_called_once()
+        self.assertEqual(github.needs_human.call_args.args[:2], (7, "localization"))
+        self.assertIn("ChatBlock.lua", github.needs_human.call_args.args[2])
+        self.adapter.assert_not_called()
+        publish.assert_not_called()
+        blocked_spy.assert_called_once()
+        self.assertEqual(observations, [("schedule", False)])
 
     # Scenario: The tooltip is unchanged while another unit still needs translation.
     # Purpose: Retain the legacy adapter contract when the target unit is neutral.

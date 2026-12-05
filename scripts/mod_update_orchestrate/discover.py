@@ -1,12 +1,15 @@
 """由更新 Issue 與收件標記產生工作矩陣。"""
 
+import os
 import re
+import subprocess
 from dataclasses import asdict, replace
 
 from scripts.mod_update_watch.detect import normalized_version
 from scripts.mod_update_watch.handoff import parse_received_markers
 from scripts.mod_update_watch.issues import AMBIGUOUS_MAIN, FILE_MARKER, MISSING_BASELINE_MARKER
 from scripts.mod_update_watch.registry import _read_hash, positive_id
+from scripts.skill_pin import load_skill_pin
 from .github import BOT
 
 MOD_MARKER = re.compile(r"<!-- mod-update-watch:nexus_id=([0-9]+) -->")
@@ -28,6 +31,29 @@ def receipt_key(receipt):
     return "sha256-" + receipt.sha256 if receipt.source == "hotfix" else receipt.file_id
 
 
+def block_fingerprint(root, receipt, mod, *, base="HEAD", skill_sha=None):
+    directory = getattr(mod, "directory", None)
+    if not directory or directory in {".", ".."} or "/" in directory or "\\" in directory:
+        return None
+    try:
+        pin = skill_sha if skill_sha is not None else load_skill_pin(root / "config" / "skill-pin.json")["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", pin):
+            return None
+        path = f"Warhammer 40,000 DARKTIDE/mods/{directory}"
+        oid = subprocess.run(["git", "rev-parse", "--verify", f"{base}:{path}"], cwd=root,
+                             check=True, capture_output=True, text=True).stdout.strip()
+        kind = subprocess.run(["git", "cat-file", "-t", oid], cwd=root,
+                              check=True, capture_output=True, text=True).stdout.strip()
+        if kind != "tree" or not re.fullmatch(r"[0-9a-f]{40,64}", oid):
+            return None
+        key = str(receipt_key(receipt))
+        if not re.fullmatch(r"(?:[1-9][0-9]*|sha256-[a-f0-9]{64})", key):
+            return None
+        return f"<!-- block-fingerprint:receipt={key};skill={pin};base={oid} -->"
+    except (OSError, ValueError, subprocess.SubprocessError, TypeError, KeyError):
+        return None
+
+
 def matches_issue(issue, receipt, route):
     nexus_id, file_id = target(issue)
     if nexus_id != receipt.nexus_id:
@@ -36,6 +62,22 @@ def matches_issue(issue, receipt, route):
         return bool(receipt.source == "hotfix" and receipt.sha256 and receipt.source_url and receipt.filename)
     return (not receipt.source and receipt.category == "MAIN"
             and (route == "new" or file_id == receipt.file_id))
+
+
+def blocked_unchanged(root, issue, comments, receipt, mod, *, base="HEAD", skill_sha=None):
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+        return False
+    labels = {label["name"] if isinstance(label, dict) else label for label in issue.get("labels", [])}
+    if "needs-human" not in labels:
+        return False
+    fingerprint = block_fingerprint(root, receipt, mod, base=base, skill_sha=skill_sha)
+    return bool(fingerprint and any(
+        (comment.get("user") or {}).get("login") == BOT
+        and (body := comment.get("body") or "").startswith(
+            "<!-- mod-update-orchestrate:human-localization -->\n")
+        and body.endswith("\n" + fingerprint)
+        for comment in comments
+    ))
 
 
 def latest_receipt(comments, nexus_id):
@@ -143,6 +185,10 @@ def discover(root, github, mods, *, nexus_filter=None, dry_run=False, current=No
             continue
         else:
             action = "update"
+        if (action == "update" and route != "new" and not regenerate
+                and blocked_unchanged(root, issue, comments, receipt, mod)):
+            notes.append(f"Issue #{number}：BLOCKED 待人工，指紋未變，略過")
+            continue
         seen.add(nexus_id)
         entry = {**asdict(receipt), "issue": number, "action": action, "route": route}
         if regenerate:

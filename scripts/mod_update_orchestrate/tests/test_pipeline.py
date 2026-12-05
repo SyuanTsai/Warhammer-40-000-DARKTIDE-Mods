@@ -188,6 +188,142 @@ class DiscoverTests(unittest.TestCase):
         self.assertTrue(discover(Path.cwd(), github, {})[0])
 
 
+class BlockFingerprintDiscoverTests(unittest.TestCase):
+    fingerprint = "<!-- block-fingerprint:receipt=9001;skill=" + "a" * 40 + ";base=" + "b" * 40 + " -->"
+
+    def setUp(self):
+        self.github = Mock()
+        self.github.list_open_issues.return_value = [issue(labels=["needs-human"])]
+        self.human = comment("<!-- mod-update-orchestrate:human-localization -->\n\n待辦\n" + self.fingerprint)
+        self.github.comments.return_value = [comment(marker()), self.human]
+        self.mods = {123: SimpleNamespace(directory="Example", hash_file=None, baseline_version="1")}
+
+    def run_discover(self, mode="auto", event="schedule", regenerate=False):
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}, clear=True), patch(
+                "scripts.mod_update_orchestrate.discover.block_fingerprint", return_value=self.fingerprint, create=True):
+            return discover(Path.cwd(), self.github, self.mods, mode=mode, regenerate=regenerate,
+                            nexus_filter=123 if regenerate else None)
+
+    # Scenario: A scheduled run sees the same unresolved localization fingerprint.
+    # Purpose: Skip only the matching bot comment and label.
+    def test_UnitT10_schedule_skips_matching_fingerprint(self):
+        matrix, notes = self.run_discover()
+        self.assertFalse(matrix)
+        self.assertIn("BLOCKED 待人工，指紋未變，略過", notes[0])
+        for variant in ("label", "author", "resolved", "type"):
+            with self.subTest(variant=variant):
+                self.setUp()
+                if variant == "label":
+                    self.github.list_open_issues.return_value = [issue()]
+                elif variant == "author":
+                    self.human["user"] = {"login": "person"}
+                    self.github.comments.return_value.append(comment("<!-- mod-update-orchestrate:human-other -->\n\n待辦"))
+                elif variant == "resolved":
+                    self.human["body"] += "\n\n已解決"
+                    self.github.comments.return_value.append(comment("<!-- mod-update-orchestrate:human-other -->\n\n待辦"))
+                else:
+                    self.human["body"] = self.human["body"].replace("human-localization -->", "human-localization-decision -->")
+                self.assertTrue(self.run_discover()[0])
+
+    # Scenario: Real schedules use default/manual or auto mode; local and other events also run.
+    # Purpose: Event identity alone controls skipping while manual invocations retain updates.
+    def test_UnitT12_schedule_manual_skips_same_fingerprint(self):
+        for mode, event, expected in ((None, "schedule", 0), ("manual", "schedule", 0),
+                                      ("auto", "schedule", 0), (None, "", 1),
+                                      ("auto", "push", 1)):
+            with self.subTest(mode=mode, event=event):
+                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}, clear=True), patch(
+                        "scripts.mod_update_orchestrate.discover.block_fingerprint", return_value=self.fingerprint):
+                    matrix, notes = discover(Path.cwd(), self.github, self.mods,
+                                             **({"mode": mode} if mode else {}))
+                self.assertEqual(len(matrix), expected)
+                self.assertEqual(bool(notes), expected == 0)
+        from scripts.mod_update_orchestrate.discover import blocked_unchanged
+        for event in ("", "push", "workflow_dispatch"):
+            with self.subTest(non_schedule=event), patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}, clear=True):
+                self.assertFalse(blocked_unchanged(Path.cwd(), Mock(), [], None, None))
+
+    # Scenario: A blocked schedule still finds an existing ordinary update PR.
+    # Purpose: Preserve the full merge-check entry and original flags/version branches.
+    def test_UnitT15_schedule_preserves_existing_pr_merge_check(self):
+        from dataclasses import asdict
+        from scripts.mod_update_orchestrate.discover import latest_receipt
+        self.mods[123].name = "Example"
+        expected = {**asdict(latest_receipt(self.github.comments.return_value, 123)),
+                    "issue": 7, "action": "merge-check", "route": "update"}
+        for existing, mode, skip, recorded in ((True, "auto", False, False),
+                                               (True, "auto", True, True),
+                                               (True, "manual", False, False),
+                                               (False, "auto", False, False),
+                                               (False, "auto", True, False),
+                                               (False, "auto", False, True)):
+            with self.subTest(existing=existing, mode=mode, skip=skip, recorded=recorded):
+                lookup = Mock(return_value=("branch", existing))
+                self.mods[123].baseline_version = "2" if recorded else "1"
+                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}, clear=True), patch(
+                        "scripts.mod_update_orchestrate.discover.block_fingerprint", return_value=self.fingerprint):
+                    matrix, notes = discover(Path.cwd(), self.github, self.mods, mode=mode,
+                                             skip_updates=skip, lookup_update=lookup)
+                lookup.assert_called_once_with(123, 9001, "Example", "2")
+                self.assertEqual(matrix, [expected] if existing and mode == "auto" else [])
+                if not existing and not skip and recorded:
+                    self.assertIn("repo 紀錄已是版本", notes[0])
+
+    # Scenario: Each fingerprint field changes independently.
+    # Purpose: Changed inputs must be retried.
+    def test_UnitT20_changed_fingerprint_retries(self):
+        for old, new in (("receipt=9001", "receipt=9002"), ("a" * 40, "c" * 40), ("b" * 40, "d" * 40)):
+            with self.subTest(field=old):
+                self.human["body"] = "<!-- mod-update-orchestrate:human-localization -->\n\n待辦\n" + self.fingerprint.replace(old, new)
+                self.assertTrue(self.run_discover()[0])
+
+    # Scenario: Manual dispatch uses each supported review and regeneration mode.
+    # Purpose: A dispatch never triggers the scheduled skip.
+    def test_UnitT30_dispatch_does_not_skip(self):
+        for mode, event, regenerate in (("", "workflow_dispatch", False),
+                                        ("manual", "workflow_dispatch", False),
+                                        ("auto", "workflow_dispatch", False),
+                                        ("manual", "workflow_dispatch", True),
+                                        ("manual", "schedule", True)):
+            with self.subTest(mode=mode, event=event, regenerate=regenerate):
+                self.assertTrue(self.run_discover(mode, event, regenerate)[0])
+
+    # Scenario: A legacy or incomplete localization comment is present.
+    # Purpose: Missing evidence retains the prior behavior.
+    def test_UnitT40_legacy_or_incomplete_fingerprint_retries(self):
+        for suffix in ("", "<!-- block-fingerprint:receipt=9001;skill=" + "a" * 40 + " -->"):
+            with self.subTest(suffix=suffix):
+                self.human["body"] = "<!-- mod-update-orchestrate:human-localization -->\n\n待辦\n" + suffix
+                self.assertTrue(self.run_discover()[0])
+
+
+class BlockFingerprintGitTests(unittest.TestCase):
+    # Scenario: An existing registered MOD tree and the configured Skill pin are available locally.
+    # Purpose: Only a real Git tree can supply a comparable base fingerprint.
+    def test_UnitT10_real_tree_and_missing_tree(self):
+        from scripts.mod_update_orchestrate.discover import block_fingerprint, latest_receipt
+        root = Path(__file__).resolve().parents[3]
+        mods, _ = load_registry(root)
+        mod = next(item for item in mods if item.directory and (root / "Warhammer 40,000 DARKTIDE" / "mods" / item.directory).is_dir())
+        receipt = latest_receipt([comment(marker())], 123)
+        value = block_fingerprint(root, receipt, mod)
+        self.assertRegex(value, r"^<!-- block-fingerprint:receipt=9001;skill=[a-f0-9]{40};base=[a-f0-9]{40} -->$")
+        self.assertIsNone(block_fingerprint(root, receipt, SimpleNamespace(directory="missing-directory-for-test")))
+
+
+    # Scenario: A registered MOD receives a hotfix identified by SHA-256.
+    # Purpose: The fingerprint preserves the hotfix receipt identity and rejects missing trees.
+    def test_UnitT20_hotfix_identity_uses_archive_sha256(self):
+        from scripts.mod_update_orchestrate.discover import block_fingerprint
+        root = Path(__file__).resolve().parents[3]
+        mods, _ = load_registry(root)
+        mod = next(item for item in mods if item.directory and (root / "Warhammer 40,000 DARKTIDE" / "mods" / item.directory).is_dir())
+        receipt = Received(123, None, "drive", "a" * 32, "UNKNOWN", "2", source="hotfix", sha256="b" * 64)
+        fingerprint = block_fingerprint(root, receipt, mod)
+        self.assertIn("receipt=sha256-" + "b" * 64 + ";skill=", fingerprint)
+
+
+
 class RecordedVersionTests(unittest.TestCase):
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
