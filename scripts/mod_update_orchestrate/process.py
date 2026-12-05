@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 from dataclasses import replace
 from datetime import datetime
@@ -19,7 +20,7 @@ from scripts.mod_update_watch.safe_extract import ArchiveError, DEFAULT_LIMITS, 
 
 from .base import digest, find_base, folder_id
 from .blocking import headline, issue_markdown, summary_lines, workflow_command_text
-from .discover import already_recorded, latest_receipt, matches_issue, receipt_key, recorded_version, unresolved_external_label
+from .discover import block_fingerprint, already_recorded, latest_receipt, matches_issue, receipt_key, recorded_version, unresolved_external_label
 from .eol import FORMAT_ONLY, MIXED_EOL, default_format, matches_except_uniform_eol, normalize, repo_bytes
 from .gameplay_context import gameplay_translation_args
 from .gate import validate_git, validate_paths, validate_upstream
@@ -43,8 +44,9 @@ from .tree import MODS, TreeError, is_localization, locate_mod, read_repo_tree, 
 
 
 class NeedsHuman(ValueError):
-    def __init__(self, reason, message):
+    def __init__(self, reason, message, *, fingerprint=False):
         self.reason = reason
+        self.fingerprint = fingerprint
         super().__init__(message)
 
 
@@ -193,7 +195,7 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         preblocked = [unit for unit in document["units"] if unit["action"] == "BLOCKED"]
         if preblocked:
             details = blocked_units(document, {})
-            raise NeedsHuman("localization", "有 BLOCKED 工作集項目。\n\n" + "\n".join(details))
+            raise NeedsHuman("localization", "有 BLOCKED 工作集項目。\n\n" + "\n".join(details), fingerprint=True)
         fixed_ids = set()
         if reviewing:
             file_id = receipt_key(receipt)
@@ -276,7 +278,7 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         if status:
             raise NeedsHuman("localization", f"翻譯轉接層失敗（回傳碼 {status}）")
         if pending:
-            raise NeedsHuman("localization", "有未核准或 BLOCKED 項目。\n\n" + "\n".join(pending))
+            raise NeedsHuman("localization", "有未核准或 BLOCKED 項目。\n\n" + "\n".join(pending), fingerprint=True)
         with log_stage("Apply 與 Receipt"):
             options = {"reviewed_ids": fixed_ids} if fixed_ids else {}
             if formal:
@@ -420,6 +422,14 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
     terminology = formal or terminology_key is not None or preview_replay
     if git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("編排需要乾淨的 checkout")
+    try:
+        skill_root = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=skill, check=True,
+                                    capture_output=True, text=True).stdout.strip()
+        skill_sha = (subprocess.run(["git", "rev-parse", "HEAD"], cwd=skill, check=True,
+                                    capture_output=True, text=True).stdout.strip()
+                     if Path(skill_root).resolve() == Path(skill).resolve() else "")
+    except (OSError, subprocess.SubprocessError):
+        skill_sha = ""
     for attempt in range(2):
         issue = github.issue(number)
         comments = github.comments(number)
@@ -573,7 +583,12 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
             if reviewing:
                 raise
             if not dry_run:
-                github.needs_human(number, error.reason, str(error))
+                message = str(error)
+                if error.fingerprint and route != "new":
+                    fingerprint = block_fingerprint(root, receipt, mod, base=base_oid, skill_sha=skill_sha)
+                    if fingerprint:
+                        message += "\n" + fingerprint
+                github.needs_human(number, error.reason, message)
                 github.resolve(number, set(), {"technical-localization", "update-pr"})
             emit(f"結果：待人判斷：{plain(error)}")
             emit(str(error))

@@ -188,6 +188,94 @@ class DiscoverTests(unittest.TestCase):
         self.assertTrue(discover(Path.cwd(), github, {})[0])
 
 
+class BlockFingerprintDiscoverTests(unittest.TestCase):
+    fingerprint = "<!-- block-fingerprint:receipt=9001;skill=" + "a" * 40 + ";base=" + "b" * 40 + " -->"
+
+    def setUp(self):
+        self.github = Mock()
+        self.github.list_open_issues.return_value = [issue(labels=["needs-human"])]
+        self.human = comment("<!-- mod-update-orchestrate:human-localization -->\n\n待辦\n" + self.fingerprint)
+        self.github.comments.return_value = [comment(marker()), self.human]
+        self.mods = {123: SimpleNamespace(directory="Example", hash_file=None, baseline_version="1")}
+
+    def run_discover(self, mode="auto", event="schedule", regenerate=False):
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}, clear=True), patch(
+                "scripts.mod_update_orchestrate.discover.block_fingerprint", return_value=self.fingerprint, create=True):
+            return discover(Path.cwd(), self.github, self.mods, mode=mode, regenerate=regenerate,
+                            nexus_filter=123 if regenerate else None)
+
+    # Scenario: A scheduled run sees the same unresolved localization fingerprint.
+    # Purpose: Skip only the matching bot comment and label.
+    def test_UnitT10_schedule_skips_matching_fingerprint(self):
+        matrix, notes = self.run_discover()
+        self.assertFalse(matrix)
+        self.assertIn("BLOCKED 待人工，指紋未變，略過", notes[0])
+        for variant in ("label", "author", "resolved", "type"):
+            with self.subTest(variant=variant):
+                self.setUp()
+                if variant == "label":
+                    self.github.list_open_issues.return_value = [issue()]
+                elif variant == "author":
+                    self.human["user"] = {"login": "person"}
+                    self.github.comments.return_value.append(comment("<!-- mod-update-orchestrate:human-other -->\n\n待辦"))
+                elif variant == "resolved":
+                    self.human["body"] += "\n\n已解決"
+                    self.github.comments.return_value.append(comment("<!-- mod-update-orchestrate:human-other -->\n\n待辦"))
+                else:
+                    self.human["body"] = self.human["body"].replace("human-localization -->", "human-localization-decision -->")
+                self.assertTrue(self.run_discover()[0])
+
+    # Scenario: Each fingerprint field changes independently.
+    # Purpose: Changed inputs must be retried.
+    def test_UnitT20_changed_fingerprint_retries(self):
+        for old, new in (("receipt=9001", "receipt=9002"), ("a" * 40, "c" * 40), ("b" * 40, "d" * 40)):
+            with self.subTest(field=old):
+                self.human["body"] = "<!-- mod-update-orchestrate:human-localization -->\n\n待辦\n" + self.fingerprint.replace(old, new)
+                self.assertTrue(self.run_discover()[0])
+
+    # Scenario: Manual dispatch uses each supported review and regeneration mode.
+    # Purpose: A dispatch never triggers the scheduled skip.
+    def test_UnitT30_dispatch_does_not_skip(self):
+        for mode, regenerate in (("manual", False), ("auto", False), ("manual", True)):
+            with self.subTest(mode=mode, regenerate=regenerate):
+                self.assertTrue(self.run_discover(mode, "workflow_dispatch", regenerate)[0])
+
+    # Scenario: A legacy or incomplete localization comment is present.
+    # Purpose: Missing evidence retains the prior behavior.
+    def test_UnitT40_legacy_or_incomplete_fingerprint_retries(self):
+        for suffix in ("", "<!-- block-fingerprint:receipt=9001;skill=" + "a" * 40 + " -->"):
+            with self.subTest(suffix=suffix):
+                self.human["body"] = "<!-- mod-update-orchestrate:human-localization -->\n\n待辦\n" + suffix
+                self.assertTrue(self.run_discover()[0])
+
+
+class BlockFingerprintGitTests(unittest.TestCase):
+    # Scenario: An existing registered MOD tree and the configured Skill pin are available locally.
+    # Purpose: Only a real Git tree can supply a comparable base fingerprint.
+    def test_UnitT10_real_tree_and_missing_tree(self):
+        from scripts.mod_update_orchestrate.discover import block_fingerprint, latest_receipt
+        root = Path(__file__).resolve().parents[3]
+        mods, _ = load_registry(root)
+        mod = next(item for item in mods if item.directory and (root / "Warhammer 40,000 DARKTIDE" / "mods" / item.directory).is_dir())
+        receipt = latest_receipt([comment(marker())], 123)
+        value = block_fingerprint(root, receipt, mod)
+        self.assertRegex(value, r"^<!-- block-fingerprint:receipt=9001;skill=[a-f0-9]{40};base=[a-f0-9]{40} -->$")
+        self.assertIsNone(block_fingerprint(root, receipt, SimpleNamespace(directory="missing-directory-for-test")))
+
+
+    # Scenario: A registered MOD receives a hotfix identified by SHA-256.
+    # Purpose: The fingerprint preserves the hotfix receipt identity and rejects missing trees.
+    def test_UnitT20_hotfix_identity_uses_archive_sha256(self):
+        from scripts.mod_update_orchestrate.discover import block_fingerprint
+        root = Path(__file__).resolve().parents[3]
+        mods, _ = load_registry(root)
+        mod = next(item for item in mods if item.directory and (root / "Warhammer 40,000 DARKTIDE" / "mods" / item.directory).is_dir())
+        receipt = Received(123, None, "drive", "a" * 32, "UNKNOWN", "2", source="hotfix", sha256="b" * 64)
+        fingerprint = block_fingerprint(root, receipt, mod)
+        self.assertIn("receipt=sha256-" + "b" * 64 + ";skill=", fingerprint)
+
+
+
 class RecordedVersionTests(unittest.TestCase):
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import re
+import subprocess
 import os
 import tempfile
 import unittest
@@ -208,6 +209,145 @@ class ExecutionTests(unittest.TestCase):
             self.build_candidate()
         self.loc.apply.assert_not_called()
         self.assertFalse(self.github.mock_calls)
+
+    # Scenario: A BLOCKED workset is recorded and then rediscovered by a schedule.
+    # Purpose: The recorded fingerprint prevents the same inputs from being processed again.
+    def test_InterT15_blocked_comment_is_skipped_by_schedule(self):
+        from scripts.mod_update_orchestrate.discover import discover
+        from scripts.mod_update_orchestrate.github import BOT
+        from scripts.mod_update_watch.handoff import build_received_marker
+
+        fingerprint = "<!-- block-fingerprint:receipt=9001;skill=" + "a" * 40 + ";base=" + "b" * 40 + " -->"
+        self.loc.generate.return_value = {"units": [{"key": "start", "unitId": "a", "action": "BLOCKED",
+                                                      "reviewStatus": "pending",
+                                                      "new": {"sourceExpression": {"raw": "Start"}}}]}
+        with patch("scripts.mod_update_orchestrate.process.block_fingerprint", return_value=fingerprint, create=True):
+            self.assertEqual(self.run_update(), 0)
+        body = self.github.needs_human.call_args.args[2]
+        self.assertTrue(body.endswith(fingerprint))
+        self.github.reset_mock()
+        self.github.list_open_issues.return_value = [{**ISSUE, "labels": ["needs-human"]}]
+        self.github.comments.return_value = [
+            {"user": {"login": BOT}, "body": build_received_marker(123, 9001, "drive", "a" * 32, "MAIN", "2")},
+            {"user": {"login": BOT}, "body": "<!-- mod-update-orchestrate:human-localization -->\n\n" + body},
+        ]
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}, clear=True), patch(
+                "scripts.mod_update_orchestrate.discover.block_fingerprint", return_value=fingerprint, create=True):
+            matrix, notes = discover(self.root, self.github, {123: self.mod}, mode="auto")
+        self.assertEqual(matrix, [])
+        self.assertIn("指紋未變", notes[0])
+
+    # Scenario: A Skill path is either its own checkout, inside another checkout, or missing.
+    # Purpose: Only the exact Skill checkout root can supply the fingerprint SHA.
+    def test_InterT16_skill_checkout_must_be_its_own_git_root(self):
+        git_root = self.scratch / "skill-repo"
+        git_root.mkdir()
+        subprocess.run(["git", "init", "-q", str(git_root)], check=True)
+        (git_root / "fixture.txt").write_text("skill", encoding="utf-8")
+        subprocess.run(["git", "-C", str(git_root), "add", "fixture.txt"], check=True)
+        subprocess.run(["git", "-C", str(git_root), "-c", "user.name=Fixture",
+                        "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"], check=True)
+        expected = subprocess.check_output(["git", "-C", str(git_root), "rev-parse", "HEAD"], text=True).strip()
+        nested = git_root / "nested"
+        nested.mkdir()
+        for skill, sha in ((git_root, expected), (nested, ""), (git_root / "missing", "")):
+            with self.subTest(skill=skill):
+                self.github.reset_mock()
+                with (patch("scripts.mod_update_orchestrate.process.latest_receipt", return_value=RECEIPT),
+                      patch("scripts.mod_update_orchestrate.process.matches_issue", return_value=True),
+                      patch("scripts.mod_update_orchestrate.process.registry_mod", return_value=self.mod),
+                      patch("scripts.mod_update_orchestrate.process.latest", return_value="a" * 40),
+                      patch("scripts.mod_update_orchestrate.process.download"),
+                      patch("scripts.mod_update_orchestrate.process.locate_mod"),
+                      patch("scripts.mod_update_orchestrate.process.read_tree", return_value={}),
+                      patch("scripts.mod_update_orchestrate.process.candidate",
+                            side_effect=NeedsHuman("localization", "blocked", fingerprint=True)),
+                      patch("scripts.mod_update_orchestrate.process.block_fingerprint", return_value=None) as fingerprint):
+                    process(self.root, self.git, self.github, Mock(), "processed", 7, 123, 9001,
+                            skill, self.scratch, self.scratch, emit=self.emit)
+                self.assertEqual(fingerprint.call_args.kwargs["skill_sha"], sha)
+
+    # Scenario: Pre-translation and post-translation BLOCKED results pass through fake GitHub transport.
+    # Purpose: The written fingerprint uses the real local checkout and prevents the next scheduled run.
+    def test_InterT17_blocked_transport_round_trip_before_and_after_translation(self):
+        from scripts.mod_update_orchestrate.discover import discover, block_fingerprint
+        from scripts.mod_update_orchestrate.github import BOT
+        from scripts.mod_update_watch.handoff import build_received_marker
+
+        skill = self.scratch / "skill"
+        skill.mkdir()
+        def make_commit(path):
+            subprocess.run(["git", "init", "-q", str(path)], check=True)
+            subprocess.run(["git", "-C", str(path), "add", "--all"], check=True)
+            subprocess.run(["git", "-C", str(path), "-c", "user.name=Fixture",
+                            "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"], check=True)
+            return subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True).strip()
+        (skill / "fixture.txt").write_text("skill", encoding="utf-8")
+        skill_sha = make_commit(skill)
+        (self.root / MOD / "fixture.lua").write_text("return {}", encoding="utf-8")
+        (self.root / "config").mkdir()
+        (self.root / "config" / "skill-pin.json").write_text(json.dumps({
+            "repository": "SyuanTsai/Skill-Darktide-Translate", "sha": skill_sha}), encoding="utf-8")
+        base = make_commit(self.root)
+        tree = subprocess.check_output(["git", "-C", str(self.root), "rev-parse", f"{base}:{MOD}"], text=True).strip()
+        marker = f"<!-- block-fingerprint:receipt=9001;skill={skill_sha};base={tree} -->"
+        git = Mock(side_effect=lambda command, *args: base if command == "rev-parse" else "")
+        for phase in ("before", "after"):
+            with self.subTest(phase=phase):
+                state = {"issue": {**ISSUE, "labels": []}, "comments": [{
+                    "id": 1, "user": {"login": BOT},
+                    "body": build_received_marker(123, 9001, "drive", "a" * 32, "MAIN", "2") }],
+                    "writes": []}
+                def transport(method, url, headers, data):
+                    path = url.split("/repos/owner/mods/")[-1]
+                    payload = json.loads(data) if data else {}
+                    if method == "GET" and path.startswith("issues/7/comments"):
+                        result = state["comments"]
+                    elif method == "GET" and path == "issues/7":
+                        result = state["issue"]
+                    elif method == "GET" and path.startswith("issues?"):
+                        result = [state["issue"]]
+                    elif method == "GET" and path.startswith("pulls?"):
+                        result = []
+                    elif method == "POST" and path == "issues/7/comments":
+                        state["writes"].append((method, path, payload))
+                        state["comments"].append({"id": 2, "user": {"login": BOT}, "body": payload["body"]})
+                        result = {}
+                    elif method == "POST" and path == "issues/7/labels":
+                        state["writes"].append((method, path, payload))
+                        state["issue"]["labels"] = [{"name": "needs-human"}]
+                        result = state["issue"]["labels"]
+                    else:
+                        self.fail(f"Unexpected fake GitHub request: {method} {path}")
+                    return 200, {}, json.dumps(result).encode()
+                blocked = {"units": [{"key": "start", "unitId": "a", "action": "BLOCKED",
+                                      "reviewStatus": "pending", "new": {"sourceExpression": {"raw": "Start"}}}]}
+                self.loc.generate.return_value = blocked if phase == "before" else PENDING
+                self.loc.translate.reset_mock()
+                self.loc.translate.return_value = (0, {}, PENDING)
+                safe_env = {key: value for key, value in os.environ.items() if key.upper() in
+                            {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERNAME"}}
+                safe_env.update(GITHUB_TOKEN="fake", GITHUB_REPOSITORY="owner/mods", GITHUB_EVENT_NAME="schedule")
+                with (patch.dict(os.environ, safe_env, clear=True),
+                      patch("scripts.mod_update_orchestrate.process.registry_mod", return_value=self.mod),
+                      patch("scripts.mod_update_orchestrate.process.download"),
+                      patch("scripts.mod_update_orchestrate.process.locate_mod"),
+                      patch("scripts.mod_update_orchestrate.process.read_tree", return_value={}),
+                      patch("scripts.mod_update_orchestrate.process.find_base", return_value=None),
+                      patch("scripts.mod_update_orchestrate.process.block_fingerprint", wraps=block_fingerprint) as fingerprint_call):
+                    github = GitHub(transport)
+                    process(self.root, git, github, Mock(), "processed", 7, 123, 9001, skill,
+                            self.scratch, self.scratch, emit=self.emit)
+                    self.assertTrue(skill.is_dir(), (skill, phase))
+                    self.assertTrue(state["comments"][-1]["body"].endswith("\n" + marker), (state["comments"][-1]["body"], fingerprint_call.call_args))
+                    writes = list(state["writes"])
+                    matrix, notes = discover(self.root, github, {123: self.mod}, mode="auto")
+                self.assertEqual(self.loc.translate.called, phase == "after")
+                self.assertEqual(matrix, [])
+                self.assertIn("指紋未變", notes[0])
+                self.assertEqual(state["writes"], writes)
+                self.assertEqual([item[:2] for item in writes],
+                                 [("POST", "issues/7/comments"), ("POST", "issues/7/labels")])
 
     def run_update(self, *, dry_run=False, mode="manual", git_metadata=(), reviewed_args=(), lint_error=None,
                    prior_reviewed=False):
