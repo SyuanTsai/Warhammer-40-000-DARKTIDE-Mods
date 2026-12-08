@@ -742,10 +742,10 @@
 
 ### [Share Talents](https://www.nexusmods.com/warhammer40kdarktide/mods/215)
     天賦分享
-- MOD 網站最後更新日期：Last updated 03 November 2026, 11:06AM
-- MOD 版本：1.2.3
-- MOD 檔案名稱：ShareTalents 215 1.2.3 2026-11-03T03-06Z Ci3ojiHJd
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 04 December 2026, 03:06AM
+- MOD 版本：1.2.4
+- MOD 檔案名稱：ShareTalents 215 1.2.4 2026-12-03T19-06Z 95Dkb5Iku
+- 手動維護最後下載日期：2026-12-06
 - GitHub :
 - Source=>  https://github.com/deluxghost/darktide-mods
 - Fork  =>  https://github.com/SyuanTsai/darktide-mods-1
