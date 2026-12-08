@@ -3,10 +3,14 @@ import copy
 from decimal import Decimal
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import shutil
+import sys
 import tempfile
+import textwrap
 import unittest
 from unittest import mock
 
@@ -154,6 +158,144 @@ class ProofGuardTests(unittest.TestCase):
             pass
         self.assertEqual(calls, [])
         self.assertEqual(injected, {})
+
+
+class WorkflowContextTests(unittest.TestCase):
+    """Narrow job-env checks and isolated dispatch/initialization heredocs only."""
+    def workflow(self):
+        return (Path(__file__).resolve().parents[3] / ".github/workflows/syp-365-runner-proof.yml").read_text()
+
+    def job_env_errors(self, text):
+        start = text.index("    env:\n")
+        end = text.index("    steps:\n", start)
+        allowed = {"github", "needs", "strategy", "matrix", "vars", "secrets", "inputs"}
+        errors = []
+        offset = 0
+        for line_number, line in enumerate(text.splitlines(keepends=True), 1):
+            if start <= offset < end:
+                for match in re.finditer(r"\$\{\{\s*([A-Za-z_]\w*)\b", line):
+                    if match[1] not in allowed:
+                        errors.append(f"{line_number}:{match.start() + 1} {match[1]}")
+            offset += len(line)
+        return errors
+
+    def first_python(self, text):
+        marker = "          python - <<'PY'\n"
+        start = text.index(marker) + len(marker)
+        end = text.index("          PY\n", start)
+        return textwrap.dedent(text[start:end])
+
+    def step(self, text, name):
+        matches = re.findall(r"(?ms)^      - name: " + re.escape(name) + r"\n.*?(?=^      - |\Z)", text)
+        self.assertEqual(len(matches), 1, "workflow must contain one " + name)
+        return matches[0]
+
+    def initialization_layout(self, text):
+        dispatch = self.step(text, "Validate dispatch before executing checked-out code")
+        initialization = self.step(text, "Initialize proof root for subsequent steps")
+        self.assertEqual(hashlib.sha256(dispatch.encode()).hexdigest(),
+                         "7bb7c9ca19e538236cab2bd0cf2748540cafa275936a465d03140a82f64b0df1")
+        self.assertNotRegex(initialization, r"(?m)^        (if|continue-on-error):")
+        self.assertLess(text.index(dispatch), text.index(initialization))
+        self.assertLess(text.index(initialization), text.index("      - uses: actions/checkout@"))
+        self.assertLess(text.index(initialization), text.index("snapshot initial"))
+        return self.first_python(initialization)
+
+    def execute_validation_and_initialization(self, root, overrides=None, missing=()):
+        runner = root / "runner with space"
+        runner.mkdir(exist_ok=True)
+        output = root / "github-env.txt"
+        environment = {key: os.environ[key] for key in
+                       ("SystemRoot", "WINDIR", "ComSpec", "PATH", "PATHEXT", "TEMP", "TMP") if key in os.environ}
+        environment.update(EXPECTED_MODS_SHA="a" * 40, EXPECTED_SOURCE_SHA="b" * 40,
+                           EXPECTED_SKILL_SHA="c" * 40, ITEM_ID="darktide:blessing:test",
+                           RUNNER_TEMP=str(runner), GITHUB_ENV=str(output), PYTHONDONTWRITEBYTECODE="1")
+        environment.update(overrides or {})
+        for name in missing:
+            environment.pop(name, None)
+        text = self.workflow()
+        dispatch = self.step(text, "Validate dispatch before executing checked-out code")
+        result = subprocess.run([sys.executable, "-B", "-c", self.first_python(dispatch)],
+                                env=environment, capture_output=True, text=True)
+        dispatch_exit = result.returncode
+        if result.returncode == 0:
+            initialization = self.step(text, "Initialize proof root for subsequent steps")
+            result = subprocess.run([sys.executable, "-B", "-c", self.first_python(initialization)],
+                                    env=environment, capture_output=True, text=True)
+        result.dispatch_exit = dispatch_exit
+        return result, output, runner
+
+    # Scenario: Given the actual workflow, When checking job env contexts, Then reject runner there.
+    # Purpose: Catch the native 41:19 parser failure without requiring a runner or paid dispatch.
+    def test_UnitT10_job_env_uses_only_available_contexts(self):
+        text = self.workflow()
+        self.assertEqual(self.job_env_errors(text), [])
+        bad = text.replace("      EXPECTED_MODS_SHA:", "      PROOF_ROOT: ${{ runner.temp }}/syp365-proof\n      EXPECTED_MODS_SHA:", 1)
+        self.assertIn("41:19 runner", self.job_env_errors(bad))
+
+    # Scenario: Given valid dispatch input and a normal runner directory, When initialization follows validation, Then export once.
+    # Purpose: Subsequent steps must receive the unchanged runner-temp proof path before snapshot initial.
+    def test_InterT20_initialization_exports_original_proof_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            output = root / "github-env.txt"
+            output.write_text("EXISTING=kept\n", encoding="utf-8")
+            result, output, runner = self.execute_validation_and_initialization(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_text(encoding="utf-8"), f"EXISTING=kept\nPROOF_ROOT={runner}/syp365-proof\n")
+            self.assertFalse((runner / "syp365-proof").exists())
+
+    # Scenario: Given missing or invalid runner temp, When running initialization, Then fail without export.
+    # Purpose: Reject non-directory, relative and multiline/delimiter paths before any environment-file write.
+    def test_InterT30_initialization_rejects_invalid_runner_temp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            file = root / "ordinary-file"
+            file.write_text("ordinary unit fixture")
+            equals_directory = root / "runner=ordinary"
+            equals_directory.mkdir()
+            for kind, value in (("missing", None), ("empty", ""), ("relative", "relative"),
+                                ("absent", str(root / "absent")), ("file", str(file)),
+                                ("newline", str(root) + "\n"), ("carriage-return", str(root) + "\r"),
+                                ("equals", str(equals_directory))):
+                with self.subTest(kind=kind):
+                    result, output, _ = self.execute_validation_and_initialization(root, {} if value is None else {"RUNNER_TEMP": value},
+                                                                  ("RUNNER_TEMP",) if value is None else ())
+                    self.assertEqual(result.dispatch_exit, 0)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(output.exists())
+
+    # Scenario: Given invalid dispatch inputs and a valid runner directory, When validating, Then never export.
+    # Purpose: Proof-root initialization cannot bypass the existing immutable SHA and item-ID guards.
+    def test_InterT40_dispatch_failure_prevents_initialization_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for key in ("EXPECTED_MODS_SHA", "EXPECTED_SOURCE_SHA", "EXPECTED_SKILL_SHA", "ITEM_ID"):
+                for value in ("invalid", ""):
+                    with self.subTest(key=key, value=value):
+                        result, output, _ = self.execute_validation_and_initialization(root, {key: value})
+                        self.assertNotEqual(result.dispatch_exit, 0)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse(output.exists())
+
+    # Scenario: Given a dedicated initialization step, When checking order and gates, Then require default success before checkouts.
+    # Purpose: Keep one initialization point and avoid unsupported job-level runner references.
+    def test_UnitT50_export_occurs_after_dispatch_validation_before_snapshot(self):
+        text = self.workflow()
+        code = self.initialization_layout(text)
+        job_env = text.split("    env:\n", 1)[1].split("    steps:\n", 1)[0]
+        self.assertNotIn("PROOF_ROOT:", job_env)
+        self.assertEqual(code.count("PROOF_ROOT="), 1)
+        self.assertLess(text.index("GITHUB_ENV"), text.index("snapshot initial"))
+        initialization = self.step(text, "Initialize proof root for subsequent steps")
+        for field in ("if: always()", "continue-on-error: true"):
+            with self.subTest(field=field), self.assertRaises(AssertionError):
+                self.initialization_layout(text.replace(initialization, initialization.replace("        run:",
+                    "        " + field + "\n        run:", 1), 1))
+        moved = text.replace(initialization, "", 1).replace("      - name: Record initial checkout boundary",
+                    initialization + "      - name: Record initial checkout boundary", 1)
+        with self.assertRaises(AssertionError):
+            self.initialization_layout(moved)
 
 
 class PayloadTests(unittest.TestCase):

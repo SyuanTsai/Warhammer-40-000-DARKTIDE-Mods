@@ -38,7 +38,6 @@ jobs:
       MODS_DIR: ${{ github.workspace }}/mods
       SOURCE_DIR: ${{ github.workspace }}/source
       SKILL_DIR: ${{ github.workspace }}/skill
-      PROOF_ROOT: ${{ runner.temp }}/syp365-proof
       EXPECTED_MODS_SHA: ${{ github.sha }}
       EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
       EXPECTED_SKILL_SHA: ${{ inputs.skill_sha }}
@@ -54,6 +53,18 @@ jobs:
                   raise SystemExit('Invalid full SHA')
           if not re.fullmatch(r'darktide:(skill|blessing):[a-z0-9_.:-]+', os.environ['ITEM_ID']):
               raise SystemExit('Invalid item ID')
+          PY
+      - name: Initialize proof root for subsequent steps
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          runner_temp = os.environ.get('RUNNER_TEMP', '')
+          if (not runner_temp or any(c in runner_temp for c in '\r\n=')
+                  or not Path(runner_temp).is_absolute() or not Path(runner_temp).is_dir()):
+              raise SystemExit('Invalid RUNNER_TEMP')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as stream:
+              stream.write('PROOF_ROOT=' + runner_temp + '/syp365-proof\n')
           PY
       - uses: actions/checkout@v4
         with:
