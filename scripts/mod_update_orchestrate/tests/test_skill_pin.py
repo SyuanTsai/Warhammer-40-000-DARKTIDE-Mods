@@ -1,3 +1,4 @@
+import ast
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +20,7 @@ REPOSITORY = "SyuanTsai/Skill-Darktide-Translate"
 # SYP-419 intentionally smoke-tests this specific historical runner snapshot.
 HISTORICAL_SMOKE = "claude-runner-smoke.yml"
 HISTORICAL_SMOKE_SHA = "566acf556751903ebd0a536dd77f1b67bef6deaa"
+PROOF_CHECKOUT = ("syp-365-runner-proof.yml", "proof")
 EXPECTED_CHECKOUTS = {
     (HISTORICAL_SMOKE, "smoke"),
     ("mod-private-fix.yml", "detect"),
@@ -24,6 +28,7 @@ EXPECTED_CHECKOUTS = {
     ("mod-update-orchestrate.yml", "discover"),
     ("mod-update-orchestrate.yml", "process"),
     ("mod-update-tests.yml", "test"),
+    PROOF_CHECKOUT,
 }
 
 
@@ -38,6 +43,192 @@ def _workflow_files(directory):
 
 
 class SkillPinTests(unittest.TestCase):
+    def _assert_proof_permissions(self, content, indent):
+        spaces = " " * indent
+        matches = re.findall(rf"(?m)^{spaces}permissions:[ \t]*\n((?:^{spaces} [^\n]*\n|^[ \t]*\n)*)", content)
+        self.assertEqual(len(matches), 1, "proof permissions must be explicit and unique")
+        entries = [line.strip() for line in matches[0].splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        self.assertEqual(entries, ["contents: read"], "proof permissions must be contents: read only")
+
+    def _assert_proof_gate(self, producer):
+        self.assertIsNone(_step_field(producer, "if"), "proof gate must not be conditional")
+        self.assertIsNone(_step_field(producer, "continue-on-error"), "proof gate must fail closed")
+        self.assertIn(_step_field(producer, "shell"), (None, "bash"))
+        body = re.split(r"(?m)^        run: \|[ \t]*\n", producer)
+        self.assertEqual(len(body), 2, "proof gate must have one literal run block")
+        script = textwrap.dedent(body[1]).strip()
+        match = re.fullmatch(r"python - <<'PY'\n(.*)\nPY", script, re.S)
+        self.assertIsNotNone(match, "proof gate must propagate Python failure without shell wrappers")
+        try:
+            tree = ast.parse(match.group(1))
+        except SyntaxError as error:
+            self.fail(f"proof gate Python syntax: {error}")
+        # Execute only a bounded, read-only subset, with an environment containing no credentials.
+        allowed = (ast.Module, ast.Import, ast.alias, ast.For, ast.Tuple, ast.Constant,
+                   ast.If, ast.UnaryOp, ast.Not, ast.Call, ast.Attribute, ast.Subscript,
+                   ast.Name, ast.Load, ast.Store, ast.Raise)
+        names = ("EXPECTED_MODS_SHA", "EXPECTED_SOURCE_SHA", "EXPECTED_SKILL_SHA")
+        loops = [node for node in ast.walk(tree) if isinstance(node, ast.For)]
+        self.assertEqual(len(loops), 1, "proof gate must check the three fixed SHA bindings")
+        self.assertEqual(ast.literal_eval(loops[0].iter), names)
+        self.assertEqual(ast.dump(loops[0].target), "Name(id='name', ctx=Store())")
+        for node in ast.walk(tree):
+            self.assertIsInstance(node, allowed, "proof gate contains unsupported executable syntax")
+            if isinstance(node, ast.Import):
+                self.assertTrue(all(alias.name in ("os", "re") and alias.asname is None for alias in node.names))
+            if isinstance(node, ast.Name):
+                self.assertIn(node.id, ("os", "re", "name", "SystemExit"))
+            if isinstance(node, ast.Attribute):
+                self.assertIsInstance(node.value, ast.Name)
+                self.assertIn((node.value.id, node.attr), (("os", "environ"), ("re", "fullmatch")))
+            if isinstance(node, ast.Call):
+                function = ast.unparse(node.func)
+                self.assertIn(function, ("re.fullmatch", "SystemExit"))
+                self.assertEqual(node.keywords, [])
+                if function == "re.fullmatch":
+                    self.assertEqual(len(node.args), 2)
+                    self.assertIsInstance(node.args[0], ast.Constant)
+                    self.assertIn(node.args[0].value, (r"[0-9a-f]{40}", r"darktide:(skill|blessing):[a-z0-9_.:-]+"))
+        code = compile(tree, "<proof-sha-gate-unit-test>", "exec")
+        valid = {name: "a" * 40 for name in names}
+        valid["ITEM_ID"] = "darktide:blessing:unit_test"
+        def execute(environment):
+            # Never clear native environment variables: Windows can lose empty
+            # values when restoring os.environ (including Git's injected config).
+            modules = {"os": SimpleNamespace(environ=dict(environment)), "re": re}
+            exec(code, {"__builtins__": {"__import__": lambda name, *args: modules[name], "SystemExit": SystemExit}})
+        try:
+            execute(valid)
+        except SystemExit:
+            self.fail("proof gate rejects canonical SHA inputs")
+        for name in names:
+            for bad in ("", "a" * 39, "a" * 41, "A" * 40, "g" * 40, "a" * 40 + "\n", "main"):
+                with self.subTest(binding=name, bad=bad), self.assertRaises(SystemExit):
+                    execute(dict(valid, **{name: bad}))
+
+    def _assert_proof_policy(self, content, job, steps, index, step):
+        def unique(field, text=step):
+            key = re.escape(field)
+            self.assertEqual(len(re.findall(rf'''(?m)^[ \t]*(?:{key}|"{key}"|'{key}'):''', text)), 1,
+                             "proof checkout field must be unique: " + field)
+            return _step_field(text, field)
+        self.assertEqual(unique("repository"), REPOSITORY)
+        self.assertEqual(unique("ref"), "${{ inputs.skill_sha }}")
+        self.assertEqual(unique("persist-credentials"), "false")
+        self.assertEqual(unique("EXPECTED_SKILL_SHA", job), "${{ inputs.skill_sha }}")
+        self.assertEqual(unique("EXPECTED_SOURCE_SHA", job), "${{ inputs.source_sha }}")
+        self.assertEqual(unique("EXPECTED_MODS_SHA", job), "${{ github.sha }}")
+        self.assertEqual(_step_field(job, "shell"), "bash")
+        self.assertNotIn("config/skill-pin.json", content)
+        self.assertNotIn("skill_pin.py", content)
+        events = re.findall(r"(?ms)^on:[ \t]*\n(.*?)(?=^[^ \t\r\n#]|\Z)", content)
+        self.assertEqual(len(events), 1, "proof must have one explicit trigger mapping")
+        event_lines = [line.strip() for line in events[0].splitlines()
+                       if line.startswith("  ") and not line.startswith("   ") and line.strip()
+                       and not line.lstrip().startswith("#")]
+        self.assertEqual(event_lines, ["workflow_dispatch:"])
+        self._assert_proof_permissions(content, 0)
+        self._assert_proof_permissions(job, 4)
+        gates = [(i, value) for i, value in enumerate(steps)
+                 if _step_field(value, "name") == "Validate dispatch before executing checked-out code"]
+        self.assertEqual(len(gates), 1, "proof must have one SHA preflight gate")
+        gate_index, producer = gates[0]
+        self.assertLess(gate_index, index, "proof gate must precede the Skill checkout")
+        first_checkout = next(i for i, value in enumerate(steps) if (_step_field(value, "uses") or "").startswith("actions/checkout@"))
+        self.assertLess(gate_index, first_checkout, "proof gate must precede every checkout")
+        self._assert_proof_gate(producer)
+
+    def _proof_fixture(self):
+        return (ROOT / ".github/workflows/syp-365-runner-proof.yml").read_text(encoding="utf-8")
+
+    # Scenario: Given the named proof job, When its input-SHA policy is checked, Then allow that job only.
+    # Purpose: Keep the proof's independently supplied Skill revision separate from the shared pin.
+    def test_UnitT18_proof_job_accepts_validated_input_sha_only(self):
+        self.assertEqual(self._assert_workflow("syp-365-runner-proof.yml", self._proof_fixture()),
+                         [("syp-365-runner-proof.yml", "proof")])
+
+    # Scenario: Given one invalid checkout field, When inspecting proof, Then reject it.
+    # Purpose: A dedicated policy must still require the fixed repository, input ref and credential boundary.
+    def test_UnitT19_proof_rejects_literal_ref_wrong_repository_and_credentials(self):
+        valid = self._proof_fixture()
+        checkout = "repository: SyuanTsai/Skill-Darktide-Translate\n          ref: ${{ inputs.skill_sha }}\n          path: skill\n          persist-credentials: false"
+        self.assertIn(checkout, valid)
+        for replacement in [checkout.replace("${{ inputs.skill_sha }}", "a" * 40),
+                            checkout.replace("SyuanTsai/Skill-Darktide-Translate", "someone/other"),
+                            checkout.replace("persist-credentials: false", "persist-credentials: true"),
+                            checkout + "\n          ref: main"]:
+            with self.subTest(replacement=replacement), self.assertRaises(AssertionError):
+                self._assert_workflow("syp-365-runner-proof.yml", valid.replace(checkout, replacement))
+
+    # Scenario: Given a weakened or misplaced preflight, When inspecting proof, Then reject before checkout.
+    # Purpose: Validate actual fail-closed handling of canonical full SHAs, including trailing newline and uppercase.
+    def test_UnitT20_proof_requires_prior_executable_fail_closed_sha_gate(self):
+        valid = self._proof_fixture()
+        start = valid.index("      - name: Validate dispatch before executing checked-out code")
+        end = valid.index("      - uses: actions/checkout@v4", start)
+        gate = valid[start:end]
+        altered = [valid.replace(gate, ""),
+                   valid.replace("[0-9a-f]{40}", "[0-9a-f]{39}", 1),
+                   valid.replace("not re.fullmatch", "re.fullmatch", 1),
+                   valid.replace("raise SystemExit('Invalid full SHA')", "pass", 1),
+                   valid.replace("'EXPECTED_SKILL_SHA')", "'EXPECTED_SOURCE_SHA')", 1),
+                   valid.replace(gate, gate.replace("        run:", "        if: false\n        run:")),
+                   valid.replace(gate, gate.replace("        run:", "        continue-on-error: true\n        run:")),
+                   valid.replace(gate, "").replace("      - name: Record initial checkout boundary", gate + "      - name: Record initial checkout boundary")]
+        for content in altered:
+            with self.subTest(content=content[:300]), self.assertRaises(AssertionError):
+                self._assert_workflow("syp-365-runner-proof.yml", content)
+
+    # Scenario: Given broader triggers, permissions or a shared-pin read, When inspecting proof, Then fail.
+    # Purpose: The sole exception does not grant automated execution, write permission or shared pin access.
+    def test_UnitT21_proof_requires_manual_read_only_policy_without_shared_pin(self):
+        valid = self._proof_fixture()
+        for content in [valid.replace("workflow_dispatch:", "pull_request:", 1),
+                        valid.replace("  workflow_dispatch:", "  schedule: []\n  workflow_dispatch:", 1),
+                        valid.replace("contents: read", "contents: write", 1),
+                        valid.replace("  contents: read", "  contents: read\n  issues: write", 1),
+                        valid.replace("      contents: read", "      contents: read\n      issues: write", 1),
+                        valid.replace("EXPECTED_SKILL_SHA: ${{ inputs.skill_sha }}", "EXPECTED_SKILL_SHA: " + "a" * 40),
+                        valid + "\n# reads config/skill-pin.json\n"]:
+            with self.subTest(content=content[:300]), self.assertRaises(AssertionError):
+                self._assert_workflow("syp-365-runner-proof.yml", content)
+
+    # Scenario: Given an unlisted workflow or job with the same checkout, When scanned, Then reject it.
+    # Purpose: Keep exact global checkout set/count assertions and the generic policy for every other job.
+    def test_UnitT22_proof_exception_does_not_cover_unknown_names_or_duplicate_checkouts(self):
+        valid = self._proof_fixture()
+        with self.assertRaises(AssertionError):
+            self._assert_workflow("unknown.yml", valid)
+        with self.assertRaises(AssertionError):
+            self._assert_workflow("syp-365-runner-proof.yml", valid.replace("  proof:\n", "  other:\n", 1))
+        checkout_start = valid.index("      - uses: actions/checkout@v4\n        with:\n          repository: SyuanTsai/Skill-Darktide-Translate")
+        checkout_end = valid.index("      - name: Record initial checkout boundary", checkout_start)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "syp-365-runner-proof.yml").write_text(valid[:checkout_end] + valid[checkout_start:checkout_end] + valid[checkout_end:])
+            with self.assertRaisesRegex(AssertionError, "multiple Skill checkouts"):
+                self._assert_checkouts(path, {("syp-365-runner-proof.yml", "proof")})
+
+    # Scenario: Given removal of the named policy, When scanning the actual workflow, Then fail again.
+    # Purpose: A mutation counterexample proves that the B1 rule, rather than suppressed enumeration, makes UnitT02 green.
+    def test_UnitT23_removing_proof_policy_restores_original_red(self):
+        with patch.dict(self._assert_workflow.__globals__, PROOF_CHECKOUT=("not-the-proof.yml", "proof")):
+            with self.assertRaises(AssertionError):
+                self._assert_workflow("syp-365-runner-proof.yml", self._proof_fixture())
+
+    # Scenario: Given quoted YAML keys, When they add an event or override the checkout, Then reject them.
+    # Purpose: Alternate key spelling cannot evade the exact manual trigger or validated ref policy.
+    def test_UnitT24_quoted_events_and_duplicate_bindings_cannot_evade_proof_policy(self):
+        valid = self._proof_fixture()
+        for content in [
+            valid.replace("  workflow_dispatch:", "  'schedule': []\n  workflow_dispatch:", 1),
+            valid.replace("          ref: ${{ inputs.skill_sha }}", "          ref: ${{ inputs.skill_sha }}\n          'ref': main", 1),
+            valid.replace("      EXPECTED_SKILL_SHA: ${{ inputs.skill_sha }}",
+                          "      EXPECTED_SKILL_SHA: ${{ inputs.skill_sha }}\n      'EXPECTED_SKILL_SHA': main", 1),
+        ]:
+            with self.subTest(content=content[:300]), self.assertRaises(AssertionError):
+                self._assert_workflow("syp-365-runner-proof.yml", content)
+
     def _assert_checkouts(self, directory, expected):
         found = []
         for workflow in _workflow_files(directory):
@@ -70,6 +261,9 @@ class SkillPinTests(unittest.TestCase):
                     self.assertEqual(repository, REPOSITORY)
                     self.assertEqual(ref, HISTORICAL_SMOKE_SHA)
                     self.assertEqual(_step_field(job, "SKILL_SHA"), HISTORICAL_SMOKE_SHA)
+                    continue
+                if (workflow_name, job_name) == PROOF_CHECKOUT:
+                    self._assert_proof_policy(content, job, steps, index, step)
                     continue
                 self.assertNotRegex(ref or "", r"\A[0-9a-fA-F]{40}\Z")
                 match = re.fullmatch(r"\$\{\{\s*steps\.([\w-]+)\.outputs\.sha\s*\}\}", ref or "")

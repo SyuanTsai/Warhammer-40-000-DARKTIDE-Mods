@@ -1,0 +1,160 @@
+name: SYP-365 runner proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full verified Source-Data commit SHA
+        required: true
+        type: string
+      skill_sha:
+        description: Full verified Skill commit SHA
+        required: true
+        type: string
+      item_id:
+        description: One published skill or blessing
+        required: true
+        type: string
+        default: darktide:blessing:weapon_trait_bespoke_arc_rifle_p1_power_bonus_on_continuous_fire
+
+permissions:
+  contents: read
+
+concurrency:
+  group: syp-365-runner-proof
+  cancel-in-progress: false
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      MODS_DIR: ${{ github.workspace }}/mods
+      SOURCE_DIR: ${{ github.workspace }}/source
+      SKILL_DIR: ${{ github.workspace }}/skill
+      PROOF_ROOT: ${{ runner.temp }}/syp365-proof
+      EXPECTED_MODS_SHA: ${{ github.sha }}
+      EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
+      EXPECTED_SKILL_SHA: ${{ inputs.skill_sha }}
+      ITEM_ID: ${{ inputs.item_id }}
+      PYTHONPATH: ${{ github.workspace }}/skill/packages/claude-runner
+    steps:
+      - name: Validate dispatch before executing checked-out code
+        run: |
+          python - <<'PY'
+          import os, re
+          for name in ('EXPECTED_MODS_SHA', 'EXPECTED_SOURCE_SHA', 'EXPECTED_SKILL_SHA'):
+              if not re.fullmatch(r'[0-9a-f]{40}', os.environ[name]):
+                  raise SystemExit('Invalid full SHA')
+          if not re.fullmatch(r'darktide:(skill|blessing):[a-z0-9_.:-]+', os.environ['ITEM_ID']):
+              raise SystemExit('Invalid item ID')
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: mods
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: SyuanTsai/DarkTide-Source-Data
+          ref: ${{ inputs.source_sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: SyuanTsai/Skill-Darktide-Translate
+          ref: ${{ inputs.skill_sha }}
+          path: skill
+          persist-credentials: false
+      - name: Record initial checkout boundary
+        run: python -B "$MODS_DIR/scripts/syp365_proof_audit.py" snapshot initial
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check fixed sources and install locked runner dependencies
+        run: |
+          python -B "$MODS_DIR/scripts/syp365_proof_audit.py" source-guard
+          python -m pip install -r "$SKILL_DIR/packages/claude-runner/requirements.lock"
+      - name: Record dependencies boundary
+        if: always()
+        run: python -B "$MODS_DIR/scripts/syp365_proof_audit.py" snapshot dependencies
+      - name: Run offline preflight with the fixed Skill
+        id: offline
+        env:
+          SYP365_SKILL_DIR: ${{ env.SKILL_DIR }}
+        working-directory: source
+        run: |
+          test -f "$SYP365_SKILL_DIR/packages/claude-runner/claude_runner/client.py"
+          python -B "$MODS_DIR/scripts/syp365_proof_audit.py" source-guard
+          set +e
+          node --test --test-reporter=tap tests/pipeline/ai-describe.*.test.mjs > "$PROOF_ROOT/offline.tap" 2> "$PROOF_ROOT/offline.stderr"
+          code=$?
+          printf '%s\n' "$code" > "$PROOF_ROOT/offline.exit"
+          set -e
+          python -B "$MODS_DIR/scripts/syp365_proof_audit.py" offline-check
+      - name: Record offline boundary
+        if: always()
+        run: python -B "$MODS_DIR/scripts/syp365_proof_audit.py" snapshot offline
+      - name: Run no-secret failure drill
+        id: drill
+        env:
+          SYP365_SKILL_DIR: ${{ env.SKILL_DIR }}
+        working-directory: source
+        run: |
+          test -f "$SYP365_SKILL_DIR/packages/claude-runner/claude_runner/client.py"
+          python -B "$MODS_DIR/scripts/syp365_proof_audit.py" source-guard
+          set +e
+          node pipeline/ai-describe/prove.mjs --failure-drill --id "$ITEM_ID" --out "$PROOF_ROOT/drill"
+          code=$?
+          printf '%s\n' "$code" > "$PROOF_ROOT/drill.exit"
+          exit "$code"
+      - name: Record drill boundary
+        if: always()
+        run: python -B "$MODS_DIR/scripts/syp365_proof_audit.py" snapshot drill
+      - name: Gate drill summary before secret injection
+        id: drill_gate
+        run: python -B "$MODS_DIR/scripts/syp365_proof_audit.py" drill-gate
+      - name: One formal model call
+        id: formal
+        if: steps.drill_gate.outcome == 'success'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        working-directory: source
+        run: |
+          python -B "$MODS_DIR/scripts/syp365_proof_audit.py" source-guard
+          set +e
+          node pipeline/ai-describe/prove.mjs --id "$ITEM_ID" --out "$PROOF_ROOT/success" --skill-dir "$SKILL_DIR" --translation "$MODS_DIR/Referneces/Translation.md" --translation-commit "$EXPECTED_MODS_SHA" --transport anthropic --model claude-sonnet-5-5 --max-tokens 8192 --timeout 300
+          code=$?
+          printf '%s\n' "$code" > "$PROOF_ROOT/formal.exit"
+          exit "$code"
+      - name: Record formal boundary including failure or skip
+        if: always()
+        run: python -B "$MODS_DIR/scripts/syp365_proof_audit.py" snapshot formal
+      - name: Independent audit, whitelist staging and post-audit boundary
+        id: audit
+        if: always()
+        env:
+          FORMAL_OUTCOME: ${{ steps.formal.outcome }}
+          DRILL_OUTCOME: ${{ steps.drill.outcome }}
+        run: |
+          # Keep the audit running to preserve diagnostic artifacts after a failed snapshot.
+          snapshot_exit=0
+          python -B "$MODS_DIR/scripts/syp365_proof_audit.py" snapshot audit || snapshot_exit=$?
+          # audit records a fresh post-audit boundary after staging, outside all checkouts.
+          PRE_AUDIT_SNAPSHOT_EXIT="$snapshot_exit" python -B "$MODS_DIR/scripts/syp365_proof_audit.py" audit
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.audit.outputs.upload_ready == 'true' && (steps.audit.outcome == 'success' || steps.audit.outputs.audit_status == 'failed')
+        with:
+          name: syp-365-runner-proof-${{ github.run_id }}
+          path: ${{ steps.audit.outputs.staging_path }}
+          if-no-files-found: error
+          retention-days: 14
