@@ -543,7 +543,7 @@ return {
     loc_loading_mission = { en = TextUtils.localize_to_upper("loc_eor_card_base_xp") },
     loc_loading_difficulty = { en = TextUtils.localize_to_upper("loc_group_finder_category_option_difficulty") .. ":" },
     loc_loading_circumstances = { en = TextUtils.localize_to_upper("loc_eor_card_circumstance_xp") },
-    loc_loading_none = { en = Localize("loc_setting_notification_type_none") },
+    loc_loading_none = { en = Localize("loc_setting_com_wheel_tap_none") },
     loc_loading_unknown = { en = Localize("loc_redacted_generic") },
 
     end_view_scoreboard_position = { en = Localize("loc_hud_presence_end_of_round") .. ": " .. Localize("loc_setting_com_wheel_tap_ping") },

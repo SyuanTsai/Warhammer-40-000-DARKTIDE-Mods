@@ -54,30 +54,10 @@ local function get_widget(uptime_view, scene_graph_id, width, height, segments, 
         return uptime_view:_create_widget(widget_name, widget_def)
     end
 
-    local frame_padding_x = 24
-    local frame_padding_y = 15
-    local frame_width = width + frame_padding_x * 2
-    local frame_height = height + frame_padding_y * 2
-    local frame_offset = {
-        -frame_padding_x + 12,
-        -frame_padding_y,
-        3,
-    }
-
+    -- Match the native ViewElementGrid divider material sizes and offsets.
+    local divider_height = 36
+    local timeline_x = 12
     local template = {
-        {
-            pass_type = "texture",
-            style_id = "timeline_frame_back",
-            value = "content/ui/materials/bars/heavy/frame_back",
-            style = {
-                size = {
-                    frame_width,
-                    frame_height,
-                },
-                offset = frame_offset,
-                color = Color.white(255, true),
-            },
-        },
         {
             pass_type = "rect",
             style_id = "timeline_background",
@@ -88,7 +68,7 @@ local function get_widget(uptime_view, scene_graph_id, width, height, segments, 
                     height,
                 },
                 offset = {
-                    12,
+                    timeline_x,
                     0,
                     6,
                 },
@@ -102,8 +82,8 @@ local function get_widget(uptime_view, scene_graph_id, width, height, segments, 
             local segment_end = tonumber(segment and segment.end_time) or segment_start
 
             -- Some files have combat segments past the mission end. Root cause unknown.
-            local start = math.min(segment_start, mission_length)
-            local endtime = math.min(segment_end, mission_length)
+            local start = math.clamp(segment_start, 0, mission_length)
+            local endtime = math.clamp(segment_end, 0, mission_length)
             local duration = math.max(endtime - start, 0)
             local segment_width = (duration / mission_length) * width
             local offset = (start / mission_length) * width
@@ -117,7 +97,7 @@ local function get_widget(uptime_view, scene_graph_id, width, height, segments, 
                             height,
                         },
                         offset = {
-                            offset + 12,
+                            offset + timeline_x,
                             0,
                             7,
                         },
@@ -133,20 +113,27 @@ local function get_widget(uptime_view, scene_graph_id, width, height, segments, 
         end
     end
 
+    -- The vanilla upper divider starts 13px above the background; the
+    -- lower divider ends 16px below it. Keep the same material scaling.
     template[#template + 1] = {
         pass_type = "texture",
-        style_id = "timeline_frame_top",
-        value = "content/ui/materials/bars/heavy/frame_top",
+        style_id = "grid_divider_top",
+        value = "content/ui/materials/dividers/horizontal_frame_big_upper",
         style = {
-            size = {
-                frame_width,
-                frame_height,
-            },
-            offset = {
-                -frame_padding_x + 12,
-                -frame_padding_y,
-                4,
-            },
+            size = { width, divider_height },
+            offset = { timeline_x, -13, 8 },
+            scale_to_material = true,
+            color = Color.white(255, true),
+        },
+    }
+    template[#template + 1] = {
+        pass_type = "texture",
+        style_id = "grid_divider_bottom",
+        value = "content/ui/materials/dividers/horizontal_frame_big_lower",
+        style = {
+            size = { width, divider_height },
+            offset = { timeline_x, height + 16 - divider_height, 8 },
+            scale_to_material = true,
             color = Color.white(255, true),
         },
     }

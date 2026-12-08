@@ -35,7 +35,7 @@ function get_mission_overview(uptime_view, mission, width)
         20,
         mission.combats_segments,
         mission.time)
-    timeline.offset = { 0, 40 }
+    timeline.offset = { 0, 50 }
 
     return { widget, timeline }
 end

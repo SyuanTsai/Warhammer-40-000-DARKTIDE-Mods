@@ -381,7 +381,7 @@ local function get_weapon_row(uptime_view, weapon_name, weapon_entry, index)
     local widget = uptime_view:_create_widget("weapon_row_" .. weapon_name, widget_def)
     local weapon_combat_uptime = mod.ui.format_seconds(weapon_entry.uptime_combat)
     local weapon_combat_uptime_percentage = string.format("%.1f", weapon_entry.uptime_combat_percentage) .. "%"
-    widget.content.text = weapon_name .. " - " .. weapon_combat_uptime .. " (" .. weapon_combat_uptime_percentage .. ")"
+    widget.content.text = mod.items.get_recorded_name(weapon_name) .. " - " .. weapon_combat_uptime .. " (" .. weapon_combat_uptime_percentage .. ")"
     local top_offset = ((index) * ROW_HEIGHT)
     widget.offset[2] = top_offset
 

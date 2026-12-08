@@ -164,8 +164,8 @@ local function create_loadout_talents_row(view, id, icons, width)
                     offset = icon_offset,
                     color = Color.white(255, true),
                     material_values = {
-                        frame = "content/ui/textures/frames/talents/" .. meta.frame,
-                        icon_mask = "content/ui/textures/frames/talents/" .. meta.mask,
+                        frame = "content/ui/textures/frames/talents/nodes/" .. meta.frame,
+                        icon_mask = "content/ui/textures/frames/talents/nodes/" .. meta.mask,
                         icon = icon_texture,
                         gradient_map = gradient_map,
                         intensity = 0,
