@@ -925,7 +925,7 @@ local _color_label_texts = {
         ja = "大群の敵の色",
         ko = "무리 적 색상",
         ["zh-cn"] = "敌群颜色",
-        ["zh-tw"] = "敵群顏色",
+        ["zh-tw"] = "群怪敵人顏色",
     },
 }
 
@@ -1026,7 +1026,7 @@ local _color_tooltip_texts = {
         ja = "このマーカーの周囲に描かれるフレームの ARGB 色を設定します。不透明度はアルファチャンネルです。",
         ko = "이 마커 주위에 그려지는 프레임의 ARGB 색상을 설정합니다. 불투명도는 알파 채널입니다.",
         ["zh-cn"] = "设置此标记周围边框的 ARGB 颜色。不透明度是 Alpha 通道。",
-        ["zh-tw"] = "設定此標記周圍邊框的 ARGB 顏色。不透明度是 Alpha 通道。",
+        ["zh-tw"] = "設定此標記周圍邊框的 ARGB 顏色，Alpha 通道控制不透明度。",
     },
     marker_plate = {
         en = "Sets the ARGB color of the plate drawn behind this marker's frame. Opacity is the alpha channel.",
@@ -1040,7 +1040,7 @@ local _color_tooltip_texts = {
         ja = "このマーカーのフレームの背後に描かれるプレートの ARGB 色を設定します。不透明度はアルファチャンネルです。",
         ko = "이 마커의 프레임 뒤에 그려지는 판의 ARGB 색상을 설정합니다. 불투명도는 알파 채널입니다.",
         ["zh-cn"] = "设置此标记边框后方底板的 ARGB 颜色。不透明度是 Alpha 通道。",
-        ["zh-tw"] = "設定此標記邊框後方底板的 ARGB 顏色。不透明度是 Alpha 通道。",
+        ["zh-tw"] = "設定此標記邊框後方底板的 ARGB 顏色，Alpha 通道控制不透明度。",
     },
     enemy_marker = {
         en = "Adjust the configured ARGB enemy marker color. Opacity is the alpha channel.",
@@ -1068,7 +1068,7 @@ local _color_tooltip_texts = {
         ja = "大群とボスを除くすべての敵マーカーの背景です。不透明度はアルファチャンネルです。",
         ko = "무리와 보스를 제외한 모든 적 마커의 배경입니다. 불투명도는 알파 채널입니다.",
         ["zh-cn"] = "除敌群和首领外所有敌人标记的背景。不透明度是 Alpha 通道。",
-        ["zh-tw"] = "除敵群與首領外所有敵人標記的背景。不透明度是 Alpha 通道。",
+        ["zh-tw"] = "除群怪與首領外所有敵人標記的背景。不透明度是 Alpha 通道。",
     },
     enemy_bracket = {
         en = "Brackets around enemy markers, except hordes and bosses, in the Marked icon display style. Enemies marked by an ability use the ability's color instead. Opacity is the alpha channel.",
@@ -1082,7 +1082,7 @@ local _color_tooltip_texts = {
         ja = "表示スタイル「マーク付きアイコン」で、大群とボスを除く敵マーカーの周りに表示されるブラケットです。アビリティでマーキングされた敵にはアビリティの色が使われます。不透明度はアルファチャンネルです。",
         ko = "표시 스타일이 “표식 아이콘”일 때 무리와 보스를 제외한 적 마커 주위에 표시되는 괄호입니다. 능력으로 표시된 적에는 능력 색상이 대신 사용됩니다. 불투명도는 알파 채널입니다.",
         ["zh-cn"] = "在“带标记的图标”显示样式下，除敌群和首领外敌人标记周围的括号。被技能标记的敌人改用技能的颜色。不透明度是 Alpha 通道。",
-        ["zh-tw"] = "在「帶標記圖示」顯示樣式下，除敵群與首領外敵人標記周圍的括號。被技能標記的敵人改用技能的顏色。不透明度是 Alpha 通道。",
+        ["zh-tw"] = "在「帶標記圖示」顯示樣式下，除群怪與首領外敵人標記周圍的括號。被技能標記的敵人改用技能的顏色。不透明度是 Alpha 通道。",
     },
     player_teammate_backplate = {
         en = "The disc behind every teammate marker while Teammate coherency is on. Player colors too dark to see on it are lightened. Opacity is the alpha channel.",
@@ -1938,7 +1938,7 @@ return {
         ja = "大群",
         ko = "무리",
         ["zh-cn"] = "敌群",
-        ["zh-tw"] = "敵群",
+        ["zh-tw"] = "群怪",
     },
     enemy_common_shooters_group = {
         en = "Common & shooters",
@@ -2737,7 +2737,7 @@ return {
         ja = "大群の高低差フェード",
         ko = "무리 높이 페이드",
         ["zh-cn"] = "敌群高度差淡化",
-        ["zh-tw"] = "敵群高度差淡化",
+        ["zh-tw"] = "群怪高度差淡化",
     },
     elevation_fade_enemy_common = {
         en = "Fade common enemy markers by height",
@@ -3245,7 +3245,7 @@ return {
         ja = "大群の垂直矢印を表示",
         ko = "무리 수직 화살표 표시",
         ["zh-cn"] = "显示敌群垂直箭头",
-        ["zh-tw"] = "顯示敵群垂直箭頭",
+        ["zh-tw"] = "顯示群怪垂直箭頭",
     },
     show_enemy_common_vertical_arrows = {
         en = "Show common enemy vertical arrows",
@@ -3343,7 +3343,7 @@ return {
         ja = "大群の向きを表示",
         ko = "무리 방향 표시",
         ["zh-cn"] = "显示敌群朝向",
-        ["zh-tw"] = "顯示敵群朝向",
+        ["zh-tw"] = "顯示群怪朝向",
     },
     show_enemy_common_facing = {
         en = "Show common enemy facing direction",
@@ -3441,7 +3441,7 @@ return {
         ja = "大群の脅威表示",
         ko = "무리 위협 표시",
         ["zh-cn"] = "敌群威胁提示",
-        ["zh-tw"] = "敵群威脅提示",
+        ["zh-tw"] = "群怪威脅提示",
     },
     show_enemy_common_threat = {
         en = "Common enemy threat awareness",
@@ -3567,7 +3567,7 @@ return {
         ja = "大群の敵アイコンサイズ",
         ko = "무리 적 아이콘 크기",
         ["zh-cn"] = "敌群图标大小",
-        ["zh-tw"] = "敵群圖示大小",
+        ["zh-tw"] = "群怪敵人圖示大小",
     },
     enemy_misc_icon_scale = {
         en = "Misc enemy icon size",
@@ -4003,7 +4003,7 @@ return {
         ja = "戦闘用刺激剤",
         ko = "전투력 자극제",
         ["zh-cn"] = "作战兴奋剂 (红针)",
-        ["zh-tw"] = "作戰興奮劑",
+        ["zh-tw"] = "戰鬥興奮劑",
     },
     show_pocketable_syringe_speed = {
         en = "Celerity Stimm",
@@ -4258,7 +4258,7 @@ return {
         ja = "魔術書",
         ko = "그리모어",
         ["zh-cn"] = "魔法书",
-        ["zh-tw"] = "魔導書",
+        ["zh-tw"] = "法術書",
     },
     show_pocketable_scripture = {
         en = "Scriptures",
@@ -4638,7 +4638,7 @@ return {
         ja = "デッドサイダーの聖域",
         ko = "데드사이드 거주민 안식처",
         ["zh-cn"] = "死区客避难所",
-        ["zh-tw"] = "死區客避難所",
+        ["zh-tw"] = "死區避難所",
     },
     show_expedition_loot_converter = {
         en = "Data Harvesters",
@@ -5159,7 +5159,7 @@ return {
         ja = "バケモノ",
         ko = "흉물",
         ["zh-cn"] = "怪物",
-        ["zh-tw"] = "畸形怪獸",
+        ["zh-tw"] = "巨獸",
     },
     show_captains = {
         en = "Captains",
@@ -5376,7 +5376,7 @@ return {
         ja = "汚れた頭骨",
         ko = "타락한 두개골",
         ["zh-cn"] = "腐化颅骨",
-        ["zh-tw"] = "腐敗顱骨",
+        ["zh-tw"] = "腐化顱骨",
     },
     show_dark_rites_totem = {
         en = "Dark Rites Totems",
@@ -5460,7 +5460,7 @@ return {
         ja = "盗まれた食糧",
         ko = "도난 군량",
         ["zh-cn"] = "失窃口粮",
-        ["zh-tw"] = "失竊乾糧",
+        ["zh-tw"] = "失竊口糧",
     },
     icon_size_percent = {
         en = "Icon size (%%)",
@@ -5642,7 +5642,7 @@ return {
         ja = "練習マーカーを通常のレーダーには出さず、任務全体が収まるオーバービューでのみ表示します。",
         ko = "연습 마커를 일반 레이더에는 표시하지 않고, 임무 전체가 들어가는 오버뷰에서만 표시합니다.",
         ["zh-cn"] = "让练习标记不出现在普通雷达上，只在能容纳整个任务的总览模式中显示。",
-        ["zh-tw"] = "讓練習標記不出現在普通雷達上，只在能容納整個任務的總覽模式中顯示。",
+        ["zh-tw"] = "讓練習標記不出現在普通雷達上，只在能容納整個任務的概覽模式中顯示。",
     },
     respawn_icon_scale_tooltip = {
         en = "Adjust the icon size for respawn awareness markers as a percentage.",
@@ -5698,7 +5698,7 @@ return {
         ja = "分岐点で任務が残す道を、SafeRoute モッドの SAFE ROUTE マーカーから取得して表示します。SafeRoute のガイドドットは表示されません。SafeRoute がインストールされ有効になっている必要があります。",
         ko = "갈림길에서 임무가 유지하는 길을 SafeRoute 모드의 SAFE ROUTE 마커에서 가져와 표시합니다. SafeRoute의 안내 점은 표시되지 않습니다. SafeRoute가 설치되어 활성화되어 있어야 합니다.",
         ["zh-cn"] = "显示任务在岔路口保留的道路，取自 SafeRoute 模组的 SAFE ROUTE 标记。不显示 SafeRoute 的引导点。需要安装并启用 SafeRoute。",
-        ["zh-tw"] = "顯示任務在岔路口保留的道路，取自 SafeRoute 模組的 SAFE ROUTE 標記。不顯示 SafeRoute 的引導點。需要安裝並啟用 SafeRoute。",
+        ["zh-tw"] = "顯示岔路口中本次任務可通行的道路，與 SafeRoute 模組的 SAFE ROUTE 標記同步。不顯示 SafeRoute 的引導點。需要安裝並啟用 SafeRoute。",
     },
     show_saferoute_wrong_tooltip = {
         en = "Shows the roads the mission did not keep at a branching path, mirrored from the SafeRoute mod's WRONG WAY markers. Requires SafeRoute to be installed and active, with its \"Mark wrong roads\" setting on.",
@@ -5712,7 +5712,7 @@ return {
         ja = "分岐点で任務が残さなかった道を、SafeRoute モッドの WRONG WAY マーカーから取得して表示します。SafeRoute がインストールされ有効で、その \"Mark wrong roads\" 設定がオンになっている必要があります。",
         ko = "갈림길에서 임무가 유지하지 않은 길을 SafeRoute 모드의 WRONG WAY 마커에서 가져와 표시합니다. SafeRoute가 설치되어 활성화되어 있고 \"Mark wrong roads\" 설정이 켜져 있어야 합니다.",
         ["zh-cn"] = "显示任务在岔路口未保留的道路，取自 SafeRoute 模组的 WRONG WAY 标记。需要安装并启用 SafeRoute，且开启其 \"Mark wrong roads\" 设置。",
-        ["zh-tw"] = "顯示任務在岔路口未保留的道路，取自 SafeRoute 模組的 WRONG WAY 標記。需要安裝並啟用 SafeRoute，且開啟其 \"Mark wrong roads\" 設定。",
+        ["zh-tw"] = "顯示岔路口中本次任務未開放的道路，與 SafeRoute 模組的 WRONG WAY 標記同步。需要安裝並啟用 SafeRoute，且開啟其 \"Mark wrong roads\" 設定。",
     },
     saferoute_icon_scale_tooltip = {
         en = "Adjust the icon size for SafeRoute route markers as a percentage.",
@@ -5796,7 +5796,7 @@ return {
         ja = "バケモノ/キャプテン/双子のアイコンサイズ",
         ko = "흉물/캡틴/쌍둥이 아이콘 크기",
         ["zh-cn"] = "怪物/队长/双子图标大小",
-        ["zh-tw"] = "畸形怪獸/連長/雙子圖示大小",
+        ["zh-tw"] = "巨獸/連長/雙子圖示大小",
     },
     show_enemy_cultist_melee = _localized_game_text("loc_breed_display_name_cultist_melee"),
     show_enemy_renegade_melee = _localized_game_text("loc_breed_display_name_renegade_melee"),
@@ -5817,7 +5817,7 @@ return {
         ja = "大群の敵",
         ko = "무리 적",
         ["zh-cn"] = "敌群",
-        ["zh-tw"] = "敵群",
+        ["zh-tw"] = "群怪敵人",
     },
     horde_tooltip = _enemy_examples_tooltip({ "loc_breed_display_name_chaos_newly_infected", "loc_chaos_armored_infected_breed_name", "loc_breed_display_name_chaos_poxwalker", "loc_breed_display_name_chaos_lesser_mutated_poxwalker", "loc_breed_display_name_chaos_mutated_poxwalker" }),
     show_enemy_renegade_grenadier = _localized_game_text("loc_breed_display_name_renegade_grenadier"),
@@ -6400,7 +6400,7 @@ return {
         ja = "レベルの地形が対象への視線を遮っている間、近くのハイライトマーカーと輪郭線を暗くする代わりに非表示にします。",
         ko = "레벨 지형이 대상의 시야를 가리는 동안 근처 강조 표시 마커와 윤곽선을 어둡게 하는 대신 숨깁니다.",
         ["zh-cn"] = "当关卡几何体挡住目标视线时，隐藏附近的高亮标记和轮廓，而不是将其变暗。",
-        ["zh-tw"] = "當關卡幾何結構擋住目標視線時，隱藏附近的醒目標示標記與輪廓，而不是將其變暗。",
+        ["zh-tw"] = "當關卡地形擋住目標視線時，隱藏附近的醒目標示標記與輪廓，而不是將其變暗。",
     },
     radar_anchor_tooltip = {
         en = "Choose which screen corner the radar position is anchored to.",
@@ -6666,7 +6666,7 @@ return {
         ja = "戦闘用刺激剤をレーダーに表示します。",
         ko = "전투력 자극제를 레이더에 표시합니다.",
         ["zh-cn"] = "在雷达上显示作战兴奋剂。",
-        ["zh-tw"] = "在雷達上顯示作戰興奮劑。",
+        ["zh-tw"] = "在雷達上顯示戰鬥興奮劑。",
     },
     show_pocketable_syringe_speed_tooltip = {
         en = "Show Celerity Stimm on the radar.",
@@ -6932,7 +6932,7 @@ return {
         ja = "魔術書をレーダーに表示します。",
         ko = "그리모어를 레이더에 표시합니다.",
         ["zh-cn"] = "在雷达上显示魔法书。",
-        ["zh-tw"] = "在雷達上顯示魔導書。",
+        ["zh-tw"] = "在雷達上顯示法術書。",
     },
     show_pocketable_scripture_tooltip = {
         en = "Show Scriptures on the radar.",
@@ -7114,7 +7114,7 @@ return {
         ja = "レーダーにデッドサイダーの聖域を表示します。",
         ko = "레이더에 데드사이드 거주민 안식처를 표시합니다.",
         ["zh-cn"] = "在雷达上显示死区客避难所。",
-        ["zh-tw"] = "在雷達上顯示死區客避難所。",
+        ["zh-tw"] = "在雷達上顯示死區避難所。",
     },
     show_expedition_objective_main_objective_tooltip = {
         en = "Show Main Objective on the radar.",
@@ -7604,7 +7604,7 @@ return {
         ja = "ハイライト距離内にある近くの設置済み弾薬クレート、メディカルクレート、スティムサプライもワールド上で強調表示します。",
         ko = "강조 표시 거리 내에 있는 근처의 설치된 탄약 상자, 약 상자, 자극제 공급도 월드에서 함께 강조 표시합니다.",
         ["zh-cn"] = "当附近已部署的弹药箱、医疗箱和兴奋剂补给进入高亮距离时，也会在场景中高亮显示它们。",
-        ["zh-tw"] = "當附近已部署的彈藥箱、醫療箱與興奮劑補給進入醒目標示範圍時，也會在場景中醒目標示它們。",
+        ["zh-tw"] = "當附近已部署的彈藥箱、醫療箱與興奮劑補給進入醒目標示距離內時，也會在場景中醒目標示它們。",
     },
     show_medicae_station_tooltip = {
         en = "Show Medicae Station on the radar.",
@@ -7856,7 +7856,7 @@ return {
         ja = "レーダーにモンストロシティを表示します。",
         ko = "레이더에 몬스트로시티를 표시합니다.",
         ["zh-cn"] = "在雷达上显示巨兽。",
-        ["zh-tw"] = "在雷達上顯示畸形怪獸。",
+        ["zh-tw"] = "在雷達上顯示巨獸。",
     },
     show_captains_tooltip = {
         en = "Show Captains on the radar.",
@@ -7898,7 +7898,7 @@ return {
         ja = "大群の敵マーカーのアイコンサイズを割合で調整します。",
         ko = "무리 적 마커의 아이콘 크기를 백분율로 조정합니다.",
         ["zh-cn"] = "以百分比调整敌群标记的图标大小。",
-        ["zh-tw"] = "以百分比調整敵群標記的圖示大小。",
+        ["zh-tw"] = "以百分比調整群怪敵人標記的圖示大小。",
     },
     enemy_common_icon_scale_tooltip = {
         en = "Adjust the icon size for common enemy markers as a percentage.",
@@ -8207,7 +8207,7 @@ return {
         ja = "レーダーに汚れた頭骨を表示します。",
         ko = "레이더에 타락한 두개골을 표시합니다.",
         ["zh-cn"] = "在雷达上显示腐化颅骨。",
-        ["zh-tw"] = "在雷達上顯示腐敗顱骨。",
+        ["zh-tw"] = "在雷達上顯示腐化顱骨。",
     },
     show_dark_rites_totem_tooltip = {
         en = "Show Dark Rites ritual totems on the radar.",
@@ -8291,7 +8291,7 @@ return {
         ja = "レーダーに盗まれた食糧を表示します。",
         ko = "레이더에 도난 군량을 표시합니다.",
         ["zh-cn"] = "在雷达上显示失窃口粮。",
-        ["zh-tw"] = "在雷達上顯示失竊乾糧。",
+        ["zh-tw"] = "在雷達上顯示失竊口糧。",
     },
     debug_icon_scale_tooltip = {
         en = "Adjust the icon size for debug markers as a percentage.",
