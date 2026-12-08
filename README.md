@@ -796,10 +796,10 @@
 
 ### [Radar](https://www.nexusmods.com/warhammer40kdarktide/mods/790)
     遠征模式的小地圖
-- MOD 網站最後更新日期：Last updated 25 October 2026, 08:56PM
-- MOD 版本：3.2.0
-- MOD 檔案名稱：Radar 790 3.2.0 2026-10-25T12-56Z 3OsdoOUgV
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 26 November 2026, 08:11PM
+- MOD 版本：4.0.0
+- MOD 檔案名稱：Radar 790 4.0.0 2026-11-26T12-11Z K6YR06D8S
+- 手動維護最後下載日期：2026-12-09
 
 ### [PlasmaBFG](https://www.nexusmods.com/warhammer40kdarktide/mods/834)
     電漿槍 優化
