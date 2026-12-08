@@ -329,13 +329,80 @@ class PayloadTests(unittest.TestCase):
         self.put("artifact/audit.json", dict(payload, status="passed", failedChecks=[], permissions="passed",
                  temporaryBoundary=True, expectedSha=expected, boundaries=boundaries,
                  offlineCases={case: "passed" for case in proof.RUNNER_CASES}, unitTestFixture=True,
-                 runId="12345", auditBoundary=dict(before="audit", after="post-audit", status="passed", dataUnchanged=True)))
+                 runId="12345", itemId=self.item_id, stagedFiles=sorted(payload["files"] + ["audit.json"]),
+                 auditBoundary=dict(before="audit", after="post-audit", status="passed", dataUnchanged=True)))
         return stage
 
     def recheck(self, stage, source=None, **overrides):
         metadata = dict(source_sha=self.source_sha, mods_sha="c" * 40, skill_sha="d" * 40, run_id="12345")
         metadata.update(overrides)
         return proof.recheck_artifact(stage, source or self.source, **metadata)
+
+    def scan_failure(self, directory):
+        original = proof.os.scandir
+        def scan(path):
+            if Path(path) == directory:
+                raise OSError("ordinary enumeration I/O failure")
+            return original(path)
+        return mock.patch.object(proof.os, "scandir", side_effect=scan)
+
+    # Scenario: Given healthy fixture data, When a normal child cannot be enumerated, Then propagate the I/O error.
+    # Purpose: Never compare a silently truncated data inventory as a complete snapshot.
+    def test_UnitT31_data_inventory_requires_complete_enumeration(self):
+        data = self.source / "data"
+        self.assertGreater(proof.file_inventory(data)["count"], 0)
+        with self.scan_failure(data / "1.13.4"):
+            with self.assertRaisesRegex(OSError, "ordinary enumeration"):
+                proof.file_inventory(data)
+
+    # Scenario: Given a valid owned manifest, When any child enumeration fails, Then emit no upload capability.
+    # Purpose: A matching partial listing cannot authorize staging publication.
+    def test_UnitT32_upload_requires_complete_enumeration(self):
+        artifact = self.make_artifact()
+        owned = proof.create_staging(artifact, artifact / "owned-staging", (self.source,))
+        stage = owned["path"]
+        paths = proof.whitelist("1.13.4", "blessings")
+        proof.stage_files(artifact, stage, paths + ["audit.json"], ownership=owned)
+        report = proof.read_json(stage / "audit.json")
+        report["stagedFiles"] = sorted(paths + ["audit.json"])
+        proof.write_json(stage / "audit.json", report)
+        proof.enable_upload(owned, paths)
+        child = stage / "ordinary-empty-child"
+        child.mkdir()
+        output = self.root / "upload-output.txt"
+        with mock.patch.dict(proof.os.environ, {"GITHUB_OUTPUT": str(output)}), self.scan_failure(child):
+            with self.assertRaisesRegex(OSError, "ordinary enumeration"):
+                proof.enable_upload(owned, paths)
+        self.assertFalse(output.exists())
+
+    # Scenario: Given a healthy 27-file download, When an ordinary child cannot be scanned, Then reject recheck.
+    # Purpose: Preserve full downloaded-file-set verification even when unreadable directories contain no visible files.
+    def test_UnitT33_recheck_requires_complete_enumeration(self):
+        stage = self.make_artifact()
+        self.assertEqual(self.recheck(stage)["baseline"]["count"], 67)
+        child = stage / "ordinary-empty-child"
+        child.mkdir()
+        with self.scan_failure(child):
+            with self.assertRaisesRegex(OSError, "ordinary enumeration"):
+                self.recheck(stage)
+
+    # Scenario: Given a valid downloaded fixture, When existing identity fields are absent or wrong, Then reject them.
+    # Purpose: Audit item/version/category must agree with the authenticated input and independently recomputed payload.
+    def test_UnitT34_recheck_authenticates_existing_audit_identity(self):
+        stage = self.make_artifact()
+        original = proof.read_json(stage / "audit.json")
+        self.assertEqual(self.recheck(stage)["category"], "blessings")
+        for field, wrong in (("itemId", "darktide:blessing:other"), ("version", "1.13.3"), ("category", "skills")):
+            for kind, value in (("missing", None), ("null", None), ("wrong-type", []), ("boolean", True), ("wrong-value", wrong)):
+                with self.subTest(field=field, kind=kind):
+                    changed = copy.deepcopy(original)
+                    if kind == "missing":
+                        del changed[field]
+                    else:
+                        changed[field] = value
+                    proof.write_json(stage / "audit.json", changed)
+                    with self.assertRaisesRegex(ValueError, "artifact audit identity"):
+                        self.recheck(stage)
 
     # Scenario: Given matching forged input/output hashes, When auditing, Then recompute from published bytes.
     # Purpose: Agreement across artifact fields cannot establish a trustworthy input hash.
@@ -345,6 +412,29 @@ class PayloadTests(unittest.TestCase):
                 self.change(f"{run}/{name}.json", lambda v: v.update(inputHash="0" * 64))
         with self.assertRaisesRegex(ValueError, "published inputHash"):
             proof.audit_payload(self.root, self.item_id, self.source)
+
+    # Scenario: Given all 27 actual files, When the recorded manifest is absent, malformed or incomplete, Then reject it.
+    # Purpose: Download recheck must authenticate the existing stagedFiles field, including duplicates and unexpected entries.
+    def test_UnitT36_recheck_authenticates_complete_recorded_manifest(self):
+        stage = self.make_artifact()
+        original = proof.read_json(stage / "audit.json")
+        paths = original["stagedFiles"]
+        for kind, value in (("missing", None), ("null", None), ("string", "audit.json"), ("mapping", {}),
+                            ("wrong-entry-type", paths[:-1] + [1]), ("duplicate", paths + [paths[0]]),
+                            ("duplicate-replaces-file", paths[:-1] + [paths[0]]), ("omitted", paths[:-1]),
+                            ("extra", paths + ["extra.json"]), ("empty", [])):
+            with self.subTest(kind=kind):
+                changed = copy.deepcopy(original)
+                if kind == "missing":
+                    del changed["stagedFiles"]
+                else:
+                    changed["stagedFiles"] = value
+                proof.write_json(stage / "audit.json", changed)
+                with self.assertRaisesRegex(ValueError, "artifact staged manifest"):
+                    self.recheck(stage)
+        original["stagedFiles"] = list(reversed(paths))
+        proof.write_json(stage / "audit.json", original)
+        self.assertEqual(self.recheck(stage)["baseline"]["count"], 67)
 
     # Scenario: Given coordinated changes in every artifact copy, When auditing, Then trust fixed data only.
     # Purpose: Bind both official languages, script values, code hashes and value-source locations.

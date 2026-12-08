@@ -273,7 +273,9 @@ def file_inventory(root, names=None):
     root = Path(root).resolve(strict=True)
     if names is None:
         names = []
-        for parent, directories, files in os.walk(root, followlinks=False):
+        def enumeration_error(error):
+            raise error
+        for parent, directories, files in os.walk(root, followlinks=False, onerror=enumeration_error):
             for name in directories:
                 path = Path(parent) / name
                 require(not path.is_symlink() and not path.is_junction(), "linked directory")
@@ -670,6 +672,9 @@ def recheck_artifact(stage, source, source_sha=None, *, run_id=None, mods_sha=No
     inventory = file_inventory(stage)
     require({row["path"] for row in inventory["files"]} == set(paths), "artifact file set")
     recorded = read_json(safe_file(stage, "audit.json"))
+    manifest = recorded.get("stagedFiles")
+    require(isinstance(manifest, list) and all(isinstance(path, str) for path in manifest)
+            and sorted(manifest) == [row["path"] for row in inventory["files"]], "artifact staged manifest")
     require(recorded["expectedSha"]["source"] == source_sha, "published Source SHA expectation")
     require(recorded["runId"] == run_id and recorded["expectedSha"] == metadata, "Actions metadata mismatch")
     require(recorded["status"] == "passed" and recorded["failedChecks"] == [], "artifact audit failed")
@@ -682,6 +687,9 @@ def recheck_artifact(stage, source, source_sha=None, *, run_id=None, mods_sha=No
             "artifact audit post boundary")
     first = boundaries[0]
     result = audit_payload(stage, input_value["id"], source, source_sha)
+    require(all(isinstance(recorded.get(key), str) and recorded[key] == value for key, value in
+                (("itemId", input_value["id"]), ("version", result["version"]), ("category", result["category"]))),
+            "artifact audit identity")
     require(first["data"] == file_inventory(Path(source) / "data"), "published data inventory")
     require(recorded["calls"] == result["calls"] and recorded["baseline"] == result["baseline"]
             and recorded["nonTarget"] == result["nonTarget"] and recorded["fidelity"] == result["fidelity"]
