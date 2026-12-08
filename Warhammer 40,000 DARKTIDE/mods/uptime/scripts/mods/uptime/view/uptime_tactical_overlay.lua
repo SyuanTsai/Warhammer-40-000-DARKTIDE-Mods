@@ -371,7 +371,7 @@ local function capture_team_loadouts_once(tactical_overlay)
     tactical_overlay._uptime_tactical_scoreboard_loadouts_captured = true
 end
 
-local function create_player_card_definition(card_index)
+local function create_player_card_definition(card_index, scenegraph_id, history_entry)
     local passes = {
         {
             pass_type = "rect",
@@ -494,8 +494,8 @@ local function create_player_card_definition(card_index)
                 offset = { x, talent_y, 30 },
                 color = Color.white(0, true),
                 material_values = {
-                    frame = "content/ui/textures/frames/talents/circular_frame",
-                    icon_mask = "content/ui/textures/frames/talents/circular_frame_mask",
+                    frame = "content/ui/textures/frames/talents/nodes/circular_frame",
+                    icon_mask = "content/ui/textures/frames/talents/nodes/circular_frame_mask",
                     icon = "",
                     gradient_map = "content/ui/textures/color_ramps/talent_default",
                     intensity = 0,
@@ -533,7 +533,40 @@ local function create_player_card_definition(card_index)
         }
     end
 
-    return UIWidget.create_definition(passes, "screen", nil, { CARD_WIDTH, CARD_HEIGHT })
+    if history_entry then
+        -- History uses the saved loadout, with the same hover affordances as
+        -- the original history scoreboard. Live cards need no hotspots.
+        local function add_hotspot(id, x, y, width, height)
+            passes[#passes + 1] = {
+                pass_type = "hotspot",
+                content_id = id,
+                style_id = id,
+                style = { size = { width, height }, offset = { x, y, 40 } },
+            }
+        end
+
+        local icons = history_entry.loadout_icons or {}
+        for i = 1, MAX_TALENT_ICONS do
+            local icon = icons[i]
+            if icon and icon.tooltip and type(icon.icon) == "string" and icon.icon ~= "" then
+                add_hotspot("history_talent_hotspot_" .. i,
+                    talent_start_x + (i - 1) * (TALENT_ICON_SIZE + TALENT_ICON_SPACING),
+                    talent_y, TALENT_ICON_SIZE, TALENT_ICON_SIZE)
+            end
+        end
+
+        local weapons = history_entry.loadout_weapons or {}
+        for i = 1, MAX_WEAPON_ICONS do
+            local weapon = weapons[i]
+            if weapon and type(weapon.icon) == "string" and string.sub(weapon.icon, 1, 21) == "content/ui/materials/" then
+                add_hotspot("history_weapon_hotspot_" .. i,
+                    weapon_start_x + (i - 1) * (WEAPON_WIDTH + WEAPON_SPACING),
+                    weapon_y, WEAPON_WIDTH, WEAPON_HEIGHT)
+            end
+        end
+    end
+
+    return UIWidget.create_definition(passes, scenegraph_id or "screen", nil, { CARD_WIDTH, CARD_HEIGHT })
 end
 
 local function create_player_card(card_index, x, y)
@@ -629,8 +662,8 @@ local function update_talent_icons(widget, icons)
                 style.color = Color.white(255, true)
                 material_values.icon = icon_data.icon
                 material_values.gradient_map = icon_data.gradient_map or "content/ui/textures/color_ramps/talent_default"
-                material_values.frame = "content/ui/textures/frames/talents/" .. metadata.frame
-                material_values.icon_mask = "content/ui/textures/frames/talents/" .. metadata.mask
+                material_values.frame = "content/ui/textures/frames/talents/nodes/" .. metadata.frame
+                material_values.icon_mask = "content/ui/textures/frames/talents/nodes/" .. metadata.mask
             else
                 style.color = Color.white(0, true)
 
@@ -685,7 +718,7 @@ local function update_expedition_currency_rows(widget, first_row_index, expediti
     end
 end
 
-local function update_card(widget, team_entry, expedition_snapshot, player_index)
+local function update_card(widget, team_entry, expedition_snapshot, player_index, historical)
     if not widget then
         return
     end
@@ -696,7 +729,7 @@ local function update_card(widget, team_entry, expedition_snapshot, player_index
         return
     end
 
-    local slot_color = get_slot_color(team_entry)
+    local slot_color = historical and Color.ui_grey_light(255, true) or get_slot_color(team_entry)
     local name = truncated_name(team_entry.name, 24)
     local archetype_icon = team_entry.archetype and archetype_font_icon and
         archetype_font_icon[team_entry.archetype]
@@ -739,6 +772,55 @@ local function update_card(widget, team_entry, expedition_snapshot, player_index
     update_weapon_icons(widget, team_entry.loadout_weapons)
 
     widget.dirty = true
+end
+
+-- Build static cards from the selected history entry. Never consult the
+-- current roster, live damage tracker or current expedition currency.
+function mod.create_history_scoreboard_cards(view, damage, scenegraph_id)
+    local cards = {}
+    local team = damage.team or {}
+    local grid_width = CARD_WIDTH * 2 + GRID_GAP_X
+    local grid_height = CARD_HEIGHT * 2 + GRID_GAP_Y
+
+    for i = 1, MAX_PLAYER_CARDS do
+        local entry = team[i]
+        local definition = create_player_card_definition(i, scenegraph_id, entry)
+        local widget = view:_create_widget("uptime_history_scoreboard_card_" .. i, definition)
+        widget.offset = {
+            ((i - 1) % 2) * (CARD_WIDTH + GRID_GAP_X),
+            math.floor((i - 1) / 2) * (CARD_HEIGHT + GRID_GAP_Y),
+            20,
+        }
+        update_card(widget, entry, nil, i, true)
+
+        local tooltips, hotspot_ids = {}, {}
+        if entry then
+            local icons = entry.loadout_icons or {}
+            for j = 1, MAX_TALENT_ICONS do
+                local id = "history_talent_hotspot_" .. j
+                if widget.content[id] then
+                    hotspot_ids[#hotspot_ids + 1] = id
+                    tooltips[#tooltips + 1] = icons[j].tooltip
+                end
+            end
+            local weapons = entry.loadout_weapons or {}
+            for j = 1, MAX_WEAPON_ICONS do
+                local id = "history_weapon_hotspot_" .. j
+                if widget.content[id] then
+                    hotspot_ids[#hotspot_ids + 1] = id
+                    tooltips[#tooltips + 1] = {
+                        title = weapons[j].display_name or "Weapon",
+                        description = weapons[j].description or "",
+                    }
+                end
+            end
+        end
+        widget.loadout_hotspot_ids = hotspot_ids
+        widget.loadout_tooltips = tooltips
+        cards[#cards + 1] = widget
+    end
+
+    return cards, grid_width, grid_height
 end
 
 local function refresh_overlay_panel(view, is_end_view)
@@ -893,7 +975,7 @@ local UIRenderer = mod:original_require("scripts/managers/ui/ui_renderer")
 -- The intro has its own dimensions, so enlarging these icons does not change
 -- the in-mission tactical overlay or the scoreboard view.
 local INTRO_CARD_HEIGHT = 280
-local INTRO_MISSION_HEIGHT = 108
+local INTRO_MISSION_HEIGHT = 138
 local INTRO_GRID_GAP_Y = 20
 local INTRO_GRID_WIDTH = CARD_WIDTH * 2 + GRID_GAP_X
 local INTRO_GRID_HEIGHT = INTRO_MISSION_HEIGHT + INTRO_GRID_GAP_Y + INTRO_CARD_HEIGHT * 2 + INTRO_GRID_GAP_Y
@@ -981,8 +1063,8 @@ local function create_intro_player_definition()
                 offset = { x, INTRO_TALENT_Y, 30 },
                 color = Color.white(0, true),
                 material_values = {
-                    frame = "content/ui/textures/frames/talents/circular_frame",
-                    icon_mask = "content/ui/textures/frames/talents/circular_frame_mask",
+                    frame = "content/ui/textures/frames/talents/nodes/circular_frame",
+                    icon_mask = "content/ui/textures/frames/talents/nodes/circular_frame_mask",
                     icon = "",
                     gradient_map = "content/ui/textures/color_ramps/talent_default",
                     intensity = 0, saturation = 1,
@@ -1074,18 +1156,19 @@ local function create_intro_mission_definition()
     local fields = {
         { id = "mission", label = "loc_loading_mission", y = 9, font_size = 22 },
         { id = "difficulty", label = "loc_loading_difficulty", y = 46, font_size = 18 },
-        { id = "circumstances", label = "loc_loading_circumstances", y = 76, font_size = 17 },
+        { id = "circumstances", label = "loc_loading_circumstances", y = 76, font_size = 17, height = 60 },
     }
 
     for i = 1, #fields do
         local field = fields[i]
+        local field_height = field.height or 30
         passes[#passes + 1] = {
             pass_type = "text", value_id = field.id .. "_label",
             style_id = field.id .. "_label", value = mod:localize(field.label),
             style = {
                 font_type = "machine_medium", font_size = 14,
                 text_color = Color.terminal_text_header(255, true),
-                offset = { 16, field.y, 30 }, size = { 148, 30 },
+                offset = { 16, field.y, 30 }, size = { 148, field_height },
                 text_horizontal_alignment = "left", text_vertical_alignment = "center",
             },
         }
@@ -1095,7 +1178,7 @@ local function create_intro_mission_definition()
             style = {
                 font_type = "proxima_nova_bold", font_size = field.font_size,
                 text_color = Color.ui_grey_light(255, true),
-                offset = { 162, field.y, 30 }, size = { INTRO_GRID_WIDTH - 182, 30 },
+                offset = { 162, field.y, 30 }, size = { INTRO_GRID_WIDTH - 182, field_height },
                 text_horizontal_alignment = "left", text_vertical_alignment = "center", drop_shadow = true,
             },
         }

@@ -3,8 +3,13 @@ local mod = get_mod("uptime"); if not mod then return end
 
 local Archetypes = mod:original_require("scripts/settings/archetype/archetypes")
 
-local FRAME_PATH = "content/ui/textures/frames/talents/"
+local FRAME_PATH = "content/ui/textures/frames/talents/nodes/"
 local GRADIENT_PATH = "content/ui/textures/color_ramps/talent_"
+
+-- Prefer a modern ammunition icon over the legacy Survivalist passive texture.
+local proc_icon_overrides = {
+    veteran_survivalist_passive = "content/ui/textures/icons/talents/veteran/veteran_ammo_increase",
+}
 
 local PROC_ICON_SIZE = 49
 local PROC_ICON_SIZE_LEGACY = 38
@@ -61,7 +66,10 @@ function mod.get_proc_talent_icon_data(archetype, talent_id, definition, node_na
     end
 
     local style = node_styles[node and node.type] or node_styles.default
-    local icon = node and node.icon or saved_icon or (definition and definition.icon)
+    local icon = proc_icon_overrides[talent_id]
+        or (node and node.icon)
+        or saved_icon
+        or (definition and definition.icon)
     local gradient = node and (GRADIENT_PATH .. style[2]) or saved_gradient
         or (definition and (definition.gradient or definition.gradient_map)) or (GRADIENT_PATH .. style[2])
     return icon, gradient, FRAME_PATH .. style[1], FRAME_PATH .. style[1] .. "_mask",

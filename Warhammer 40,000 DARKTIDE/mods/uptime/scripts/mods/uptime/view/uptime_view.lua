@@ -21,8 +21,8 @@ local DETAIL_VIEW_MATERIALS = {
     "content/ui/materials/frames/dropshadow_heavy",
     "content/ui/materials/frames/inner_shadow_medium",
     "content/ui/materials/backgrounds/terminal_basic",
-    "content/ui/materials/bars/heavy/frame_back",
-    "content/ui/materials/bars/heavy/frame_top",
+    "content/ui/materials/dividers/horizontal_frame_big_upper",
+    "content/ui/materials/dividers/horizontal_frame_big_lower",
     "content/ui/materials/icons/buffs/hud/buff_container_with_background",
     "content/ui/materials/frames/talents/talent_icon_container",
     "content/ui/materials/base/ui_gradient_color_base",
@@ -34,6 +34,10 @@ local DETAIL_VIEW_MATERIALS = {
 }
 
 local show_mission_overview = true
+local VIEW_COMBINED = 1
+local VIEW_UPTIME = 2
+local VIEW_SCOREBOARD = 3
+local HISTORY_CARD_SCENE = "history_scoreboard_cards"
 
 local function scoreboard_tracking_enabled()
     if type(mod.scoreboard_tracking_enabled) ~= "function" then
@@ -61,6 +65,8 @@ function UptimeView:init(settings, context)
     self._row_extra_widgets_by_row = {}
     self._scoreboard_widgets = {}
     self._scoreboard_alignment_widgets = {}
+    self._history_card_widgets = {}
+    self._history_view_mode = VIEW_COMBINED
 
     UptimeView.super.init(self, self._definitions, settings)
     self._pass_input = true
@@ -95,8 +101,29 @@ function UptimeView:on_enter()
     end
     self:create_rows(self.display_values.buffs, self.display_values.weapons)
 
+    self._uptime_panel_width = self:_scenegraph_size("container")
+    self._has_scoreboard = self.display_values.damage ~= nil and scoreboard_tracking_enabled()
+        and type(mod.create_history_scoreboard_cards) == "function"
+
+    local cycle_button = self._widgets_by_name.history_view_cycle
     if self.display_values.damage and scoreboard_tracking_enabled() then
         self:create_scoreboard_section(self.display_values.damage)
+    end
+    if self._has_scoreboard then
+        self:_create_history_scoreboard(self.display_values.damage)
+        local mode = mod.history_detail_mode or VIEW_COMBINED
+        self:_apply_history_view_mode(mode)
+        local hotspot = cycle_button.content.hotspot
+        local function queue_cycle()
+            -- The hotspot callback runs during UI drawing. Change the layout
+            -- on the next update, not in the middle of an active renderer pass.
+            self._history_cycle_requested = true
+        end
+        hotspot.pressed_callback = queue_cycle
+        hotspot.double_click_callback = queue_cycle
+    else
+        cycle_button.visible = false
+        self._widgets_by_name.scoreboard_scrollbar.visible = self._scoreboard_grid ~= nil
     end
 
     UptimeView.super.on_enter(self)
@@ -120,10 +147,11 @@ function UptimeView:create_scoreboard_section(damage)
     self:_set_scenegraph_size("container", new_width, current_height)
 
     -- Position the scoreboard section to the right of the main uptime rows
-    self:_set_scenegraph_position("scoreboard_grid_base", current_width, 175, 0)
+    local row_y = self._definitions.scenegraph_definition[self._definitions.row_grid_scene_graph_id].position[2]
+    self:_set_scenegraph_position("scoreboard_grid_base", current_width, row_y, 0)
 
-    -- Set height to match the visible row boundaries
-    local sb_height = current_height - 250
+    -- Preserve the existing 75px bottom margin as the mission section grows.
+    local sb_height = current_height - row_y - 75
     if sb_height < 400 then sb_height = 400 end
 
     self:_set_scenegraph_size("scoreboard_grid_base", sb_width, sb_height)
@@ -142,6 +170,126 @@ function UptimeView:create_scoreboard_section(damage)
     end
 
     self:_setup_scoreboard_grid()
+end
+
+function UptimeView:_create_history_scoreboard(damage)
+    local cards, width, height = mod.create_history_scoreboard_cards(self, damage, HISTORY_CARD_SCENE)
+    self._history_card_widgets = cards
+    self._history_cards_width = width
+    self:_set_scenegraph_size(HISTORY_CARD_SCENE, width, height)
+
+    -- Preserve the local player's damage-type breakdown from the list view.
+    -- It is separate from the seven team metrics in the tactical cards.
+    local local_player = damage.local_player
+    if local_player then
+        local fields = {
+            { "loc_damage_melee", local_player.melee_str },
+            { "loc_damage_ranged", local_player.ranged_str },
+            { "loc_damage_blitz", local_player.blitz_str },
+            { "loc_damage_dot", local_player.dot_str },
+            { "loc_damage_total", local_player.total_str },
+        }
+        local passes = {
+            { pass_type = "rect", style = { color = Color.black(150, true), offset = { 0, 0, 10 } } },
+            {
+                pass_type = "text", value = mod:localize("loc_scoreboard_local_player"),
+                style = {
+                    font_type = "machine_medium", font_size = 18,
+                    text_color = Color.ui_terminal(255, true),
+                    text_horizontal_alignment = "center", text_vertical_alignment = "center",
+                    size = { width, 20 }, offset = { 0, 0, 30 },
+                },
+            },
+        }
+        local cell_width = width / #fields
+        for i = 1, #fields do
+            local field = fields[i]
+            local x = (i - 1) * cell_width
+            passes[#passes + 1] = {
+                pass_type = "text", value = mod:localize(field[1]),
+                style = {
+                    font_type = "machine_medium", font_size = 16,
+                    text_color = Color.terminal_text_header(255, true),
+                    text_horizontal_alignment = "center", text_vertical_alignment = "center",
+                    size = { cell_width, 19 }, offset = { x, 20, 30 },
+                },
+            }
+            passes[#passes + 1] = {
+                pass_type = "text", value = field[2] or "0",
+                style = {
+                    font_type = "machine_medium", font_size = 16,
+                    text_color = i == #fields and Color.ui_orange_light(255, true) or Color.ui_grey_light(255, true),
+                    text_horizontal_alignment = "center", text_vertical_alignment = "center",
+                    size = { cell_width, 20 }, offset = { x, 39, 30 },
+                },
+            }
+        end
+        local definition = UIWidget.create_definition(passes, HISTORY_CARD_SCENE, nil, { width, 60 })
+        local widget = self:_create_widget("uptime_history_local_damage", definition)
+        widget.offset = { 0, height + 10, 20 }
+        cards[#cards + 1] = widget
+    end
+
+    for i = 1, #cards do
+        self._widgets[#self._widgets + 1] = cards[i]
+    end
+
+    -- Keep the panel and button stationary in all three modes. Widen only
+    -- if the configured uptime columns would otherwise leave too little room
+    -- for two full-size tactical cards.
+    local width_now = self:_scenegraph_size("container")
+    self._history_panel_width = math.max(width_now, width + 75)
+    self:_set_scenegraph_size("container", self._history_panel_width, nil)
+end
+
+local function clear_widget_hover(widgets)
+    for i = 1, #widgets do
+        local widget = widgets[i]
+        local content = widget.content
+        if content.hotspot then
+            content.hotspot.is_hover = false
+        end
+        local ids = widget.loadout_hotspot_ids or {}
+        for j = 1, #ids do
+            if content[ids[j]] then
+                content[ids[j]].is_hover = false
+            end
+        end
+    end
+end
+
+function UptimeView:_apply_history_view_mode(mode)
+    if not self._has_scoreboard then
+        return
+    end
+    if mode ~= VIEW_COMBINED and mode ~= VIEW_UPTIME and mode ~= VIEW_SCOREBOARD then
+        mode = VIEW_COMBINED
+    end
+
+    self._history_view_mode = mode
+    mod.history_detail_mode = mode
+    local show_rows = mode ~= VIEW_SCOREBOARD
+    local show_list = mode == VIEW_COMBINED
+    local show_cards = mode == VIEW_SCOREBOARD
+
+    self._widgets_by_name.scrollbar.visible = show_rows
+    self._widgets_by_name.scoreboard_scrollbar.visible = show_list
+    self._widgets_by_name.history_view_cycle.content.mode_index = tostring(mode) .. "/3"
+    self._widgets_by_name.tooltip.visible = false
+
+    local cards = self._history_card_widgets
+    for i = 1, #cards do
+        cards[i].visible = show_cards
+    end
+    clear_widget_hover(self._row_content_widgets)
+    clear_widget_hover(self._scoreboard_widgets)
+    clear_widget_hover(cards)
+
+    local width = self._history_panel_width
+    local row_x = show_list and 25 or 25 + (width - self._uptime_panel_width) * 0.5
+    self:_set_scenegraph_position(self._definitions.row_grid_scene_graph_id, row_x, nil, nil)
+    self:_set_scenegraph_position(self._definitions.mission_section_scene_graph_id, row_x, nil, nil)
+    self:_set_scenegraph_position(HISTORY_CARD_SCENE, (width - self._history_cards_width) * 0.5, nil, nil)
 end
 
 function UptimeView:on_exit(...)
@@ -191,6 +339,7 @@ function UptimeView:for_all_icons(func)
             local icon_data = loadout_icons[j]
             if icon_data then
                 func(icon_data.icon)
+                func(icon_data.gradient_map)
             end
         end
 
@@ -435,42 +584,49 @@ function UptimeView:_get_hovered_loadout_tooltip(widget)
 end
 
 function UptimeView:update(dt, t, input_service, ...)
-    local row_grid = self._row_content_grid
+    if self._history_cycle_requested then
+        self._history_cycle_requested = false
+        self:_apply_history_view_mode(self._history_view_mode % 3 + 1)
+    end
+
+    local mode = self._history_view_mode
+    local row_grid = mode ~= VIEW_SCOREBOARD and self._row_content_grid
+    local sb_grid = mode == VIEW_COMBINED and self._scoreboard_grid
     if row_grid then
         row_grid:update(dt, t, input_service)
     end
-
-    local sb_grid = self._scoreboard_grid
     if sb_grid then
         sb_grid:update(dt, t, input_service)
     end
 
     local show_tooltip = false
-    local row_widgets = self._row_content_widgets or {}
-    for i = 1, #row_widgets do
-        local widget = row_widgets[i]
-        if (not row_grid or row_grid:is_widget_visible(widget, renderer.row_height)) and (widget.content.hotspot or {}).is_hover and widget.buff and widget.buff.tooltip then
-            show_tooltip = true
-            self:setup_tooltip(widget.buff.tooltip, widget)
-        end
-    end
-
-    local sb_widgets = self._scoreboard_widgets or {}
-    for i = 1, #sb_widgets do
-        local widget = sb_widgets[i]
-
-        if widget and (not sb_grid or sb_grid:is_widget_visible(widget)) then
-            local tooltip, hotspot_offset = self:_get_hovered_loadout_tooltip(widget)
-
-            if tooltip then
+    if mode ~= VIEW_SCOREBOARD then
+        local row_widgets = self._row_content_widgets
+        for i = 1, #row_widgets do
+            local widget = row_widgets[i]
+            if (not row_grid or row_grid:is_widget_visible(widget, renderer.row_height)) and (widget.content.hotspot or {}).is_hover and widget.buff and widget.buff.tooltip then
                 show_tooltip = true
-                self:setup_tooltip(tooltip, widget, hotspot_offset)
+                self:setup_tooltip(widget.buff.tooltip, widget)
             end
         end
     end
 
-    local tooltip = self._widgets_by_name.tooltip
-    tooltip.visible = show_tooltip
+    local sb_widgets = mode == VIEW_SCOREBOARD and self._history_card_widgets
+        or mode == VIEW_COMBINED and self._scoreboard_widgets
+    if sb_widgets then
+        for i = 1, #sb_widgets do
+            local widget = sb_widgets[i]
+            if widget and (not sb_grid or sb_grid:is_widget_visible(widget)) then
+                local tooltip, hotspot_offset = self:_get_hovered_loadout_tooltip(widget)
+                if tooltip then
+                    show_tooltip = true
+                    self:setup_tooltip(tooltip, widget, hotspot_offset)
+                end
+            end
+        end
+    end
+
+    self._widgets_by_name.tooltip.visible = show_tooltip
     return UptimeView.super.update(self, dt, t, input_service, ...)
 end
 
@@ -487,8 +643,13 @@ function UptimeView:draw(dt, t, input_service, layer)
         self._uptime_resources_ready = true
     end
 
-    self:_draw_row_grid(dt, t, input_service)
-    self:_draw_scoreboard_grid(dt, t, input_service)
+    local mode = self._history_view_mode
+    if mode ~= VIEW_SCOREBOARD then
+        self:_draw_row_grid(dt, t, input_service)
+    end
+    if mode == VIEW_COMBINED then
+        self:_draw_scoreboard_grid(dt, t, input_service)
+    end
     return UptimeView.super.draw(self, dt, t, input_service, layer)
 end
 

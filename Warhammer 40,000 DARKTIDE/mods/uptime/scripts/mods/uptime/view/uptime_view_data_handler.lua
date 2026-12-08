@@ -567,7 +567,7 @@ function generate_display_values_for_weapons(mission, weapons, buffs)
             uptime_combat_percentage = uptime_combat_percentage,
             active_periods = active_periods,
             active_combat_periods = active_combat_periods,
-            tooltip = { title = (slot_data and slot_data.name) or slot_name, description = "" },
+            tooltip = { title = mod.items.get_recorded_name((slot_data and slot_data.name) or slot_name), description = "" },
             buffs = weapon_buffs
         }
     end
@@ -889,13 +889,13 @@ function generate_tooltip(buff)
     local talent = not innate_trait and (buff.talent_id and talent_lib.get_talent(buff.talent_id)
         or talent_lib.get_talent_for_buff(buff))
     if innate_trait then
-        title = item.name .. "\n" .. innate_trait.name
+        title = mod.items.get_recorded_name(item.name) .. "\n" .. innate_trait.name
         description = innate_trait.description or ""
     elseif talent then
         title = Localize(talent.display_name)
         description = TalentLayoutParser.talent_description(talent, 1, Color.ui_terminal(255, true))
     elseif item then
-        title = item.name
+        title = mod.items.get_recorded_name(item.name)
         description = ""
         if item.blessing then
             title = title .. "\n" .. item.blessing.name or ""

@@ -86,6 +86,12 @@ local dot_profiles = {
     toxin_variant_2 = true,
     toxin_variant_3 = true,
     horde_mode_self_propagating_toxin = true,
+    dauntless_holy_damage = true,
+    dauntless_whip_electrocution = true,
+    cryptic_discharge_shock_damage = true,
+    cryptic_discharge_weapon_shock = true,
+    cryptic_arc_shock_damage = true,
+    cryptic_arc_grenade_shock_damage = true,
 }
 
 local blitz_types = {
@@ -138,7 +144,11 @@ local blitz_profiles = {
     default_companion_servo_skull_lasgun_killshot = true,
     improved_companion_servo_skull_lasgun_killshot = true,
     companion_servo_skull_flamer = true,
-
+    holy_grenade_explosion = true,
+    holy_grenade_explosion_close = true,
+    dauntless_whip = true,
+    dauntless_whip_flay = true,
+    hordes_dauntless_banner_ogryn_instakill = true,
 }
 
 local melee_types = {
@@ -152,6 +162,8 @@ local melee_profiles = {
     powermaul_shield_block_special = true,
     powermaul_p3_arc_chain_lightning_link_damage = true,
     chain_lightning_killing_blow = true,
+    dauntless_holy_stun = true,
+    maul_2h_p1_m1_special_shout = true,
 }
 
 return {

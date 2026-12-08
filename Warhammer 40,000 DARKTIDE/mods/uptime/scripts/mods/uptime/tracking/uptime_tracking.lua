@@ -147,6 +147,9 @@ function mod.get_loading_mission_details()
     }
     local difficulty = get_mission_difficulty(params)
     local modifier = get_mission_modifier(params) or (context and context.circumstance_name)
+    if modifier == "default" or modifier == "" then
+        modifier = nil
+    end
     local mission_lib = mod.lib and mod.lib.missions
 
     return {

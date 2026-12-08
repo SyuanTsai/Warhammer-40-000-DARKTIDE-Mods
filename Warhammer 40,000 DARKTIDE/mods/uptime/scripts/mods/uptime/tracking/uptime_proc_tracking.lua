@@ -211,7 +211,7 @@ local function build_index(player)
             selected[id] = { tier = data.tier, target_slot = data.target_slot, node_name = data.node_name }
         end
     end
-    PlayerTalents.add_archetype_base_talents(archetype, selected)
+    PlayerTalents.add_archetype_base_talents(profile, selected)
 
     for id in pairs(selected) do
         local definition = definitions[id]

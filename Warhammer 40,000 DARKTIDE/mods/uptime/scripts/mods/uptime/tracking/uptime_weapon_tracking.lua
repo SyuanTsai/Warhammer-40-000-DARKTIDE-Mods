@@ -77,6 +77,10 @@ finalize_weapon_tracking = function(tracking_end_time)
 end
 
 get_name = function(self, slot_name)
+    if slot_name ~= "slot_primary" and slot_name ~= "slot_secondary" then
+        return nil
+    end
+
     local weapon = self._weapons and self._weapons[slot_name]
     local item = weapon and weapon.item
     if not item or not mod.items.is_weapon(item.item_type) then

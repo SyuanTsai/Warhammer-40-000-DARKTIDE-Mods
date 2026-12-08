@@ -435,6 +435,22 @@ get_actual_max = function(buff_instance, innate_trait)
         return buff_instance:max_stacks_cap() - 1
     end
 
+    -- Faith-based attack speed uses its own visual stack count and runtime cap.
+    if template.name == "dauntless_passive_attack_speed_based_on_faith" then
+        local template_data = buff_instance._template_data
+        local max_num_stacks = template_data and template_data.max_num_stacks
+        if max_num_stacks and max_num_stacks > 0 then
+            return max_num_stacks
+        end
+
+        -- Match the native start_func calculation if runtime data is unavailable.
+        local attack_speed_per_stack = template.attack_speed_per_stack
+        local max_attack_speed = template.max_attack_speed
+        if attack_speed_per_stack and attack_speed_per_stack > 0 and max_attack_speed then
+            return math.max(1, math.ceil(max_attack_speed / attack_speed_per_stack - 0.0001))
+        end
+    end
+
     local unique_max_stack = unique_max_stacks[buff_instance:title()]
     if unique_max_stack then
         return unique_max_stack

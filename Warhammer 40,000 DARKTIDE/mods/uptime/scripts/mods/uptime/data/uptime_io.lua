@@ -20,6 +20,18 @@ local max_history_entry_bytes = 3 * 1024 * 1024
 local metadata_file_suffix = ".meta"
 local skipped_oversized_files = {}
 
+local history_relative_path = "/Fatshark/Darktide/uptime_history/"
+local history_shell_path = '"%APPDATA%' .. history_relative_path:gsub("/", "\\"):gsub("\\+$", "") .. '"'
+local history_cache_version = 1
+local history_entries_cache = mod:get("uptime_history_entries")
+local history_cache_complete = type(history_entries_cache) == "table"
+    and mod:get("uptime_history_cache_version") == history_cache_version
+local attempted_save_cache_scan = false
+
+if type(history_entries_cache) ~= "table" then
+    history_entries_cache = nil
+end
+
 local function make_path(file_name)
     return mod:appdata_path() .. file_name
 end
@@ -36,33 +48,26 @@ local function legacy_history_compatibility_enabled()
     return mod.legacy_history_compatibility ~= false
 end
 
--- Check if a file or directory exists in this path
-local function exists(file)
-    local ok, err, code = mod.lib.os.rename(file, file)
-    if not ok then
-        if code == 13 then
-            -- Permission denied, but it exists
-            return true
-        end
-    end
-    return ok, err
-end
-
--- Check if a directory exists in this path
-local function isdir(path)
-    -- "/" works on both Unix and Windows
-    return exists(path .. "/")
-end
-
--- Check if file exists
+-- Check if a file exists; preserve the error code for callers that need it.
 local function file_exists(name)
-    local f = _io.open(name, "r")
-    if f ~= nil then
-        _io.close(f)
+    local file, err, code = _io.open(name, "r")
+    if file then
+        file:close()
         return true
-    else
-        return false
     end
+
+    return false, err, code
+end
+
+local function write_and_close(file, contents)
+    local written, write_err = file:write(contents)
+    local closed, close_err = file:close()
+
+    if not written or not closed then
+        return false, write_err or close_err
+    end
+
+    return true
 end
 
 local function file_size(path)
@@ -133,10 +138,7 @@ local function write_history_entry_metadata(entry, file_name, file_path)
         return false
     end
 
-    metadata_file:write(json.encode(create_history_entry_metadata(entry, file_name, file_path)))
-    metadata_file:close()
-
-    return true
+    return write_and_close(metadata_file, json.encode(create_history_entry_metadata(entry, file_name, file_path)))
 end
 
 local function load_history_entry_metadata(file_name)
@@ -164,20 +166,76 @@ local function load_history_entry_metadata(file_name)
     return metadata
 end
 
--- Get the path to the uptime history directory
+-- Get the path to the uptime history directory.
 mod.appdata_path = function(self)
-    local appdata = mod.lib.os.getenv('APPDATA')
-    return appdata .. "/Fatshark/Darktide/uptime_history/"
+    local appdata = mod.lib.os.getenv("APPDATA")
+    return appdata .. history_relative_path
 end
 
--- Create the uptime history directory if it doesn't exist
+-- Only called after opening a new history file fails with ENOENT.
 mod.create_uptime_history_directory = function(self)
-    local path = self:appdata_path()
-    if not isdir(path) then
-        mod.lib.os.execute('mkdir ' .. path)         -- ?
-        mod.lib.os.execute("mkdir '" .. path .. "'") -- ?
-        mod.lib.os.execute('mkdir "' .. path .. '"') -- Windows
+    return mod.lib.os.execute("mkdir " .. history_shell_path .. " 2>nul")
+end
+
+-- A cache is complete only after a successful directory scan. Do not trust
+-- older caches for retention: they may have been built from saves alone.
+local function normalize_history_cache(entries)
+    local result, seen = {}, {}
+    for _, name in pairs(entries or {}) do
+        if is_history_entry_file(name) and not seen[name] then
+            seen[name] = true
+            result[#result + 1] = name
+        end
     end
+    return result
+end
+
+mod.get_history_entries_cache = function(self)
+    return history_entries_cache
+end
+
+mod.set_history_entries_cache = function(self, entries)
+    history_entries_cache = normalize_history_cache(entries)
+    self:set("uptime_history_entries", history_entries_cache)
+end
+
+-- Run only for cache initialization, explicit refresh, or recovery. The
+-- success marker distinguishes an empty readable directory from a failed scan.
+local function scandir()
+    local marker = "__UPTIME_SCAN_OK__"
+    local command = "dir /b /a-d " .. history_shell_path .. " 2>nul && echo " .. marker
+        .. " || (dir /a " .. history_shell_path .. " >nul 2>&1 && echo " .. marker .. ")"
+    local pfile = _io.popen(command)
+    if not pfile then
+        return nil
+    end
+
+    local file_names = {}
+    local scanned = false
+    for line in pfile:lines() do
+        if line:match("^%s*(.-)%s*$") == marker then
+            scanned = true
+        elseif is_history_entry_file(line) then
+            file_names[#file_names + 1] = line
+        end
+    end
+    pfile:close()
+
+    return scanned and file_names or nil
+end
+
+local function refresh_history_cache()
+    local file_names = scandir()
+    if not file_names then
+        return false
+    end
+
+    mod:set_history_entries_cache(file_names)
+    if not history_cache_complete then
+        history_cache_complete = true
+        mod:set("uptime_history_cache_version", history_cache_version)
+    end
+    return true
 end
 
 -- Generate a file path for the current uptime history entry
@@ -191,24 +249,46 @@ mod.current_date = function(self)
 end
 
 mod.save_entry = function(self, entry)
-    self:create_uptime_history_directory()
-
     local path, file_name = self:create_uptime_history_entry_path()
-    local file = assert(_io.open(path, "w+"))
-
     local entry_json = json.encode(entry)
-    file:write(entry_json)
+    local file, err, code = _io.open(path, "w+")
 
-    file:close()
-    write_history_entry_metadata(entry, file_name, path)
+    if not file and code == 2 then
+        self:create_uptime_history_directory()
+        file, err = _io.open(path, "w+")
+    end
 
-    local cache = self:get_history_entries_cache()
+    if not file then
+        mod:warning("Failed to open Uptime history file: %s (%s)", path, tostring(err))
+        return false
+    end
+
+    local saved, write_err = write_and_close(file, entry_json)
+    if not saved then
+        mod:warning("Failed to write Uptime history file: %s (%s)", path, tostring(write_err))
+        return false
+    end
+
+    if not write_history_entry_metadata(entry, file_name, path) then
+        mod:warning("Failed to write Uptime history metadata: %s", file_name)
+    end
+
+    -- A new install may not have had a directory to scan at initialization.
+    -- Allow one recovery scan after a successful save, not one per mission.
+    if not history_cache_complete and not attempted_save_cache_scan then
+        attempted_save_cache_scan = true
+        refresh_history_cache()
+    end
+
+    local cache = self:get_history_entries_cache() or {}
     cache[#cache + 1] = file_name
     self:set_history_entries_cache(cache)
 
-    if mod.delete_old_entries then
-        self:enforce_history_limit(mod.number_of_save_files)
+    if mod.delete_old_entries and history_cache_complete then
+        self:enforce_history_limit(mod.number_of_save_files, file_name)
     end
+
+    return true
 end
 
 local function clean_entry_note(note)
@@ -365,196 +445,139 @@ function mod:load_entry_metadata(file_name)
     return create_history_entry_metadata(nil, file_name, path)
 end
 
-local function scandir(directory)
-    local i, file_names, popen = 0, {}, _io.popen
-    local pfile = popen('dir "' .. directory .. '" /b')
-    for filename in pfile:lines() do
-        if is_history_entry_file(filename) then
-            i = i + 1
-            file_names[i] = filename
-        end
-    end
-    pfile:close()
-    return file_names
-end
-
--- Get all uptime history entries
-function mod:get_history_entries(scan_dir)
-    local entries = {}
-    local appdata = self:appdata_path()
-    local file_names = self:get_history_entries_cache()
-
-    if scan_dir or not file_names then
-        file_names = scandir(appdata)
-        self:set_history_entries_cache(file_names)
+-- A stale cache can be reconciled at most once per history-list request.
+-- If reconciliation fails, return the entries that could still be loaded.
+local function get_history_entries(load_entry, scan_dir)
+    local refreshed = scan_dir or not history_cache_complete
+    if refreshed then
+        refresh_history_cache()
     end
 
-    for _, file in pairs(file_names) do
-        if is_history_entry_file(file) then
-            local result = self:load_entry(file)
-            if result == file_does_not_exist then
-                return self:get_history_entries(true)
-            end
-            if result and result ~= file_too_large then
-                entries[#entries + 1] = result
+    local function load_cached_entries()
+        local entries = {}
+        local missing = false
+        local file_names = mod:get_history_entries_cache() or {}
+
+        for _, name in pairs(file_names) do
+            if is_history_entry_file(name) then
+                local result = load_entry(mod, name)
+                if result == file_does_not_exist then
+                    missing = true
+                elseif result and result ~= file_too_large then
+                    entries[#entries + 1] = result
+                end
             end
         end
+
+        return entries, missing
+    end
+
+    local entries, missing = load_cached_entries()
+    if missing and not refreshed and refresh_history_cache() then
+        entries = load_cached_entries()
     end
 
     return entries
+end
+
+function mod:get_history_entries(scan_dir)
+    return get_history_entries(self.load_entry, scan_dir)
 end
 
 function mod:get_history_metadata_entries(scan_dir)
-    local entries = {}
-    local appdata = self:appdata_path()
-    local file_names = self:get_history_entries_cache()
-
-    if scan_dir or not file_names then
-        file_names = scandir(appdata)
-        self:set_history_entries_cache(file_names)
-    end
-
-    for _, file in pairs(file_names) do
-        if is_history_entry_file(file) then
-            local result = self:load_entry_metadata(file)
-            if result == file_does_not_exist then
-                return self:get_history_metadata_entries(true)
-            end
-            if result then
-                entries[#entries + 1] = result
-            end
-        end
-    end
-
-    return entries
+    return get_history_entries(self.load_entry_metadata, scan_dir)
 end
 
--- Get cache of history entries
-mod.get_history_entries_cache = function(self)
-    return self:get("uptime_history_entries") or {}
-end
-
--- Set cache of history entries
-mod.set_history_entries_cache = function(self, entries)
-    self:set("uptime_history_entries", entries)
-end
-
-mod.enforce_history_limit = function(self, max_files)
-    max_files = tonumber(max_files) or 30
-    local appdata = self:appdata_path()
-    local file_names = scandir(appdata)
-
-    if not file_names or #file_names == 0 then
+mod.enforce_history_limit = function(self, max_files, protected_file_name)
+    if not history_cache_complete then
         return
     end
 
+    max_files = tonumber(max_files) or 30
+    local file_names = self:get_history_entries_cache() or {}
     local files_to_consider = {}
     local new_cache = {}
 
     for _, name in pairs(file_names) do
-        local ts = tonumber(string.match(name, "^(%d+)"))
+        local ts = is_history_entry_file(name) and tonumber(string.match(name, "^(%d+)"))
         if ts then
-            local metadata = load_history_entry_metadata(name)
-
-            if metadata and metadata.meta_data and metadata.meta_data.favourite then
-                new_cache[#new_cache + 1] = name
+            local exists, _, code = file_exists(make_path(name))
+            if not exists then
+                -- Only discard confirmed missing files. Keep inaccessible files
+                -- in the cache and never attempt to delete them during retention.
+                if code ~= 2 then
+                    new_cache[#new_cache + 1] = name
+                end
             else
-                files_to_consider[#files_to_consider + 1] = { name = name, ts = ts }
+                local metadata = load_history_entry_metadata(name)
+                if metadata and metadata.meta_data and metadata.meta_data.favourite then
+                    new_cache[#new_cache + 1] = name
+                else
+                    files_to_consider[#files_to_consider + 1] = {
+                        name = name,
+                        ts = ts,
+                        metadata = metadata,
+                    }
+                end
             end
         end
     end
 
     local count = #files_to_consider
     local to_delete = count - max_files
-
     if to_delete > 0 then
-        -- Sort chronologically (oldest files first)
         table.sort(files_to_consider, function(a, b)
             return a.ts < b.ts
         end)
+    end
 
-        local deleted = {}
-        local deleted_count = 0
+    local deleted_count = 0
+    for i = 1, count do
+        local candidate = files_to_consider[i]
+        local deleted = false
 
-        for i = 1, count do
-            if deleted_count >= to_delete then
-                break
-            end
+        -- Never sacrifice the newly saved entry to compensate for an older
+        -- protected or undeletable entry.
+        if deleted_count < to_delete and candidate.name ~= protected_file_name then
+            local metadata = candidate.metadata
+            local favourite = metadata and metadata.meta_data and metadata.meta_data.favourite
 
-            local candidate = files_to_consider[i]
-
-            if candidate and candidate.name then
-                local metadata = load_history_entry_metadata(candidate.name)
-                local favourite = metadata and metadata.meta_data and metadata.meta_data.favourite
-
-                if metadata == nil then
-                    if legacy_history_compatibility_enabled() then
-                        local entry = self:load_entry(candidate.name)
-
-                        -- If the file is too large to decode safely, preserve it.
-                        -- It may be a favourite, and deleting it without decoding would be unsafe.
-                        if entry == file_too_large then
-                            favourite = true
-                        elseif entry and entry ~= file_does_not_exist then
-                            favourite = entry.meta_data and entry.meta_data.favourite
-                        end
-                    else
-                        -- Without legacy compatibility, do not decode old files during cleanup.
-                        -- Preserve them because they may be favourites.
+            if not metadata then
+                if legacy_history_compatibility_enabled() then
+                    local entry = self:load_entry(candidate.name)
+                    -- Preserve oversized, missing or unreadable legacy entries:
+                    -- their favourite status cannot safely be established.
+                    if not entry or entry == file_too_large or entry == file_does_not_exist then
                         favourite = true
+                    else
+                        favourite = entry.meta_data and entry.meta_data.favourite
                     end
-                end
-
-                if favourite then
-                    new_cache[#new_cache + 1] = candidate.name
                 else
-                    local full_path = appdata .. candidate.name
-                    -- Directly remove the file without rebuilding the cache every single iteration
-                    if mod.lib.os.remove(full_path) then
-                        mod.lib.os.remove(make_metadata_path(candidate.name))
-                    end
+                    favourite = true
+                end
+            end
 
-                    deleted[candidate.name] = true
+            if not favourite then
+                local removed, err = mod.lib.os.remove(make_path(candidate.name))
+                if removed then
+                    mod.lib.os.remove(make_metadata_path(candidate.name))
+                    deleted = true
                     deleted_count = deleted_count + 1
+                else
+                    mod:warning("Failed to delete Uptime history file: %s (%s)", candidate.name, tostring(err))
                 end
             end
         end
 
-        -- Add the remaining non-deleted files to the final cache
-        for i = 1, count do
-            if files_to_consider[i] and files_to_consider[i].name and not deleted[files_to_consider[i].name] then
-                local already_cached = false
-
-                for j = 1, #new_cache do
-                    if new_cache[j] == files_to_consider[i].name then
-                        already_cached = true
-                        break
-                    end
-                end
-
-                if not already_cached then
-                    new_cache[#new_cache + 1] = files_to_consider[i].name
-                end
-            end
-        end
-    else
-        -- If we didn't delete anything, simply append all the considered files
-        for i = 1, count do
-            if files_to_consider[i] and files_to_consider[i].name then
-                new_cache[#new_cache + 1] = files_to_consider[i].name
-            end
+        if not deleted then
+            new_cache[#new_cache + 1] = candidate.name
         end
     end
 
-    -- Write the fully constructed cache
     self:set_history_entries_cache(new_cache)
 end
 
--- Delete an entry and update the cache
-local function ends_with(str, ending)
-    return ending == "" or str:sub(- #ending) == ending
-end
-
+-- Delete an entry and update the cache.
 mod.delete_entry = function(self, entry)
     -- Only proceed if an entry is provided and it is NOT a favourite
     if not entry or not entry.file_path then
@@ -571,20 +594,26 @@ mod.delete_entry = function(self, entry)
         end
 
         -- Update the cache to remove the deleted entry
-        local cache = mod:get_history_entries_cache()
-        local new_cache = {}
-
-        for _, cache_entry in pairs(cache) do
-            local is_deleted_entry = ends_with(entry.file_path, cache_entry)
-            if not is_deleted_entry then
-                new_cache[#new_cache + 1] = cache_entry
+        local cache = self:get_history_entries_cache()
+        if cache then
+            local new_cache = {}
+            for _, cache_entry in pairs(cache) do
+                if entry.file_path ~= make_path(cache_entry) then
+                    new_cache[#new_cache + 1] = cache_entry
+                end
             end
+            self:set_history_entries_cache(new_cache)
         end
-
-        -- Save the updated cache
-        mod:set_history_entries_cache(new_cache)
         return true
     end
 
     return false
+end
+
+-- Initialize or migrate the persistent cache at mod load, outside the
+-- mission-end save path. An absent directory is recovered on the first save.
+if history_cache_complete then
+    history_entries_cache = normalize_history_cache(history_entries_cache)
+else
+    refresh_history_cache()
 end

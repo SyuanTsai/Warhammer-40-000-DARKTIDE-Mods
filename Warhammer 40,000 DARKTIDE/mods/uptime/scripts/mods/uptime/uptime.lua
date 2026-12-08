@@ -12,7 +12,9 @@
 --]]
 
 local mod = get_mod("uptime"); if not mod then return end
-mod.version = "Uptime2 v2.18"
+mod.version = "Uptime2 v2.20"
+
+local MissionTemplates = mod:original_require("scripts/settings/mission/mission_templates")
 
 local view_name = "uptime_view"
 
@@ -167,15 +169,23 @@ end)
 
 mod:hook(CLASS.StateGameplay, "on_enter", function(func, self, parent, params, creation_context, ...)
     local mission_name = params.mission_name
-    local track_mission = mission_name ~= "hub_ship" and
-        (mod.track_meat_grinder or mission_name ~= "tg_shooting_range")
+    local mission_template = MissionTemplates[mission_name]
+    local game_mode_name = mission_template and mission_template.game_mode_name
+    local is_hub = mission_name == "hub_ship"
+        or game_mode_name == "hub"
+        or game_mode_name == "prologue_hub"
+    local track_mission = not is_hub
+        and (mod.track_meat_grinder or mission_name ~= "tg_shooting_range")
+
     if track_mission then
         local tracking_started = mod:try_start_tracking(params)
         if not tracking_started then
-            mod:echo("FAILED to start tracking: " .. mod.libs.missions.localize_name(mission_name))
+            local name = mod.lib.missions.localize_name(mission_name)
+                or mission_name or "unknown"
+            mod:echo("FAILED to start tracking: " .. name)
         end
     end
-    func(self, parent, params, creation_context, ...)
+    return func(self, parent, params, creation_context, ...)
 end)
 
 mod:hook(CLASS.StateGameplay, "on_exit", function(func, self, exit_params, ...)
