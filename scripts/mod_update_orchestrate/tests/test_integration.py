@@ -104,6 +104,7 @@ class SkillTests(unittest.TestCase):
             items = [{"unitId": unit["unitId"], "verdict": "pass", "issues": []}
                      for unit in request.user["units"]]
         return self.Response(json.dumps({"items": items}), model="claude-sonnet-5-5",
+                             stop_reason="end_turn",
                              usage={"input_tokens": 10, "output_tokens": 5})
 
     def test_InterT12_private_pr_reuses_approved_translation_after_code_only_push(self):
