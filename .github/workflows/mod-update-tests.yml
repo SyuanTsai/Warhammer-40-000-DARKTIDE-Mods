@@ -66,3 +66,66 @@ jobs:
         run: python -m unittest discover -s scripts/localization_lint/tests -t .
       - name: Run MOD update orchestrate tests
         run: python -m unittest discover -s scripts/mod_update_orchestrate/tests -t .
+
+  # TEMPORARY (SYP-743): Loadout Monitor Phase A runtime workset check with the
+  # pinned LuaJIT on Windows. MUST be dropped before any pull request to main.
+  temp-syp743-loadout-a1:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      SKILL_BRANCH: SYP-743-loadout-scanner
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mods
+          persist-credentials: false
+      - name: Clone Skill work branch
+        run: |
+          $env:AI_TEST_ENV_ROOT = Join-Path $env:RUNNER_TEMP 'ai-test-env'
+          $env:OUT = Join-Path $env:RUNNER_TEMP 'syp743-loadout-out'
+          "AI_TEST_ENV_ROOT=$env:AI_TEST_ENV_ROOT" >> $env:GITHUB_ENV
+          "OUT=$env:OUT" >> $env:GITHUB_ENV
+          git -c core.autocrlf=false clone --branch $env:SKILL_BRANCH --single-branch https://github.com/SyuanTsai/Skill-Darktide-Translate.git .skill
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path $env:OUT | Out-Null
+          git -C .skill rev-parse HEAD | Tee-Object (Join-Path $env:OUT 'skill-head.txt')
+      - name: Install pinned LuaJIT with receipt
+        run: |
+          pwsh -NoProfile -File mods/scripts/test_env/Install-LuaJIT.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $commit = (Get-Content mods/config/test-environment.json -Raw | ConvertFrom-Json).luajit.commit
+          $exe = Join-Path $env:AI_TEST_ENV_ROOT "luajit\$commit\luajit.exe"
+          & $exe -v | Tee-Object (Join-Path $env:OUT 'luajit-version.txt')
+          (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() | Tee-Object (Join-Path $env:OUT 'luajit-sha256.txt')
+          Copy-Item (Join-Path $env:AI_TEST_ENV_ROOT 'install-receipt.json') $env:OUT
+          "LUAJIT_EXE=$exe" >> $env:GITHUB_ENV
+          "LUAJIT_RECEIPT=$(Join-Path $env:AI_TEST_ENV_ROOT 'install-receipt.json')" >> $env:GITHUB_ENV
+      - name: Install Pester into a separate tool root
+        run: |
+          $pesterRoot = Join-Path $env:RUNNER_TEMP 'pester-root'
+          pwsh -NoProfile -File .skill/scripts/Install-TestEnvironment.ps1 -Component Pester -ToolRoot $pesterRoot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $manifest = Get-ChildItem (Join-Path $pesterRoot 'modules/Pester') -Filter Pester.psd1 -Recurse | Select-Object -First 1
+          "PESTER_MANIFEST=$($manifest.FullName)" >> $env:GITHUB_ENV
+      - name: Loadout Phase A standard static layer
+        continue-on-error: true
+        working-directory: .skill
+        run: |
+          # Original packages are third-party archives and are not available here; Standard does not read them.
+          pwsh -NoProfile -File tests/Invoke-LoadoutPhaseA.ps1 -InputRoot (Join-Path $env:RUNNER_TEMP 'no-original-packages') -Mode Standard -PesterManifestPath $env:PESTER_MANIFEST -ResultPath (Join-Path $env:OUT 'standard.xml') *>&1 | Tee-Object (Join-Path $env:OUT 'standard.log') | Select-Object -Last 30
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Loadout Phase A RuntimeWorkset with pinned LuaJIT
+        working-directory: .skill
+        run: |
+          pwsh -NoProfile -File tests/Invoke-LoadoutPhaseA.ps1 -InputRoot (Join-Path $env:RUNNER_TEMP 'no-original-packages') -Mode RuntimeWorkset -PesterManifestPath $env:PESTER_MANIFEST -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -ResultPath (Join-Path $env:OUT 'runtime-workset.xml') *>&1 | Tee-Object (Join-Path $env:OUT 'runtime-workset.log') | Select-Object -Last 60
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: syp743-loadout-a1-${{ github.run_id }}
+          path: ${{ runner.temp }}\syp743-loadout-out
+          retention-days: 7
