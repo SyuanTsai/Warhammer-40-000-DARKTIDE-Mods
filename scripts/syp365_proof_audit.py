@@ -13,6 +13,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tempfile
 
 CATEGORIES = ("skills", "weapons", "blessings", "terms")
 TOP_FILES = ("ai-input.json", "input-provenance.json", "ai-output.json",
@@ -219,7 +220,7 @@ def workflow_guard(text):
                   "group: syp-365-runner-proof", "cancel-in-progress: false", "timeout-minutes: 15",
                   "python-version: '3.12'", "node-version: '24'", "--max-tokens 8192", "--timeout 300",
                   "ref: ${{ github.sha }}", "ref: ${{ inputs.source_sha }}", "ref: ${{ inputs.skill_sha }}",
-                  "path: ${{ runner.temp }}/syp365-proof/staging", "retention-days: 14",
+                  "path: ${{ steps.audit.outputs.staging_path }}", "retention-days: 14",
                   "if: steps.drill_gate.outcome == 'success'", "id: formal", "id: drill_gate",
                   "--transport anthropic", "--failure-drill", "FORMAL_OUTCOME: ${{ steps.formal.outcome }}"):
         require(token in text, "workflow missing " + token)
@@ -229,6 +230,9 @@ def workflow_guard(text):
     require(text.count("ANTHROPIC_API_KEY:") == 1 and text.count("secrets.") == 1, "workflow secret scope")
     require(text.count("--transport anthropic") == 1, "workflow single attempt")
     require(text.count("SYP365_SKILL_DIR: ${{ env.SKILL_DIR }}") == 2, "workflow offline skill bindings")
+    for token in ('snapshot_exit=0', 'snapshot audit || snapshot_exit=$?',
+                  'PRE_AUDIT_SNAPSHOT_EXIT="$snapshot_exit"'):
+        require(token in text, "workflow current pre-audit outcome")
     steps = text.split("      - ")
     offline = next((s for s in steps if "id: offline" in s), "")
     drill = next((s for s in steps if "id: drill\n" in s), "")
@@ -240,8 +244,11 @@ def workflow_guard(text):
             "workflow formal gate")
     require(text.index("id: offline") < text.index("id: drill\n") < text.index("id: drill_gate")
             < text.index("id: formal\n") < text.index("id: audit\n"), "workflow ordering")
-    require("if: always()" in next((s for s in steps if "actions/upload-artifact@v4" in s), ""),
+    require("if: always() && steps.audit.outputs.upload_ready == 'true'" in next(
+        (s for s in steps if "actions/upload-artifact@v4" in s), ""),
             "workflow failure upload")
+    require("(steps.audit.outcome == 'success' || steps.audit.outputs.audit_status == 'failed')" in next(
+        (s for s in steps if "actions/upload-artifact@v4" in s), ""), "workflow native upload outcome")
     # audit itself captures post-audit after it has inspected and staged the payload.
     for phase in PHASES[:-1]:
         require("snapshot " + phase in text, "workflow snapshot " + phase)
@@ -311,6 +318,24 @@ def compare_snapshots(before, after, expected_sha):
     require(before["ignored"] == after["ignored"], "ignored content changed")
 
 
+def validate_boundary_sequence(boundaries, expected, phases=PHASES, run_id=None):
+    require(isinstance(boundaries, list) and all(isinstance(b, dict) for b in boundaries)
+            and [b.get("phase") for b in boundaries] == list(phases), "artifact boundary phases")
+    require(all(not b.get("missing") and b.get("errors") == [] for b in boundaries), "missing/failed boundary")
+    if run_id is not None:
+        require(all(b.get("runId") == run_id for b in boundaries), "private snapshot run identity")
+    first = boundaries[0]
+    for boundary in boundaries:
+        for name in ("mods", "source", "skill"):
+            compare_snapshots(first["checkouts"][name], boundary["checkouts"][name], expected[name])
+        require(first["data"] == boundary["data"], "artifact boundary/data")
+
+
+def public_boundary(boundary):
+    # Per-capture run binding is private; the artifact retains its existing root runId.
+    return {key: value for key, value in boundary.items() if key != "runId"}
+
+
 def failure_set(report):
     rows = report["items"]
     require(isinstance(rows, list), "report items")
@@ -334,25 +359,106 @@ def whitelist(version, category):
     return sorted(paths)
 
 
-def stage_files(root, stage, paths):
-    root, stage = Path(root).resolve(), Path(stage).resolve()
-    require(not stage.exists(), "staging must be new")
-    stage.mkdir(parents=True)
-    copied = []
+def create_staging(root, stage, checkouts=()):
+    """Own a newly created directory; subsequent checks are not a filesystem race lock."""
+    root = Path(root).resolve(strict=True)
+    stage = Path(os.path.abspath(stage))
+    physical = stage.resolve()
+    require(root.is_dir() and stage.parent == root and physical == stage
+            and all(not physical.is_relative_to(p) and not Path(p).is_relative_to(physical)
+                    for p in checkouts), "staging destination boundary")
+    require(not stage.exists() and not stage.is_symlink() and not stage.is_junction(), "staging must be new")
+    stage.mkdir()  # Exclusive creation: never reuse a rejected or pre-existing directory.
+    info = stage.lstat()
+    owned = dict(root=root, path=stage, checkouts=tuple(checkouts), identity=(info.st_dev, info.st_ino))
+    verify_staging(owned)
+    return owned
+
+
+def verify_staging(owned):
+    root, path = owned["root"], owned["path"]
+    info = path.lstat()
+    require(root.resolve() == root and path.resolve() == path and path.parent == root
+            and stat.S_ISDIR(info.st_mode) and not path.is_symlink() and not path.is_junction()
+            and (info.st_dev, info.st_ino) == owned["identity"]
+            and all(not path.is_relative_to(p) and not Path(p).is_relative_to(path)
+                    for p in owned["checkouts"]), "staging ownership")
+    return path
+
+
+def write_staged_audit(owned, value):
+    stage = verify_staging(owned)
+    destination = stage / "audit.json"
+    require(destination.resolve() == destination and (not destination.exists() or destination.is_file()),
+            "audit metadata destination")
+    descriptor, name = tempfile.mkstemp(prefix=".syp365-audit-", dir=stage)
+    os.close(descriptor)
+    temporary = Path(name)
+    try:
+        write_json(temporary, value)
+        require(canonical(read_json(temporary)) == canonical(value), "audit metadata serialization")
+        verify_staging(owned)
+        os.replace(temporary, destination)
+        temporary = None
+    finally:
+        if temporary is not None:
+            verify_staging(owned)
+            temporary.unlink(missing_ok=True)
+
+
+def enable_upload(owned, paths):
+    stage = verify_staging(owned)
+    files = [entry["path"] for entry in file_inventory(stage)["files"]]
+    require(set(files) <= set(paths) | {"audit.json"} and "audit.json" in files, "upload whitelist")
+    report = read_json(safe_file(stage, "audit.json"))
+    require(report.get("status") in ("passed", "failed") and isinstance(report.get("stagedFiles"), list)
+            and sorted(report["stagedFiles"]) == files, "upload manifest")
+    require(report["status"] != "passed" or len(files) == 27, "upload missing passed files")
+    if os.environ.get("GITHUB_OUTPUT"):
+        require("\n" not in str(stage) and "\r" not in str(stage), "upload path encoding")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+            stream.write("staging_path=" + str(stage) + "\naudit_status=" + report["status"] + "\nupload_ready=true\n")
+
+
+def stage_files(root, stage, paths, ownership=None, rejected=None):
+    root = Path(root).resolve()
     for relative in paths:
-        # Validate spelling even when a failure run has no source file.
         rel = PurePosixPath(relative)
         require(not rel.is_absolute() and ".." not in rel.parts and "\\" not in relative
                 and ":" not in relative, "unsafe staging path")
+    require(len(paths) == len(set(paths)), "duplicate staging path")
+    owned = ownership if ownership is not None else create_staging(root, stage)
+    stage = verify_staging(owned)
+    require(owned["root"] == root, "staging source root")
+    copied = []
+    rejected = rejected if rejected is not None else []
+    for relative in paths:
+        temporary = None
         try:
             source = safe_file(root, relative)
-        except FileNotFoundError:
-            continue
-        destination = stage / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, destination)
-        require(source.read_bytes() == destination.read_bytes(), "staging copy mismatch")
-        copied.append(relative)
+            content = source.read_bytes()
+            verify_staging(owned)
+            destination = stage / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            require(destination.resolve().is_relative_to(stage) and not destination.exists(), "staging file boundary")
+            descriptor, name = tempfile.mkstemp(prefix=".syp365-", dir=stage)
+            os.close(descriptor)
+            temporary = Path(name)
+            shutil.copyfile(source, temporary)
+            require(temporary.read_bytes() == content and source.read_bytes() == content, "staging copy mismatch")
+            verify_staging(owned)
+            os.replace(temporary, destination)  # Publish a checked complete file, never an in-progress copy.
+            temporary = None
+            copied.append(relative)
+        except (OSError, ValueError, UnicodeError) as error:
+            rejected.append(dict(path=relative, check=type(error).__name__))
+        finally:
+            if temporary is not None:
+                try:
+                    verify_staging(owned)
+                    temporary.unlink(missing_ok=True)
+                except (OSError, ValueError) as error:
+                    rejected.append(dict(path=relative, check="temporary cleanup " + type(error).__name__))
     return copied
 
 
@@ -571,14 +677,10 @@ def recheck_artifact(stage, source, source_sha=None, *, run_id=None, mods_sha=No
             "artifact permissions/boundary")
     require(recorded["offlineCases"] == {case: "passed" for case in RUNNER_CASES}, "artifact offline cases")
     boundaries = recorded["boundaries"]
-    require([b["phase"] for b in boundaries] == list(PHASES), "artifact boundary phases")
+    validate_boundary_sequence(boundaries, recorded["expectedSha"])
     require(recorded.get("auditBoundary") == dict(before="audit", after="post-audit", status="passed", dataUnchanged=True),
             "artifact audit post boundary")
     first = boundaries[0]
-    for boundary in boundaries:
-        require(not boundary["errors"] and first["data"] == boundary["data"], "artifact boundary/data")
-        for name in ("mods", "source", "skill"):
-            compare_snapshots(first["checkouts"][name], boundary["checkouts"][name], recorded["expectedSha"][name])
     result = audit_payload(stage, input_value["id"], source, source_sha)
     require(first["data"] == file_inventory(Path(source) / "data"), "published data inventory")
     require(recorded["calls"] == result["calls"] and recorded["baseline"] == result["baseline"]
@@ -595,7 +697,7 @@ def snapshot(phase):
     require(physical_target.is_relative_to(root) and all(not physical_target.is_relative_to(checkout)
             for checkout in roots.values()), "snapshot output boundary")
     require(not target.exists(), "snapshot already exists")
-    result = {"phase": phase, "checkouts": {}, "errors": []}
+    result = {"phase": phase, "runId": os.environ.get("GITHUB_RUN_ID", "local-offline"), "checkouts": {}, "errors": []}
     for name, checkout in roots.items():
         try:
             result["checkouts"][name] = checkout_snapshot(checkout)
@@ -621,14 +723,20 @@ def source_guard(source):
 
 def audit():
     roots, expected, root = config()
-    stage = root / "staging"
+    try:
+        owned = create_staging(root, root / "staging", tuple(roots.values()))
+        stage = verify_staging(owned)
+    except (OSError, ValueError):
+        print("failed: rejected staging destination; upload disabled")
+        return 1
     calls = {run: call_evidence(optional_json(root / run / "run-summary.json"),
                                os.environ.get("FORMAL_OUTCOME" if run == "success" else "DRILL_OUTCOME", ""))
              for run in ("success", "drill")}
     result = {"status": "failed", "failedChecks": [], "itemId": os.environ["ITEM_ID"],
               "runId": os.environ.get("GITHUB_RUN_ID", "local-offline"), "expectedSha": expected,
               "calls": calls, "boundaries": [], "temporaryBoundary": True,
-              "limitations": "Observed regular files only; excludes empty directories, transient/restored writes and external actions."}
+              "limitations": "Observation ends after independent audit, whitelist staging and provisional failed audit. "
+                              "Excludes final metadata serialization, empty directories, transient/restored writes and external actions."}
     def check(name, operation):
         try:
             return operation()
@@ -639,17 +747,16 @@ def audit():
         (roots["mods"] / ".github/workflows/syp-365-runner-proof.yml").read_text(encoding="utf-8")))
     check("source issues/path guards", lambda: source_guard(roots["source"]))
     result["permissions"] = "passed" if not result["failedChecks"] else "failed"
+    check("pre-audit snapshot outcome", lambda: require(os.environ.get("PRE_AUDIT_SNAPSHOT_EXIT") == "0",
+                                                        "current pre-audit snapshot failed or unknown"))
     initial = optional_json(root / "state/initial.json")
+    private_boundaries = []
     for phase in PHASES[:-1]:
         boundary = optional_json(root / "state" / (phase + ".json"))
-        result["boundaries"].append(boundary or {"phase": phase, "missing": True})
-        def validate_boundary():
-            require(initial is not None and boundary is not None and not initial["errors"]
-                    and not boundary["errors"], "missing/failed boundary")
-            for name in roots:
-                compare_snapshots(initial["checkouts"][name], boundary["checkouts"][name], expected[name])
-            require(initial["data"] == boundary["data"], "data inventory changed")
-        check("boundary " + phase, validate_boundary)
+        private_boundaries.append(boundary or {"phase": phase, "missing": True})
+        result["boundaries"].append(public_boundary(private_boundaries[-1]))
+        check("boundary " + phase, lambda: validate_boundary_sequence(private_boundaries, expected,
+              PHASES[:len(private_boundaries)], result["runId"]))
     result["offlineCases"] = check("offline D1/F1/O1", lambda: offline_cases(
         (root / "offline.tap").read_text(encoding="utf-8"), int((root / "offline.exit").read_text())))
     check("drill pre-secret gate", lambda: drill_gate(optional_json(root / "drill/run-summary.json"),
@@ -663,28 +770,33 @@ def audit():
     input_value = optional_json(root / "success/ai-input.json") or optional_json(root / "drill/ai-input.json") or {}
     category = "skills" if os.environ["ITEM_ID"].startswith("darktide:skill:") else "blessings"
     paths = whitelist("1.13.4", category)
-    copied = check("safe staging", lambda: stage_files(root, stage, paths)) or []
-    result["stagedFiles"] = copied + ["audit.json"]
+    rejected = []
+    copied = check("safe staging", lambda: stage_files(root, stage, paths, owned, rejected)) or []
+    result["failedChecks"].extend("staging " + r["path"] + ": " + r["check"] for r in rejected)
+    actual = check("staging inventory", lambda: file_inventory(verify_staging(owned)))
+    present = [entry["path"] for entry in actual["files"]] if actual else []
+    check("staging complete files", lambda: require(set(present) == set(copied) and set(present) <= set(paths),
+                                                    "staging inventory mismatch"))
+    result["stagedFiles"] = sorted(present + ["audit.json"])
     result.setdefault("version", input_value.get("gameVersion"))
     if len(copied) != 26:
         result["failedChecks"].append("missing whitelist files")
-    stage.mkdir(parents=True, exist_ok=True)
     # Complete payload staging and preserve a failing provisional audit first.
     # Only this outside-checkout metadata file is updated after the post snapshot.
     pending = dict(result, failedChecks=[*result["failedChecks"], "boundary post-audit pending"])
-    write_json(stage / "audit.json", pending)
+    try:
+        write_staged_audit(owned, pending)
+    except (OSError, ValueError, TypeError):
+        print("failed: provisional audit unavailable; upload disabled")
+        return 1
     before_post_checks = len(result["failedChecks"])
     check("post-audit snapshot", lambda: snapshot("post-audit"))
     post = optional_json(root / "state/post-audit.json")
-    result["boundaries"].append(post or {"phase": "post-audit", "missing": True})
+    private_boundaries.append(post or {"phase": "post-audit", "missing": True})
+    result["boundaries"].append(public_boundary(private_boundaries[-1]))
     pre = optional_json(root / "state/audit.json")
     def validate_post():
-        require(pre is not None and post is not None and pre["phase"] == "audit"
-                and post["phase"] == "post-audit" and not pre["errors"] and not post["errors"],
-                "missing/failed audit boundary")
-        for name in roots:
-            compare_snapshots(pre["checkouts"][name], post["checkouts"][name], expected[name])
-        require(pre["data"] == post["data"], "audit data changed")
+        validate_boundary_sequence(private_boundaries, expected, PHASES, result["runId"])
     check("boundary post-audit", validate_post)
     data_unchanged = (pre is not None and post is not None and pre.get("data") is not None
                       and pre["data"] == post.get("data"))
@@ -692,20 +804,44 @@ def audit():
     result["auditBoundary"] = dict(before="audit", after="post-audit",
         status="passed" if len(result["failedChecks"]) == before_post_checks else "failed",
         dataUnchanged=data_unchanged)
-    if not result["failedChecks"]:
-        result["status"] = "passed"
-    write_json(stage / "audit.json", result)
     # Auxiliary usage is informational; never fill unavailable values with zero.
-    lines = ["SYP-365 proof: " + result["status"], "", *[f"{n}: {s}" for n, s in expected.items()],
+    lines = ["SYP-365 proof: final result requires audit.json and native audit step outcome.",
+             "Final metadata serialization occurs after this summary.", "", *[f"{n}: {s}" for n, s in expected.items()],
              "", "item: " + os.environ["ITEM_ID"], "version: " + str(result.get("version")),
              "checks: " + (", ".join(result["failedChecks"]) or "passed")]
     for run in ("success", "drill"):
         summary = optional_json(root / run / "run-summary.json") or {}
         lines.append(f"{run}: model={summary.get('model', '未取得')}; inputTokens={summary.get('inputTokens', '未取得')}; "
                      f"outputTokens={summary.get('outputTokens', '未取得')}; verifyResult={summary.get('verifyResult', '未取得')}")
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
-            stream.write("\n".join(lines) + "\n")
+    def write_summary():
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+                stream.write("\n".join(lines) + "\n")
+    check("step summary", write_summary)
+    result["status"] = "failed" if result["failedChecks"] else "passed"
+    try:
+        write_staged_audit(owned, result)
+    except (OSError, ValueError, TypeError):
+        # Atomic replacement left the checked provisional failure in place.
+        # Only enable diagnostics if that existing file still verifies as failed.
+        try:
+            require(read_json(safe_file(verify_staging(owned), "audit.json")).get("status") == "failed",
+                    "provisional failure unavailable")
+            enable_upload(owned, paths)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        print("failed: final audit serialization")
+        return 1
+    try:
+        enable_upload(owned, paths)
+    except (OSError, ValueError, KeyError, TypeError):
+        result["failedChecks"].append("upload validation")
+        result["status"] = "failed"
+        try:
+            write_staged_audit(owned, result)
+        except (OSError, ValueError, TypeError):
+            pass  # No output capability, or native failure with audit_status=passed, prevents upload.
+        return 1
     print(result["status"] + ": " + ", ".join(result["failedChecks"]))
     return 0 if result["status"] == "passed" else 1
 

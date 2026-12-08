@@ -69,7 +69,7 @@ class ProofGuardTests(unittest.TestCase):
                               ("persist-credentials: false", "persist-credentials: true"),
                               ("contents: read", "contents: write"),
                               ("--max-tokens 8192", "--max-tokens 9999"),
-                              ("path: ${{ runner.temp }}/syp365-proof/staging", "path: .")]:
+                              ("path: ${{ steps.audit.outputs.staging_path }}", "path: .")]:
             with self.subTest(before=before), self.assertRaises(ValueError):
                 proof.workflow_guard(text.replace(before, after, 1))
         second = text.rfind("SYP365_SKILL_DIR: ${{ env.SKILL_DIR }}")
@@ -450,7 +450,8 @@ class PayloadTests(unittest.TestCase):
         environment = dict(MODS_DIR=str(mods), SOURCE_DIR=str(self.source), SKILL_DIR=str(skill),
                            EXPECTED_MODS_SHA=mods_sha, EXPECTED_SOURCE_SHA=self.source_sha,
                            EXPECTED_SKILL_SHA=skill_sha, ITEM_ID=self.item_id, PROOF_ROOT=str(runtime),
-                           FORMAL_OUTCOME="success", DRILL_OUTCOME="success", GITHUB_RUN_ID="12345")
+                           FORMAL_OUTCOME="success", DRILL_OUTCOME="success", GITHUB_RUN_ID="12345",
+                           PRE_AUDIT_SNAPSHOT_EXIT="0")
         for name in ("offline", "formal", "drill"):
             (runtime / (name + ".exit")).write_text("0")
         (runtime / "offline.tap").write_text("\n".join(f"ok {n} - {case} unit fixture" for n, case in enumerate(proof.RUNNER_CASES, 1)))
@@ -573,3 +574,216 @@ class PayloadTests(unittest.TestCase):
         for field in ("run_id", "mods_sha", "source_sha", "skill_sha"):
             with self.subTest(missing=field), self.assertRaisesRegex(ValueError, "Actions metadata"):
                 self.recheck(stage, **{field: None})
+
+    # Scenario: Given an existing or unresolved staging destination, When auditing, Then never write there or enable upload.
+    # Purpose: Exercise rejection with sentinels and denial substitutes, without reproducing an unsafe write.
+    def test_UnitT87_rejected_staging_never_writes_or_enables_upload(self):
+        for mode in ("existing", "redirected"):
+            with self.subTest(mode=mode):
+                runtime, environment = self.audit_runtime(mode)
+                stage = runtime / "staging"
+                sentinel_dir = stage if mode == "existing" else self.root / "sentinel-directory"
+                sentinel_dir.mkdir()
+                sentinel = sentinel_dir / "sentinel.txt"
+                sentinel.write_bytes(b"owned test sentinel, unchanged")
+                output = runtime / "github-output.txt"
+                environment["GITHUB_OUTPUT"] = str(output)
+                original_resolve, original_mkdir = Path.resolve, Path.mkdir
+                mkdir_attempts = []
+                def resolve(path, *args, **kwargs):
+                    if mode == "redirected" and path == stage:
+                        return sentinel_dir
+                    return original_resolve(path, *args, **kwargs)
+                def mkdir(path, *args, **kwargs):
+                    if path == stage:
+                        mkdir_attempts.append(str(path))
+                        raise OSError("Denied test substitute: no destination creation during rejection")
+                    return original_mkdir(path, *args, **kwargs)
+                with mock.patch.object(proof.os, "environ", environment), mock.patch.object(Path, "resolve", new=resolve), \
+                     mock.patch.object(Path, "mkdir", new=mkdir), \
+                     mock.patch.object(proof, "write_json", side_effect=OSError("Denied test substitute: no writes")) as writer:
+                    try:
+                        code = proof.audit()
+                    except OSError:
+                        code = 1
+                self.assertEqual(code, 1)
+                writer.assert_not_called()
+                self.assertEqual(mkdir_attempts, [])
+                self.assertEqual(sentinel.read_bytes(), b"owned test sentinel, unchanged")
+                self.assertEqual([p.name for p in sentinel_dir.iterdir()], ["sentinel.txt"])
+                self.assertFalse(output.exists())
+
+    # Scenario: Given a newly owned safe staging root, When auditing, Then publish only that verified path.
+    # Purpose: Upload capability must be emitted by successful destination and whitelist validation, including safe failed runs.
+    def test_InterT88_owned_staging_enables_upload_after_manifest_validation(self):
+        runtime, environment = self.audit_runtime()
+        output = runtime / "github-output.txt"
+        environment["GITHUB_OUTPUT"] = str(output)
+        with mock.patch.object(proof.os, "environ", environment):
+            self.assertEqual(proof.audit(), 0)
+        text = output.read_text()
+        self.assertIn("upload_ready=true\n", text)
+        self.assertIn("staging_path=" + str((runtime / "staging").resolve()) + "\n", text)
+        self.assertEqual(len(proof.file_inventory(runtime / "staging")["files"]), 27)
+
+    # Scenario: Given the upload step, When removing its validated-output guard, Then reject the workflow.
+    # Purpose: always() alone must not upload a rejected or unknown staging destination.
+    def test_UnitT89_workflow_upload_requires_owned_staging_output(self):
+        workflow = (Path(__file__).resolve().parents[3] / ".github/workflows/syp-365-runner-proof.yml").read_text()
+        guarded = "if: always() && steps.audit.outputs.upload_ready == 'true'"
+        self.assertIn(guarded, workflow)
+        self.assertIn("path: ${{ steps.audit.outputs.staging_path }}", workflow)
+        for altered in (workflow.replace(guarded, "if: always()"),
+                        workflow.replace("path: ${{ steps.audit.outputs.staging_path }}", "path: ${{ runner.temp }}/syp365-proof/staging")):
+            with self.assertRaises(ValueError):
+                proof.workflow_guard(altered)
+
+    # Scenario: Given an earlier clean pre-audit record but a failed current capture, When auditing, Then preserve failure.
+    # Purpose: A same-SHA file cannot substitute for this invocation's unsuccessful pre-boundary.
+    def test_InterT90_current_pre_snapshot_failure_cannot_reuse_clean_record(self):
+        runtime, environment = self.audit_runtime()
+        environment["PRE_AUDIT_SNAPSHOT_EXIT"] = "1"
+        with mock.patch.object(proof.os, "environ", environment):
+            with self.assertRaises(ValueError):
+                proof.snapshot("audit")
+            self.assertEqual(proof.audit(), 1)
+        value = proof.read_json(runtime / "staging/audit.json")
+        self.assertIn("pre-audit snapshot outcome", value["failedChecks"])
+        self.assertEqual(value["status"], "failed")
+        self.assertEqual(len(proof.file_inventory(runtime / "staging")["files"]), 27)
+
+    # Scenario: Given a wrong phase or another run's private record, When auditing, Then reject both.
+    # Purpose: Apply the same ordered-phase checks as recheck and bind private snapshots to the current run.
+    def test_InterT91_private_boundary_phase_and_run_identity_are_checked(self):
+        for field, invalid in (("phase", "formal"), ("runId", "67890")):
+            with self.subTest(field=field):
+                runtime, environment = self.audit_runtime(field)
+                path = runtime / "state/offline.json"
+                value = proof.read_json(path)
+                value[field] = invalid
+                proof.write_json(path, value)
+                with mock.patch.object(proof.os, "environ", environment):
+                    self.assertEqual(proof.audit(), 1)
+                audit = proof.read_json(runtime / "staging/audit.json")
+                self.assertIn("boundary offline", audit["failedChecks"])
+                self.assertTrue(all("runId" not in b for b in audit["boundaries"]))
+
+    # Scenario: Given the audit step shell, When inspecting it, Then require propagation of the current capture's exit.
+    # Purpose: The pre-audit failure flag must be consumed, not merely assigned and ignored.
+    def test_UnitT92_workflow_passes_current_pre_snapshot_exit_to_audit(self):
+        text = (Path(__file__).resolve().parents[3] / ".github/workflows/syp-365-runner-proof.yml").read_text()
+        self.assertIn('PRE_AUDIT_SNAPSHOT_EXIT="$snapshot_exit"', text)
+        with self.assertRaises(ValueError):
+            proof.workflow_guard(text.replace('PRE_AUDIT_SNAPSHOT_EXIT="$snapshot_exit"', 'UNUSED_EXIT="$snapshot_exit"'))
+
+    # Scenario: Given one unreadable, rejected-link or failed-copy payload, When staging, Then retain safe files on both sides.
+    # Purpose: Per-file errors must neither stop later collection nor publish a partial file or fictional manifest.
+    def test_InterT93_per_file_failure_preserves_complete_safe_whitelist_files(self):
+        paths = proof.whitelist("1.13.4", "blessings")
+        fault = "success/ai-output.json"
+        for mode in ("read", "copy", "link-rejection"):
+            with self.subTest(mode=mode):
+                runtime, environment = self.audit_runtime(mode)
+                environment["GITHUB_OUTPUT"] = str(runtime / "github-output.txt")
+                original_read, original_copy, original_safe = Path.read_bytes, proof.shutil.copyfile, proof.safe_file
+                before = proof.file_inventory(runtime, paths)
+                def read(path):
+                    if mode == "read" and path == runtime / fault:
+                        raise OSError("unit-only source read failure")
+                    return original_read(path)
+                def copy(source, destination):
+                    if mode == "copy" and Path(source) == runtime / fault:
+                        # Do not reproduce a direct partial-file publication in the old implementation.
+                        self.assertTrue(Path(destination).name.startswith(".syp365-"), "copy must use a private temporary file")
+                        Path(destination).write_bytes(b"UNIT ONLY: incomplete temporary copy")
+                        raise OSError("unit-only interrupted copy")
+                    return original_copy(source, destination)
+                def safe(root, relative):
+                    if mode == "link-rejection" and Path(root) == runtime and relative == fault:
+                        raise ValueError("unit-only linked source rejection")
+                    return original_safe(root, relative)
+                with mock.patch.object(proof.os, "environ", environment), mock.patch.object(Path, "read_bytes", new=read), \
+                     mock.patch.object(proof.shutil, "copyfile", side_effect=copy), mock.patch.object(proof, "safe_file", side_effect=safe):
+                    self.assertEqual(proof.audit(), 1)
+                stage = runtime / "staging"
+                value = proof.read_json(stage / "audit.json")
+                self.assertEqual(value["status"], "failed")
+                self.assertTrue(any(fault in check for check in value["failedChecks"]))
+                self.assertTrue((stage / paths[0]).is_file())
+                self.assertTrue((stage / paths[-1]).is_file())
+                self.assertFalse((stage / fault).exists())
+                actual = [entry["path"] for entry in proof.file_inventory(stage)["files"]]
+                self.assertEqual(sorted(value["stagedFiles"]), actual)
+                self.assertEqual(len(actual), 26)
+                for relative in actual:
+                    if relative != "audit.json":
+                        self.assertEqual((stage / relative).read_bytes(), (runtime / relative).read_bytes())
+                self.assertFalse(any(".syp365-" in path for path in actual))
+                self.assertEqual(proof.file_inventory(runtime, paths), before)
+                self.assertIn("upload_ready=true", (runtime / "github-output.txt").read_text())
+
+    # Scenario: Given a normal summary path with open/write failures, When finalizing, Then preserve a failed audit and exit.
+    # Purpose: Summary errors must never leave an uploadable passed audit beside a failed native step.
+    def test_InterT94_summary_open_or_write_failure_keeps_audit_failed(self):
+        import builtins
+        for mode in ("open", "write", "normal"):
+            with self.subTest(mode=mode):
+                runtime, environment = self.audit_runtime(mode)
+                summary = runtime / "step-summary.md"
+                summary.write_text("UNIT TEST ONLY\n")
+                environment.update(GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(runtime / "github-output.txt"))
+                original_open = builtins.open
+                def open_file(path, *args, **kwargs):
+                    if Path(path) == summary and mode != "normal":
+                        if mode == "open":
+                            raise OSError("unit-only summary open error")
+                        handle = mock.MagicMock()
+                        handle.__enter__.return_value.write.side_effect = OSError("unit-only summary write error")
+                        handle.__exit__.return_value = False
+                        return handle
+                    return original_open(path, *args, **kwargs)
+                with mock.patch.object(proof.os, "environ", environment), mock.patch.object(builtins, "open", side_effect=open_file):
+                    try:
+                        code = proof.audit()
+                    except OSError:
+                        code = 1
+                value = proof.read_json(runtime / "staging/audit.json")
+                if mode == "normal":
+                    self.assertEqual(code, 0)
+                    self.assertEqual(value["status"], "passed")
+                    self.assertIn("native audit step outcome", summary.read_text())
+                else:
+                    self.assertEqual(code, 1)
+                    self.assertEqual(value["status"], "failed")
+                    self.assertIn("step summary", value["failedChecks"])
+                self.assertIn("audit_status=" + value["status"], (runtime / "github-output.txt").read_text())
+
+    # Scenario: Given an interrupted final serialization, When publishing metadata, Then keep the provisional failed version.
+    # Purpose: An in-progress final write must never replace the valid failure audit or enter an upload manifest.
+    def test_InterT95_final_audit_write_failure_preserves_provisional_failure(self):
+        runtime, environment = self.audit_runtime()
+        environment["GITHUB_OUTPUT"] = str(runtime / "github-output.txt")
+        original_write = proof.write_json
+        def write(path, value):
+            if isinstance(value, dict) and value.get("status") == "passed":
+                self.assertTrue(Path(path).name.startswith(".syp365-"), "metadata must use a private temporary file")
+                Path(path).write_bytes(b"{")
+                raise OSError("unit-only final metadata write failure")
+            return original_write(path, value)
+        with mock.patch.object(proof.os, "environ", environment), mock.patch.object(proof, "write_json", side_effect=write):
+            self.assertEqual(proof.audit(), 1)
+        stage = runtime / "staging"
+        value = proof.read_json(stage / "audit.json")
+        self.assertEqual(value["status"], "failed")
+        self.assertEqual(sorted(value["stagedFiles"]), [e["path"] for e in proof.file_inventory(stage)["files"]])
+        self.assertEqual(len(proof.file_inventory(stage)["files"]), 27)
+        self.assertIn("audit_status=failed", (runtime / "github-output.txt").read_text())
+
+    # Scenario: Given an uploadable path, When native audit failed, Then permit only a verified failed diagnostic audit.
+    # Purpose: A partial output-file failure cannot publish passed metadata from an unsuccessful native step.
+    def test_UnitT96_workflow_requires_native_success_or_verified_failed_audit(self):
+        text = (Path(__file__).resolve().parents[3] / ".github/workflows/syp-365-runner-proof.yml").read_text()
+        condition = "(steps.audit.outcome == 'success' || steps.audit.outputs.audit_status == 'failed')"
+        self.assertIn(condition, text)
+        with self.assertRaises(ValueError):
+            proof.workflow_guard(text.replace(condition, "true"))
