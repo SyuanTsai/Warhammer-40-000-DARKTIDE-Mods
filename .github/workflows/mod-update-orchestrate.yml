@@ -157,6 +157,21 @@ jobs:
           ref: ${{ steps.skill_pin.outputs.sha }}
           path: .skill
           persist-credentials: false
+      - name: Read game-source pin
+        id: game_source_pin
+        if: matrix.action == 'update'
+        env:
+          SKILL_ROOT: ${{ github.workspace }}/.skill
+        run: python3 scripts/game_source_pin.py --skill-root "$SKILL_ROOT" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: matrix.action == 'update'
+        with:
+          repository: Aussiemon/Darktide-Source-Code
+          ref: ${{ steps.game_source_pin.outputs.commit }}
+          path: .game-source
+          persist-credentials: false
+          sparse-checkout: ${{ steps.game_source_pin.outputs.paths }}
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -210,6 +225,7 @@ jobs:
           GDRIVE_PROCESSED_FOLDER_ID: ${{ vars.GDRIVE_PROCESSED_FOLDER_ID }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SKILL_ROOT: ${{ github.workspace }}/.skill
+          DARKTIDE_GAME_SOURCE_ROOT: ${{ github.workspace }}/.game-source
           MOD_UPDATE_CACHE_DIR: ${{ runner.temp }}/darktide-translate-${{ matrix.nexus_id }}
           MOD_UPDATE_FAILURE_DIR: ${{ runner.temp }}/mod-update-failure-${{ matrix.nexus_id }}
           MOD_UPDATE_REVIEW_MODE: ${{ vars.MOD_UPDATE_REVIEW_MODE }}

@@ -16,6 +16,7 @@ from pathlib import Path
 from threading import Lock
 
 from scripts import test_env
+from scripts.game_source_pin import ENVIRONMENT as GAME_SOURCE_ENVIRONMENT, resolve_game_source_root
 from scripts.localization_lint.workset_keys import lint_key_for_workset_unit as _lint_key_for_workset_unit
 
 from .blocking import classify_workset_result, is_blocked_workset_result, is_ready_workset_result
@@ -213,6 +214,11 @@ class Localization:
                 command.extend(("-LuaJitReceiptPath", receipt))
             else:
                 _log(f"Skill 版本不支援 -LuaJitReceiptPath，略過完整性檢查（{reason}）")
+        game_source, reason = resolve_game_source_root(self.skill)
+        if game_source is not None:
+            command.extend(("-GameSourceRoot", game_source))
+        elif reason is not None:
+            _log(f"{GAME_SOURCE_ENVIRONMENT} 未通過驗證，不傳 -GameSourceRoot（{reason}）")
         try:
             status, last = _run_skill([*command, *map(str, args)], self.root, f"Skill {script}")
             if status == 0:
