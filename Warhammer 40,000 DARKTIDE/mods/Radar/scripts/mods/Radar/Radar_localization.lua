@@ -897,7 +897,7 @@ local _color_label_texts = {
         ja = "装甲ハウンド色",
         ko = "장갑 하운드 색상",
         ["zh-cn"] = "装甲猎犬颜色",
-        ["zh-tw"] = "裝甲獵犬顏色",
+        ["zh-tw"] = "裝甲瘟疫獵犬顏色",
     },
     enemy_renegade_flamer = {
         en = "Scab flamer color",
@@ -911,7 +911,7 @@ local _color_label_texts = {
         ja = "Scab フレイマー色",
         ko = "Scab 화염방사병 색상",
         ["zh-cn"] = "Scab 火焰兵颜色",
-        ["zh-tw"] = "血痂火焰兵顏色",
+        ["zh-tw"] = "血痂噴火者顏色",
     },
     enemy_horde = {
         en = "Horde enemy color",
