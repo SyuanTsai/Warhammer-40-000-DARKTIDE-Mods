@@ -105,7 +105,13 @@ jobs:
           "LUAJIT_EXE=$exe" >> $env:GITHUB_ENV
           "LUAJIT_RECEIPT=$(Join-Path $env:AI_TEST_ENV_ROOT 'install-receipt.json')" >> $env:GITHUB_ENV
       - name: Install Pester into the tool root
-        run: pwsh -NoProfile -File .skill/scripts/Install-TestEnvironment.ps1 -Component Pester -ToolRoot $env:AI_TEST_ENV_ROOT
+        run: |
+          # Separate root: the Skill installer updates its own receipt shape.
+          $pesterRoot = Join-Path $env:RUNNER_TEMP 'pester-root'
+          pwsh -NoProfile -File .skill/scripts/Install-TestEnvironment.ps1 -Component Pester -ToolRoot $pesterRoot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item (Join-Path $pesterRoot 'modules') -Destination (Join-Path $env:AI_TEST_ENV_ROOT 'modules') -Recurse
+          Get-ChildItem (Join-Path $env:AI_TEST_ENV_ROOT 'modules/Pester') -Directory | Select-Object -ExpandProperty Name
       - name: Read game-source pin
         id: game_source_pin
         run: python mods/scripts/game_source_pin.py --skill-root .skill >> $env:GITHUB_OUTPUT
