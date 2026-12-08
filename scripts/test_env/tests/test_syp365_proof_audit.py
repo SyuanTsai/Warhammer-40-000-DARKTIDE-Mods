@@ -226,6 +226,11 @@ class PayloadTests(unittest.TestCase):
             proof.write_json(self.source / f"data/1.13.4/{category}.json",
                              dict(self.metadata, category=category, items=[self.item] if category == "blessings" else []))
         proof.write_json(self.source / "data/current.json", dict(self.metadata, path="data/1.13.4", versions=["1.13.4"]))
+        (self.source / ".gitignore").write_text(".pipeline-work/\n")
+        guard = self.source / "pipeline/ai-describe/lib/fixture.mjs"
+        guard.parent.mkdir(parents=True)
+        guard.write_text("// UNIT TEST ONLY: '--issues', 'off'; await outsideRepository(root, dirs[key])\n")
+        (guard.parent.parent / "prove.mjs").write_text("// UNIT TEST ONLY: await outsideRepository(root, out); runVerifyExplicit({ root, dirs\n")
         # Match the fixed repository's LF policy before creating its Git objects.
         for path in (self.source / "data").rglob("*.json"):
             path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
@@ -304,10 +309,10 @@ class PayloadTests(unittest.TestCase):
     def test_UnitT30_download_reinspection_rejects_extra_file(self):
         stage = self.make_artifact()
         self.assertEqual(len(proof.file_inventory(stage)["files"]), 27)
-        self.assertEqual(proof.recheck_artifact(stage, self.source)["baseline"]["count"], 67)
+        self.assertEqual(self.recheck(stage)["baseline"]["count"], 67)
         (stage / "unlisted.json").write_text("{}")
         with self.assertRaisesRegex(ValueError, "artifact file set"):
-            proof.recheck_artifact(stage, self.source)
+            self.recheck(stage)
 
     def make_artifact(self):
         stage = self.root / "artifact"
@@ -323,8 +328,14 @@ class PayloadTests(unittest.TestCase):
                            errors=[], unitTestFixture=True) for phase in proof.PHASES]
         self.put("artifact/audit.json", dict(payload, status="passed", failedChecks=[], permissions="passed",
                  temporaryBoundary=True, expectedSha=expected, boundaries=boundaries,
-                 offlineCases={case: "passed" for case in proof.RUNNER_CASES}, unitTestFixture=True))
+                 offlineCases={case: "passed" for case in proof.RUNNER_CASES}, unitTestFixture=True,
+                 runId="12345", auditBoundary=dict(before="audit", after="post-audit", status="passed", dataUnchanged=True)))
         return stage
+
+    def recheck(self, stage, source=None, **overrides):
+        metadata = dict(source_sha=self.source_sha, mods_sha="c" * 40, skill_sha="d" * 40, run_id="12345")
+        metadata.update(overrides)
+        return proof.recheck_artifact(stage, source or self.source, **metadata)
 
     # Scenario: Given matching forged input/output hashes, When auditing, Then recompute from published bytes.
     # Purpose: Agreement across artifact fields cannot establish a trustworthy input hash.
@@ -375,11 +386,11 @@ class PayloadTests(unittest.TestCase):
         (wrong / "unit-only.txt").write_text("wrong revision")
         self.commit_fixture(wrong)
         with self.assertRaisesRegex(ValueError, "published Source SHA"):
-            proof.recheck_artifact(stage, wrong)
+            self.recheck(stage, wrong)
         required = stage / "success/ai-output.json"
         required.unlink()
         with self.assertRaisesRegex(ValueError, "artifact file set"):
-            proof.recheck_artifact(stage, self.source)
+            self.recheck(stage)
 
     # Scenario: Given a different Source plus forged audit SHA records, When rechecking, Then use the external pin.
     # Purpose: Artifact metadata cannot authenticate its own replacement Source revision.
@@ -396,7 +407,7 @@ class PayloadTests(unittest.TestCase):
             boundary["checkouts"]["source"]["head"]["stdout"] = wrong_sha + "\n"
         proof.write_json(stage / "audit.json", value)
         with self.assertRaisesRegex(ValueError, "published Source SHA"):
-            proof.recheck_artifact(stage, wrong)
+            self.recheck(stage, wrong)
 
     # Scenario: Given a downloaded audit's forged binding, When rechecking, Then compare recomputed evidence.
     # Purpose: Source-binding metadata must agree with the independent calculation, like call counts and B.
@@ -404,7 +415,7 @@ class PayloadTests(unittest.TestCase):
         stage = self.make_artifact()
         self.change("artifact/audit.json", lambda v: v.update(sourceBinding=dict(inputHash="0" * 64)))
         with self.assertRaisesRegex(ValueError, "artifact recorded/recomputed mismatch"):
-            proof.recheck_artifact(stage, self.source)
+            self.recheck(stage)
 
     # Scenario: Given published numeric lexemes, When canonicalizing, Then follow the existing JS hash contract.
     # Purpose: Preserve integer/decimal/exponent spelling, LF, UTF-16 key ordering and numeric object keys.
@@ -425,3 +436,140 @@ class PayloadTests(unittest.TestCase):
         proof.write_json(path, value)
         with self.assertRaisesRegex(ValueError, "published bytes"):
             proof.audit_payload(self.root, self.item_id, self.source)
+
+    def audit_runtime(self, suffix="unit"):
+        mods, skill = self.root / ("mods-" + suffix), self.root / ("skill-" + suffix)
+        workflow = mods / ".github/workflows/syp-365-runner-proof.yml"
+        workflow.parent.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).resolve().parents[3] / ".github/workflows/syp-365-runner-proof.yml", workflow)
+        skill.mkdir()
+        (skill / "UNIT-TEST-ONLY.txt").write_text("Synthetic checkout; no model or real runner is executed.")
+        mods_sha, skill_sha = self.commit_fixture(mods), self.commit_fixture(skill)
+        runtime = self.root / ("runtime-" + suffix)
+        proof.stage_files(self.root, runtime, proof.whitelist("1.13.4", "blessings"))
+        environment = dict(MODS_DIR=str(mods), SOURCE_DIR=str(self.source), SKILL_DIR=str(skill),
+                           EXPECTED_MODS_SHA=mods_sha, EXPECTED_SOURCE_SHA=self.source_sha,
+                           EXPECTED_SKILL_SHA=skill_sha, ITEM_ID=self.item_id, PROOF_ROOT=str(runtime),
+                           FORMAL_OUTCOME="success", DRILL_OUTCOME="success", GITHUB_RUN_ID="12345")
+        for name in ("offline", "formal", "drill"):
+            (runtime / (name + ".exit")).write_text("0")
+        (runtime / "offline.tap").write_text("\n".join(f"ok {n} - {case} unit fixture" for n, case in enumerate(proof.RUNNER_CASES, 1)))
+        with mock.patch.object(proof.os, "environ", environment):
+            for phase in proof.PHASES:
+                if phase != "post-audit":
+                    proof.snapshot(phase)
+        return runtime, environment
+
+    # Scenario: Given only the pre-audit snapshot set, When rechecking, Then require a distinct post-audit boundary.
+    # Purpose: A successful payload cannot hide mutations made during independent audit or staging.
+    def test_UnitT75_recheck_rejects_pre_audit_only_boundaries(self):
+        stage = self.make_artifact()
+        self.change("artifact/audit.json", lambda v: v.update(boundaries=[b for b in v["boundaries"] if b["phase"] != "post-audit"]))
+        with self.assertRaisesRegex(ValueError, "artifact boundary phases"):
+            self.recheck(stage)
+
+    # Scenario: Given clean fixed fixture checkouts, When audit/staging completes, Then observe the post boundary outside them.
+    # Purpose: The real audit entry point must collect and compare all three checkouts and data after staging.
+    def test_InterT80_audit_staging_records_real_post_boundary(self):
+        runtime, environment = self.audit_runtime()
+        with mock.patch.object(proof.os, "environ", environment):
+            self.assertEqual(proof.audit(), 0)
+        audit = proof.read_json(runtime / "staging/audit.json")
+        self.assertEqual(audit["status"], "passed")
+        self.assertEqual(audit["boundaries"][-1]["phase"], "post-audit")
+        self.assertEqual(set(audit["boundaries"][-1]["checkouts"]), {"mods", "source", "skill"})
+        self.assertEqual(audit["boundaries"][0]["data"], audit["boundaries"][-1]["data"])
+        self.assertIs(audit["auditBoundary"]["dataUnchanged"], True)
+        post = runtime / "state/post-audit.json"
+        self.assertTrue(post.is_file())
+        self.assertTrue(all(not post.resolve().is_relative_to(Path(environment[k]).resolve())
+                            for k in ("MODS_DIR", "SOURCE_DIR", "SKILL_DIR")))
+        self.assertEqual(len(proof.file_inventory(runtime / "staging")["files"]), 27)
+        result = proof.recheck_artifact(runtime / "staging", self.source, environment["EXPECTED_SOURCE_SHA"],
+            mods_sha=environment["EXPECTED_MODS_SHA"], skill_sha=environment["EXPECTED_SKILL_SHA"], run_id="12345")
+        self.assertEqual(result["baseline"]["count"], 67)
+
+    # Scenario: Given a missing post observation, When audit finalizes, Then keep the available whitelist and a failed audit.
+    # Purpose: Merely keeping the earlier audit snapshot cannot satisfy the after-boundary guard.
+    def test_InterT81_missing_post_snapshot_preserves_failed_artifact(self):
+        runtime, environment = self.audit_runtime()
+        take = proof.snapshot
+        def missing(phase):
+            return None if phase == "post-audit" else take(phase)
+        with mock.patch.object(proof.os, "environ", environment), mock.patch.object(proof, "snapshot", side_effect=missing):
+            self.assertEqual(proof.audit(), 1)
+        audit = proof.read_json(runtime / "staging/audit.json")
+        self.assertEqual(audit["status"], "failed")
+        self.assertIn("boundary post-audit", audit["failedChecks"])
+        self.assertEqual(len(proof.file_inventory(runtime / "staging")["files"]), 27)
+
+    # Scenario: Given a mutation during staging, When the post boundary is collected, Then detect it and retain failure evidence.
+    # Purpose: Cover data bytes, ignored files beyond porcelain, and both other checkout status boundaries.
+    def test_InterT82_staging_mutations_are_detected_after_pre_audit_snapshot(self):
+        for target in ("data", "ignored", "mods", "skill"):
+            with self.subTest(target=target):
+                runtime, environment = self.audit_runtime(target)
+                original_stage = proof.stage_files
+                changed = None
+                def mutate(*args):
+                    nonlocal changed
+                    copied = original_stage(*args)
+                    if target == "data":
+                        changed = self.source / "data/1.13.4/blessings.json"
+                        changed.write_bytes(changed.read_bytes() + b" ")
+                    elif target == "ignored":
+                        changed = self.source / ".pipeline-work/post-marker"
+                        changed.parent.mkdir(exist_ok=True)
+                        changed.write_text("UNIT TEST ONLY: staging-side mutation")
+                    else:
+                        changed = Path(environment[target.upper() + "_DIR"]) / "post-marker"
+                        changed.write_text("UNIT TEST ONLY: staging-side mutation")
+                    return copied
+                original_data = (self.source / "data/1.13.4/blessings.json").read_bytes()
+                try:
+                    with mock.patch.object(proof.os, "environ", environment), mock.patch.object(proof, "stage_files", side_effect=mutate):
+                        self.assertEqual(proof.audit(), 1)
+                    audit = proof.read_json(runtime / "staging/audit.json")
+                    self.assertIn("boundary post-audit", audit["failedChecks"])
+                    self.assertEqual(len(proof.file_inventory(runtime / "staging")["files"]), 27)
+                    if target == "data":
+                        self.assertIs(audit["auditBoundary"]["dataUnchanged"], False)
+                    if target == "ignored":
+                        self.assertEqual(audit["boundaries"][0]["checkouts"]["source"]["status"]["stdout"], "")
+                        self.assertEqual(audit["boundaries"][-1]["checkouts"]["source"]["status"]["stdout"], "")
+                finally:
+                    (self.source / "data/1.13.4/blessings.json").write_bytes(original_data)
+                    if changed is not None and target != "data":
+                        changed.unlink()
+
+    # Scenario: Given a snapshot path resolving into a checkout, When recording post-audit, Then refuse the write.
+    # Purpose: A redirected output ancestor must not turn the audit's own metadata into a checkout mutation.
+    def test_UnitT83_post_snapshot_refuses_resolved_checkout_destination(self):
+        runtime, environment = self.audit_runtime()
+        target = runtime / "state/post-audit.json"
+        original = Path.resolve
+        def redirected(path, *args, **kwargs):
+            return self.source / "unsafe-post.json" if path == target else original(path, *args, **kwargs)
+        with mock.patch.object(proof.os, "environ", environment), mock.patch.object(Path, "resolve", new=redirected):
+            with self.assertRaisesRegex(ValueError, "snapshot output boundary"):
+                proof.snapshot("post-audit")
+        self.assertFalse((self.source / "unsafe-post.json").exists())
+
+    # Scenario: Given artifact-only run metadata, When rechecking, Then refuse to claim native Actions identity.
+    # Purpose: Independent run ID and all three SHAs must be supplied from outside the downloaded artifact.
+    def test_UnitT85_recheck_requires_independent_actions_metadata(self):
+        stage = self.make_artifact()
+        with self.assertRaisesRegex(ValueError, "Actions metadata"):
+            proof.recheck_artifact(stage, self.source)
+
+    # Scenario: Given an independent run ID or SHA mismatch, When rechecking, Then reject artifact identity.
+    # Purpose: Success cannot be transferred across Actions runs or any of the three revisions.
+    def test_UnitT86_recheck_rejects_each_native_metadata_mismatch(self):
+        stage = self.make_artifact()
+        for field, value in (("run_id", "67890"), ("mods_sha", "e" * 40),
+                             ("source_sha", "e" * 40), ("skill_sha", "e" * 40)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.recheck(stage, **{field: value})
+        for field in ("run_id", "mods_sha", "source_sha", "skill_sha"):
+            with self.subTest(missing=field), self.assertRaisesRegex(ValueError, "Actions metadata"):
+                self.recheck(stage, **{field: None})

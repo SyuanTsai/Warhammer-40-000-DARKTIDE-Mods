@@ -20,7 +20,7 @@ TOP_FILES = ("ai-input.json", "input-provenance.json", "ai-output.json",
 RUNNER_CASES = ("InterT10_D1", "InterT10_F1", "InterT10_O1")
 BASELINE_HASH = "ab64997997204585726c00114ced6063594e30fb2fb67f591df856cf8b577710"
 BASELINE_COUNT = 67
-PHASES = ("initial", "dependencies", "offline", "drill", "formal", "audit")
+PHASES = ("initial", "dependencies", "offline", "drill", "formal", "audit", "post-audit")
 SECTIONS = ("effect", "conditions", "calculation", "notes", "extra")
 SHA_PATTERN = r"[0-9a-f]{40}"
 ID_PATTERN = r"darktide:(skill|blessing):[a-z0-9_.:-]+"
@@ -242,7 +242,8 @@ def workflow_guard(text):
             < text.index("id: formal\n") < text.index("id: audit\n"), "workflow ordering")
     require("if: always()" in next((s for s in steps if "actions/upload-artifact@v4" in s), ""),
             "workflow failure upload")
-    for phase in PHASES:
+    # audit itself captures post-audit after it has inspected and staged the payload.
+    for phase in PHASES[:-1]:
         require("snapshot " + phase in text, "workflow snapshot " + phase)
 
 
@@ -551,22 +552,28 @@ def config():
     return roots, expected, root
 
 
-def recheck_artifact(stage, source, source_sha=None):
+def recheck_artifact(stage, source, source_sha=None, *, run_id=None, mods_sha=None, skill_sha=None):
     """Reinspect exactly the 27 downloaded files, without running any producer."""
+    metadata = dict(mods=mods_sha, source=source_sha, skill=skill_sha)
+    require(isinstance(run_id, str) and re.fullmatch(r"[1-9][0-9]*", run_id) is not None
+            and all(isinstance(sha, str) and re.fullmatch(SHA_PATTERN, sha) for sha in metadata.values()),
+            "independent Actions metadata required: run ID and all three SHAs")
     stage = Path(stage)
     input_value = read_json(safe_file(stage, "success/ai-input.json"))
     paths = whitelist(input_value["gameVersion"], input_value["category"]) + ["audit.json"]
     inventory = file_inventory(stage)
     require({row["path"] for row in inventory["files"]} == set(paths), "artifact file set")
     recorded = read_json(safe_file(stage, "audit.json"))
-    source_sha = source_sha if source_sha is not None else DEFAULT_SOURCE_SHA
     require(recorded["expectedSha"]["source"] == source_sha, "published Source SHA expectation")
+    require(recorded["runId"] == run_id and recorded["expectedSha"] == metadata, "Actions metadata mismatch")
     require(recorded["status"] == "passed" and recorded["failedChecks"] == [], "artifact audit failed")
     require(recorded["permissions"] == "passed" and recorded["temporaryBoundary"] is True,
             "artifact permissions/boundary")
     require(recorded["offlineCases"] == {case: "passed" for case in RUNNER_CASES}, "artifact offline cases")
     boundaries = recorded["boundaries"]
     require([b["phase"] for b in boundaries] == list(PHASES), "artifact boundary phases")
+    require(recorded.get("auditBoundary") == dict(before="audit", after="post-audit", status="passed", dataUnchanged=True),
+            "artifact audit post boundary")
     first = boundaries[0]
     for boundary in boundaries:
         require(not boundary["errors"] and first["data"] == boundary["data"], "artifact boundary/data")
@@ -584,6 +591,9 @@ def recheck_artifact(stage, source, source_sha=None):
 def snapshot(phase):
     roots, expected, root = config()
     target = root / "state" / (phase + ".json")
+    physical_target = target.resolve()
+    require(physical_target.is_relative_to(root) and all(not physical_target.is_relative_to(checkout)
+            for checkout in roots.values()), "snapshot output boundary")
     require(not target.exists(), "snapshot already exists")
     result = {"phase": phase, "checkouts": {}, "errors": []}
     for name, checkout in roots.items():
@@ -598,6 +608,7 @@ def snapshot(phase):
         result["errors"].append("data:" + type(error).__name__)
     write_json(target, result)
     require(not result["errors"], "snapshot failed")
+    return result
 
 
 def source_guard(source):
@@ -629,7 +640,7 @@ def audit():
     check("source issues/path guards", lambda: source_guard(roots["source"]))
     result["permissions"] = "passed" if not result["failedChecks"] else "failed"
     initial = optional_json(root / "state/initial.json")
-    for phase in PHASES:
+    for phase in PHASES[:-1]:
         boundary = optional_json(root / "state" / (phase + ".json"))
         result["boundaries"].append(boundary or {"phase": phase, "missing": True})
         def validate_boundary():
@@ -655,12 +666,34 @@ def audit():
     copied = check("safe staging", lambda: stage_files(root, stage, paths)) or []
     result["stagedFiles"] = copied + ["audit.json"]
     result.setdefault("version", input_value.get("gameVersion"))
-    if not result["failedChecks"] and len(copied) == 26:
-        result["status"] = "passed"
-    else:
-        if len(copied) != 26:
-            result["failedChecks"].append("missing whitelist files")
+    if len(copied) != 26:
+        result["failedChecks"].append("missing whitelist files")
     stage.mkdir(parents=True, exist_ok=True)
+    # Complete payload staging and preserve a failing provisional audit first.
+    # Only this outside-checkout metadata file is updated after the post snapshot.
+    pending = dict(result, failedChecks=[*result["failedChecks"], "boundary post-audit pending"])
+    write_json(stage / "audit.json", pending)
+    before_post_checks = len(result["failedChecks"])
+    check("post-audit snapshot", lambda: snapshot("post-audit"))
+    post = optional_json(root / "state/post-audit.json")
+    result["boundaries"].append(post or {"phase": "post-audit", "missing": True})
+    pre = optional_json(root / "state/audit.json")
+    def validate_post():
+        require(pre is not None and post is not None and pre["phase"] == "audit"
+                and post["phase"] == "post-audit" and not pre["errors"] and not post["errors"],
+                "missing/failed audit boundary")
+        for name in roots:
+            compare_snapshots(pre["checkouts"][name], post["checkouts"][name], expected[name])
+        require(pre["data"] == post["data"], "audit data changed")
+    check("boundary post-audit", validate_post)
+    data_unchanged = (pre is not None and post is not None and pre.get("data") is not None
+                      and pre["data"] == post.get("data"))
+    check("data post-audit", lambda: require(data_unchanged, "audit data inventory changed or missing"))
+    result["auditBoundary"] = dict(before="audit", after="post-audit",
+        status="passed" if len(result["failedChecks"]) == before_post_checks else "failed",
+        dataUnchanged=data_unchanged)
+    if not result["failedChecks"]:
+        result["status"] = "passed"
     write_json(stage / "audit.json", result)
     # Auxiliary usage is informational; never fill unavailable values with zero.
     lines = ["SYP-365 proof: " + result["status"], "", *[f"{n}: {s}" for n, s in expected.items()],
@@ -683,12 +716,16 @@ def main():
     parser.add_argument("phase", nargs="?", choices=PHASES)
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--source", type=Path)
-    parser.add_argument("--source-sha", help="Source SHA from independently verified run metadata; defaults to the fixed proof baseline")
+    parser.add_argument("--source-sha", help="Source SHA from independently verified Actions metadata")
+    parser.add_argument("--mods-sha", help="Mods SHA from independently verified Actions metadata")
+    parser.add_argument("--skill-sha", help="Skill SHA from independently verified Actions metadata")
+    parser.add_argument("--run-id", help="Native Actions run ID obtained independently of the artifact")
     args = parser.parse_args()
     try:
         if args.command == "recheck":
             require(args.artifact is not None and args.source is not None, "recheck paths")
-            recheck_artifact(args.artifact, args.source, args.source_sha)
+            recheck_artifact(args.artifact, args.source, args.source_sha, run_id=args.run_id,
+                             mods_sha=args.mods_sha, skill_sha=args.skill_sha)
             print("Artifact recheck passed")
             return 0
         roots, _, root = config()

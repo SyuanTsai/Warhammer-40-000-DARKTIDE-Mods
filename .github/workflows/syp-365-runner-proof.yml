@@ -139,7 +139,7 @@ jobs:
       - name: Record formal boundary including failure or skip
         if: always()
         run: python -B "$MODS_DIR/scripts/syp365_proof_audit.py" snapshot formal
-      - name: Independent audit and whitelist staging
+      - name: Independent audit, whitelist staging and post-audit boundary
         id: audit
         if: always()
         env:
@@ -148,6 +148,7 @@ jobs:
         run: |
           # Keep the audit running to preserve diagnostic artifacts after a failed snapshot.
           python -B "$MODS_DIR/scripts/syp365_proof_audit.py" snapshot audit || snapshot_failed=1
+          # audit records a fresh post-audit boundary after staging, outside all checkouts.
           python -B "$MODS_DIR/scripts/syp365_proof_audit.py" audit
       - uses: actions/upload-artifact@v4
         if: always()
