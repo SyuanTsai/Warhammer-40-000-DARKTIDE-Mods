@@ -134,3 +134,98 @@ jobs:
           name: syp743-loadout-a1-${{ github.run_id }}
           path: ${{ runner.temp }}\syp743-loadout-out
           retention-days: 7
+  # TEMPORARY (SYP-743 Loadout): regenerate the Skill LuaJIT execution fixtures
+  # on the Windows runner with the receipt-verified pinned LuaJIT, then run the
+  # full Skill Pester suite on them. Drop before any pull request to main.
+  temp-syp743-loadout-fixtures:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      SKILL_BRANCH: SYP-743-loadout-scanner
+      SKILL_SHA: 2dd8773e2531443c8aa5fc3dea6e98e19cab7f5a
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: mods
+          persist-credentials: false
+      - name: Clone Skill work branch at the expected commit
+        run: |
+          $env:AI_TEST_ENV_ROOT = Join-Path $env:RUNNER_TEMP 'ai-test-env'
+          $env:OUT = Join-Path $env:RUNNER_TEMP 'syp743-fixtures-out'
+          "AI_TEST_ENV_ROOT=$env:AI_TEST_ENV_ROOT" >> $env:GITHUB_ENV
+          "OUT=$env:OUT" >> $env:GITHUB_ENV
+          git -c core.autocrlf=false clone --branch $env:SKILL_BRANCH --single-branch https://github.com/SyuanTsai/Skill-Darktide-Translate.git .skill
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C .skill checkout --quiet $env:SKILL_SHA
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path $env:OUT | Out-Null
+          git -C .skill rev-parse HEAD | Tee-Object (Join-Path $env:OUT 'skill-head.txt')
+      - name: Install pinned LuaJIT with receipt
+        run: |
+          pwsh -NoProfile -File mods/scripts/test_env/Install-LuaJIT.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $commit = (Get-Content mods/config/test-environment.json -Raw | ConvertFrom-Json).luajit.commit
+          $exe = Join-Path $env:AI_TEST_ENV_ROOT "luajit\$commit\luajit.exe"
+          & $exe -v | Tee-Object (Join-Path $env:OUT 'luajit-version.txt')
+          Copy-Item (Join-Path $env:AI_TEST_ENV_ROOT 'install-receipt.json') $env:OUT
+          "LUAJIT_EXE=$exe" >> $env:GITHUB_ENV
+          "LUAJIT_RECEIPT=$(Join-Path $env:AI_TEST_ENV_ROOT 'install-receipt.json')" >> $env:GITHUB_ENV
+      - name: Install Pester into the tool root
+        run: |
+          $pesterRoot = Join-Path $env:RUNNER_TEMP 'pester-root'
+          pwsh -NoProfile -File .skill/scripts/Install-TestEnvironment.ps1 -Component Pester -ToolRoot $pesterRoot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item (Join-Path $pesterRoot 'modules') -Destination (Join-Path $env:AI_TEST_ENV_ROOT 'modules') -Recurse
+      - name: Read game-source pin
+        id: game_source_pin
+        run: |
+          $pin = Get-Content .skill/skills/auto-update-darktide-mod/assets/game-source-pin.json -Raw | ConvertFrom-Json
+          "commit=$($pin.commit)" >> $env:GITHUB_OUTPUT
+          "paths<<GAME_SOURCE_PATHS" >> $env:GITHUB_OUTPUT
+          foreach ($name in @($pin.files.PSObject.Properties.Name)) { "/$name" >> $env:GITHUB_OUTPUT }
+          "GAME_SOURCE_PATHS" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        with:
+          repository: Aussiemon/Darktide-Source-Code
+          ref: ${{ steps.game_source_pin.outputs.commit }}
+          path: .game-source
+          persist-credentials: false
+          sparse-checkout: ${{ steps.game_source_pin.outputs.paths }}
+          sparse-checkout-cone-mode: false
+      - name: Regenerate execution fixtures
+        working-directory: .skill
+        run: |
+          pwsh -NoProfile -File tests/runtime/LuaLocalizationExecution.LuaJIT.ps1 -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -RegenerateFixtures *>&1 | Tee-Object (Join-Path $env:OUT 'regenerate.log') | Select-Object -Last 40
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Collect regenerated fixtures
+        if: always()
+        working-directory: .skill
+        run: |
+          git status --short | Tee-Object (Join-Path $env:OUT 'skill-status.txt')
+          git diff --stat | Tee-Object (Join-Path $env:OUT 'skill-diff-stat.txt')
+          Copy-Item tests/fixtures/localization-execution -Destination (Join-Path $env:OUT 'localization-execution') -Recurse
+      - name: LuaJIT self-test
+        continue-on-error: true
+        working-directory: .skill
+        run: |
+          pwsh -NoProfile -File tests/runtime/LuaLocalizationExecution.LuaJIT.ps1 -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -SelfTest *>&1 | Tee-Object (Join-Path $env:OUT 'selftest.log') | Select-Object -Last 20
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Full Skill Pester suite with regenerated fixtures
+        continue-on-error: true
+        timeout-minutes: 120
+        working-directory: .skill
+        run: |
+          $manifest = Get-ChildItem (Join-Path $env:AI_TEST_ENV_ROOT 'modules/Pester') -Filter Pester.psd1 -Recurse | Select-Object -First 1
+          pwsh -NoProfile -File tests/Invoke-Tests.ps1 -PesterManifestPath $manifest.FullName -ToolRoot $env:AI_TEST_ENV_ROOT *>&1 | Tee-Object (Join-Path $env:OUT 'full-pester.log') | Select-Object -Last 30
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: syp743-loadout-fixtures-${{ github.run_id }}
+          path: ${{ runner.temp }}\syp743-fixtures-out
+          retention-days: 7
