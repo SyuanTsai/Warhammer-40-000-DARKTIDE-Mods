@@ -125,7 +125,7 @@ jobs:
         working-directory: .skill
         run: |
           git log --oneline -6
-          foreach ($rev in @('HEAD', 'd2afe8a', '92261f5', '9a8aa38')) {
+          foreach ($rev in @('HEAD')) {
             git show "${rev}:skills/auto-update-darktide-mod/assets/localization-exec-driver.lua" > "drv-$rev.lua"
             Write-Host "== $rev"
             & $env:LUAJIT_EXE -e "local f, e = loadfile('drv-$rev.lua'); print(f ~= nil, e)"
