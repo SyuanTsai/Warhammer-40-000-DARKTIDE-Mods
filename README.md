@@ -318,10 +318,10 @@
 
 ### [Remember Server Location](https://www.nexusmods.com/warhammer40kdarktide/mods/308)
     能夠固定預設的伺服器避免都是香港
-- MOD 網站最後更新日期：Last updated 03 November 2026, 11:05AM
-- MOD 版本：1.1.7
-- MOD 檔案名稱：RememberServerLocation 308 1.1.7 2026-11-03T03-05Z RZfXOZu5G
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 07 December 2026, 08:08PM
+- MOD 版本：1.1.8
+- MOD 檔案名稱：RememberServerLocation 308 1.1.8 2026-12-07T12-08Z ke28WeiRJ
+- 手動維護最後下載日期：2026-12-09
 - GitHub :
 - Source=>  https://github.com/deluxghost/darktide-mods
 - Fork  =>  https://github.com/SyuanTsai/darktide-mods-1
