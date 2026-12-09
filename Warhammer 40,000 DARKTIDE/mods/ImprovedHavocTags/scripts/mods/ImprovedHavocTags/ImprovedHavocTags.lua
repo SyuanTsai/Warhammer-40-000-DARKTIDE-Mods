@@ -3,8 +3,8 @@ local mod = get_mod("ImprovedHavocTags")
 --[[
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ Mod Name: Improved Havoc Tags                                                                                                    │
-│ Mod Author: Brunin (brufgsilva on Nexus)                                                                                        │
-│ Version: 3.2                                                                                                                    │
+│ Mod Author: Brunin (brufgsilva on Nexus)                                                                                         │
+│ Version: 3.3                                                                                                                     │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 --]]
 
@@ -320,6 +320,20 @@ mod:add_global_localize_strings({
         ja = "{#color(" .. get_color_string(mod:get("stimmed_minions")) .. ")}" .. Localize("loc_havoc_stimmed_minions_name") .. "{#reset()}",
         pl = "{#color(" .. get_color_string(mod:get("stimmed_minions")) .. ")}" .. Localize("loc_havoc_stimmed_minions_name") .. "{#reset()}",
         ["pt-br"] = "{#color(" .. get_color_string(mod:get("stimmed_minions")) .. ")}" .. Localize("loc_havoc_stimmed_minions_name") .. "{#reset()}",
+    },
+	loc_havoc_poxwalker_spewers_name = {
+        en = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        de = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        fr = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        it = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        ko = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        es = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        ["zh-cn"] = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        ["zh-tw"] = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        ru = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        ja = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        pl = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
+        ["pt-br"] = "{#color(" .. get_color_string(mod:get("poxwalker_spewers")) .. ")}" .. Localize("loc_havoc_poxwalker_spewers_name") .. "{#reset()}",
     },
     loc_circumstance_ember_title = {
         en = "{#color(" .. get_color_string(mod:get("ember")) .. ")}" .. Localize("loc_circumstance_ember_title") .. "{#reset()}",
