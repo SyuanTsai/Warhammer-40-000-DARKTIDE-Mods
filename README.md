@@ -675,10 +675,10 @@
 
 ### [Talent Tree UX Improvements](https://www.nexusmods.com/warhammer40kdarktide/mods/216)
    技能修改助手 - 能夠讓你快速地更換天賦支線
-- MOD 網站最後更新日期：Last updated 30 September 2026, 2:51AM
-- MOD 版本：1.11
-- MOD 檔案名稱：TalentRefundBelow 216 1.11 2026-09-29T18-51Z VWLqrWBBr.zip
-- 手動維護最後下載日期：2026-09-30
+- MOD 網站最後更新日期：Last updated 08 December 2026, 02:35AM
+- MOD 版本：1.12
+- MOD 檔案名稱：TalentRefundBelow 216 1.12 2026-12-07T18-35Z sXjHdXcXW
+- 手動維護最後下載日期：2026-12-09
 
 ### [Archivum Messelina](https://www.nexusmods.com/warhammer40kdarktide/mods/307)
     梅塞利納檔案館 - 改善苦修搜尋
