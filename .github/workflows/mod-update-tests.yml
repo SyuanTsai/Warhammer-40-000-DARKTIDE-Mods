@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      issues: read
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -46,11 +47,26 @@ jobs:
           access_token_scopes: https://www.googleapis.com/auth/drive.readonly
           create_credentials_file: false
           export_environment_variables: false
-      - name: Read-only archive and processed-folder listing
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: maintree
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read-only assisted-translation candidate export
+        working-directory: maintree
         env:
           GOOGLE_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
           GDRIVE_PROCESSED_FOLDER_ID: ${{ vars.GDRIVE_PROCESSED_FOLDER_ID }}
-        run: PYTHONPATH=. python .github/temp-syp832/archive_listing.py 1YCUgI1lFxt4NlLLSOgaZOr2BtBfHxC0w 1RE77wVQOIfv_TaObwyj8qAcgdeV6JxEN 1prvOSxoJdHxvRGtPiuPrycScuAH0HIoJ 1f2J88cNC7WTwbUIIro1XCZ_eSA3G3iCU 1oQ6Y_9VaSKbZsoDbiX4BYV3N8ZyIoOcw
+          GITHUB_TOKEN: ${{ github.token }}
+          OUT: ${{ runner.temp }}/syp832-assist
+        run: PYTHONPATH=. python ../.github/temp-syp832/assist_candidate.py 514:476:update 156:479:update 127:481:update 137:475:update 657:477:rename 1226:486:removed:ad3c518a8^
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: syp832-assist-${{ github.run_id }}
+          path: ${{ runner.temp }}/syp832-assist
+          retention-days: 7
 
   test:
     runs-on: ubuntu-latest
