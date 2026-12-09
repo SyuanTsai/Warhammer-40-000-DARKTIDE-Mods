@@ -5,6 +5,10 @@ on:
     - cron: "41 * * * *"
   workflow_dispatch:
     inputs:
+      backfill_nexus_id:
+        description: Nexus MOD ID to backfill
+        type: string
+        default: ""
       dry_run:
         description: Preview moves and Issue actions
         type: boolean
@@ -95,9 +99,13 @@ jobs:
           GDRIVE_PROCESSED_FOLDER_ID: ${{ vars.GDRIVE_PROCESSED_FOLDER_ID }}
           GDRIVE_UNRECOGNIZED_FOLDER_ID: ${{ vars.GDRIVE_UNRECOGNIZED_FOLDER_ID }}
           INTAKE_DRY_RUN: ${{ inputs.dry_run }}
+          INTAKE_BACKFILL_NEXUS_ID: ${{ inputs.backfill_nexus_id }}
         run: |
           args=()
           if [[ "$INTAKE_DRY_RUN" == "true" ]]; then
             args+=(--dry-run)
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && -n "$INTAKE_BACKFILL_NEXUS_ID" ]]; then
+            args+=(--backfill-nexus-id "$INTAKE_BACKFILL_NEXUS_ID")
           fi
           python -m scripts.mod_update_watch.intake "${args[@]}"

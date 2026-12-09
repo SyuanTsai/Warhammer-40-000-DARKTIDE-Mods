@@ -1116,3 +1116,21 @@ pullRequest {
 - `review-evidence.json` 的 effort、request event 來源/文字/時間、Copilot reviewer、review ID 與 commit OID 通過第 14.4 節條件。
 - reviews、threads 與 comments 分頁全部完成，unresolved thread 為零；`review-feedback.json` 顯示 review body 內的 normal、optional 與 suppressed feedback 都已分類。
 - `reviewed_oid` 寫入同一 HEAD 後，state 才能設為 `awaiting-user-merge`。
+
+
+## 已處理檔案收件補登
+
+在 `MOD drive intake` 手動執行時，設定 `backfill_nexus_id` 為單一 Nexus MOD ID；可同時選擇 `dry_run` 預覽。留空或排程執行維持原有收件行為。補登只讀取 `已處理/<N>`，不搬移檔案。
+
+補登留言前須符合 B1–B8：
+
+- B1：MOD 已登錄，且 Nexus marker 對應唯一開啟中的更新 Issue。
+- B2：Issue 既有收件 marker 不得含相同 Drive 檔案 ID 或 Nexus file ID。
+- B3：資料夾中符合 Issue `latest_file_id` 的檔案恰好一個。
+- B4：Drive 的 MD5、Nexus 查詢鍵與重新下載計算的 MD5 一致。
+- B5：Nexus 查詢唯一命中 Darktide 檔案，MOD ID 為 N，類別為 MAIN。
+- B6：沿用既有收據 marker，重新解析後才留言；留言註記檔案已在 `已處理/<N>`。
+- B7：dry run 只預覽，不留言。
+- B8：只由手動觸發且填入 ID 啟用，一次處理一個 MOD；排程和未填 ID 的一般收件維持原樣。
+
+任一檢查失敗時查看 workflow 的 step summary；修正原因後再執行。
