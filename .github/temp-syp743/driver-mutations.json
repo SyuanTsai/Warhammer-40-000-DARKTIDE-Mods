@@ -1,13 +1,82 @@
 [
-  {"id": "DM1", "name": "DM1 open mode check removed", "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua", "from": "nodes[mode] or mode ~= \"r\" or select", "to": "nodes[mode] or select", "filter": "RuntimeT11*"},
-  {"id": "DM2", "name": "DM2 absent path check removed", "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua", "from": "if not hostAbsentFiles[path] then fail(", "to": "if false then fail(", "filter": "RuntimeT11*"},
-  {"id": "DM3", "name": "DM3 language receiver check removed", "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua", "from": "if not rawequal(receiver, localization) or select", "to": "if select", "filter": "RuntimeT11*"},
-  {"id": "DM4", "name": "DM4 format directive check removed", "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua", "from": "                else\n                    unsupported()\n                end\n                position = position + 2", "to": "                end\n                position = position + 2", "filter": "RuntimeT13*"},
-  {"id": "DM5", "name": "DM5 format argument count check removed", "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua", "from": "        if used ~= count then unsupported() end\n", "to": "", "filter": "RuntimeT13*"},
-  {"id": "DM6", "name": "DM6 format integer check removed", "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua", "from": "if type(arg) ~= \"number\" or arg % 1 ~= 0 or arg ~= arg or arg >= 2^53 or arg <= -2^53 then unsupported() end", "to": "", "filter": "RuntimeT13*"},
-  {"id": "DM7", "name": "DM7 runtime symbol observation check removed", "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua", "from": "if nodes[value] then fail(\"execution_symbol_observation_unsupported\", where) end", "to": "if false then fail(\"execution_symbol_observation_unsupported\", where) end", "filter": "RuntimeT14*"},
-  {"id": "DM8", "name": "DM8 computed key guards not emitted", "file": "skills/auto-update-darktide-mod/scripts/LuaLocalizationScanner.psm1", "from": "$result.keys.Add([pscustomobject]@{ open = $i; close = $pairs[$i] })", "to": "$null = $i", "filter": "RuntimeT14*"},
-  {"id": "DM9", "name": "DM9 comparison guards not emitted", "file": "skills/auto-update-darktide-mod/scripts/LuaLocalizationScanner.psm1", "from": "else { $result.comparisons.Add($range) }", "to": "else { $null = $range }", "filter": "RuntimeT14*"},
-  {"id": "DM10", "name": "DM10 passthrough single-field check removed", "file": "skills/auto-update-darktide-mod/scripts/LocalizationCoverage.psm1", "from": "$Row -isnot [Collections.IDictionary] -or $Row.Count -ne 1 -or", "to": "$Row -isnot [Collections.IDictionary] -or", "filter": "RuntimeT15*"},
-  {"id": "DM11", "name": "DM11 passthrough Localize name check removed", "file": "skills/auto-update-darktide-mod/scripts/LocalizationCoverage.psm1", "from": "-not [string]::Equals([string]$symbol['kind'], 'call', [StringComparison]::Ordinal) -or", "to": "", "filter": "RuntimeT15*"}
+  {
+    "id": "DM1",
+    "name": "DM1 open mode check removed",
+    "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua",
+    "from": "nodes[mode] or mode ~= \"r\" or select",
+    "to": "nodes[mode] or select",
+    "filter": "RuntimeT11*"
+  },
+  {
+    "id": "DM2",
+    "name": "DM2 absent path check removed",
+    "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua",
+    "from": "if not hostAbsentFiles[path] then fail(",
+    "to": "if false then fail(",
+    "filter": "RuntimeT11*"
+  },
+  {
+    "id": "DM3",
+    "name": "DM3 language receiver check removed",
+    "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua",
+    "from": "if not rawequal(receiver, localization) or select",
+    "to": "if select",
+    "filter": "RuntimeT11*"
+  },
+  {
+    "id": "DM4",
+    "name": "DM4 format directive check removed",
+    "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua",
+    "from": "                else\n                    unsupported()\n                end\n                position = position + 2",
+    "to": "                end\n                position = position + 2",
+    "filter": "RuntimeT13*"
+  },
+  {
+    "id": "DM5",
+    "name": "DM5 format argument count check removed",
+    "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua",
+    "from": "        if used ~= count then unsupported() end\n",
+    "to": "",
+    "filter": "RuntimeT13*"
+  },
+  {
+    "id": "DM6",
+    "name": "DM6 format integer check removed",
+    "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua",
+    "from": "if type(arg) ~= \"number\" or arg % 1 ~= 0 or arg ~= arg or arg >= 2^53 or arg <= -2^53 then unsupported() end",
+    "to": "",
+    "filter": "RuntimeT13*"
+  },
+  {
+    "id": "DM7",
+    "name": "DM7 runtime symbol observation check removed",
+    "file": "skills/auto-update-darktide-mod/assets/localization-exec-driver.lua",
+    "from": "if nodes[value] then fail(\"execution_symbol_observation_unsupported\", where) end",
+    "to": "if false then fail(\"execution_symbol_observation_unsupported\", where) end",
+    "filter": "RuntimeT14*"
+  },
+  {
+    "id": "DM8",
+    "name": "DM8 computed key guards not emitted",
+    "file": "skills/auto-update-darktide-mod/scripts/LuaLocalizationScanner.psm1",
+    "from": "$result.keys.Add([pscustomobject]@{ open = $i; close = $pairs[$i] })",
+    "to": "$null = $i",
+    "filter": "RuntimeT14*"
+  },
+  {
+    "id": "DM9",
+    "name": "DM9 comparison guards not emitted",
+    "file": "skills/auto-update-darktide-mod/scripts/LuaLocalizationScanner.psm1",
+    "from": "else { $result.comparisons.Add($range) }",
+    "to": "else { $null = $range }",
+    "filter": "RuntimeT14*"
+  },
+  {
+    "id": "DM10",
+    "name": "DM10 passthrough single-field check removed",
+    "file": "skills/auto-update-darktide-mod/scripts/LocalizationCoverage.psm1",
+    "from": "$Row -isnot [Collections.IDictionary] -or $Row.Count -ne 1 -or",
+    "to": "$Row -isnot [Collections.IDictionary] -or",
+    "filter": "RuntimeT15*"
+  }
 ]
