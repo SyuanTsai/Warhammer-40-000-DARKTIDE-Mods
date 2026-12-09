@@ -700,10 +700,10 @@
 
 ### [Solo Play (Havoc Update)](https://www.nexusmods.com/warhammer40kdarktide/mods/176)
     單人遊戲 - 支援浩劫模式
-- MOD 網站最後更新日期：Last updated 10 November 2026, 01:31AM
-- MOD 版本：2.6.11
-- MOD 檔案名稱：SoloPlay 176 2.6.11 2026-11-09T17-31Z 5gEeTgDkp
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 09 December 2026, 03:03AM
+- MOD 版本：2.7.1
+- MOD 檔案名稱：SoloPlay 176 2.7.1 2026-12-08T19-03Z GAN5MAm8L
+- 手動維護最後下載日期：2026-12-10
 
 ### [KeepSwinging](https://www.nexusmods.com/warhammer40kdarktide/mods/88)
     自動輕擊

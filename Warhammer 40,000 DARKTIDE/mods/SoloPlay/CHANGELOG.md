@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.7.1
+
+- Added min and max Boss Blight Marks options to Havoc modifiers
+- Increased the maximum Expedition points of interest per zone to 7
+
+## 2.7.0
+
+- Refactored Solo Play UI
+- Supported multi-select Havoc conditions
+- Supported multiple Expedition options
+- Added a Mission Seed option for Normal / Havoc / Expeditions mode
+- Improved gamepad navigation experience
+
 ## 2.6.11
 
 - Fixed Spillway enemy replacements affecting later missions
