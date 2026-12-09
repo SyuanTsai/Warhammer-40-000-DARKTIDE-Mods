@@ -1129,6 +1129,7 @@ pullRequest {
 - B3：資料夾中符合 Issue `latest_file_id` 的檔案恰好一個。
 - B4：Drive 的 MD5、Nexus 查詢鍵與重新下載計算的 MD5 一致。
 - B5：Nexus 查詢唯一命中 Darktide 檔案，MOD ID 為 N，類別為 MAIN。
+  `已處理/<N>` 內若有無關檔案使 MD5 查詢結果無法唯一辨識，B5 會擋下整件補登。這是預期行為。
 - B6：沿用既有收據 marker，重新解析後才留言；留言註記檔案已在 `已處理/<N>`。
 - B7：dry run 只預覽，不留言。
 - B8：只由手動觸發且填入 ID 啟用，一次處理一個 MOD；排程和未填 ID 的一般收件維持原樣。

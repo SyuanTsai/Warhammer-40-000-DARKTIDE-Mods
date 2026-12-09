@@ -106,6 +106,10 @@ jobs:
             args+=(--dry-run)
           fi
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && -n "$INTAKE_BACKFILL_NEXUS_ID" ]]; then
+            if [[ ! "$INTAKE_BACKFILL_NEXUS_ID" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::backfill_nexus_id must be a positive ASCII integer without leading zeros."
+              exit 1
+            fi
             args+=(--backfill-nexus-id "$INTAKE_BACKFILL_NEXUS_ID")
           fi
           python -m scripts.mod_update_watch.intake "${args[@]}"

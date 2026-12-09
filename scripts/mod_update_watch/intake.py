@@ -16,7 +16,10 @@ from pathlib import Path
 from .detect import file_category, file_version, uploaded_at
 from .drive import DriveClient, DriveError, DriveSizeLimit, FOLDER_MIME, InvalidDriveText, validate_id
 from .handoff import build_received_marker, parse_received_markers, valid_source_url
-from .issues import AMBIGUOUS_MAIN, FILE_MARKER, GitHubClient, GitHubError, _time, find_existing, issue_markers
+from .issues import (
+    AMBIGUOUS_MAIN, FILE_MARKER, MISSING_BASELINE_MARKER, GitHubClient, GitHubError,
+    _time, find_existing, issue_markers,
+)
 from .nexus import GAME_DOMAIN, RATE_HEADERS, NexusClient, NexusError
 from .registry import _normalized_name, load_registry, parse_uploaded, positive_id
 from .safe_extract import (
@@ -130,7 +133,7 @@ def _candidates(drive, upload):
     return sorted(candidates, key=lambda item: _sort_key(item.file))
 
 
-def _nexus_match(payload):
+def _nexus_match(payload, *, unique_row=False):
     matches = {}
     for item in payload if isinstance(payload, list) else [payload]:
         if not isinstance(item, dict):
@@ -143,6 +146,8 @@ def _nexus_match(payload):
             continue
         mod_id, file_id = positive_id(mod.get("mod_id")), positive_id(file.get("file_id"))
         if mod_id and file_id:
+            if unique_row and matches:
+                return None, "Nexus MD5 命中多筆 Darktide 檔案，無法唯一辨識"
             upload = uploaded_at(file) or parse_uploaded(_text(file.get("uploaded_time"), ""))
             page_update = (uploaded_at({"uploaded_timestamp": mod.get("updated_timestamp")})
                            or parse_uploaded(_text(mod.get("updated_time"), "")))
@@ -256,8 +261,8 @@ class Intake:
         self.unrecognized_items = []
         self.errors = []
 
-    def _record(self, candidate, detail):
-        prefix = "預計 " if self.dry_run else ""
+    def _record(self, candidate, detail, *, preview_prefix="預計 "):
+        prefix = preview_prefix if self.dry_run else ""
         self.actions.append(f"{_markdown(_file_name(candidate.file))}｜{prefix}{detail}")
 
     def _identify(self, filename, clues=(), *, exact=False):
@@ -454,12 +459,14 @@ class Intake:
             if len(parse_received_markers(marker)) != 1:
                 self.errors.append("B6：收件標記無法解析")
                 return
-            body += f"\n\n補登：檔案已在已處理/{match.mod_id}"
-            message = f"{body}\n\n{marker}"
+            backfill_note = f"補登：檔案已在已處理/{match.mod_id}"
             if not self.dry_run:
-                self.github.comment(backfill_issue, message)
+                self.github.comment(backfill_issue, f"{body}\n\n{backfill_note}\n\n{marker}")
             self.counts["Nexus 正式版"] += 1
-            self._record(candidate, message)
+            number = positive_id(backfill_issue.get("number"))
+            self._record(candidate, f"補登留言 Issue #{number}", preview_prefix="預計")
+            if self.dry_run:
+                self.actions.append(backfill_note)
             return
         self._received(candidate, match.mod_id, f"{body}\n\n{marker}", note=note, opening=opening)
 
@@ -525,6 +532,9 @@ class Intake:
             if re.findall(r"<!-- mod-update-watch:nexus_id=([0-9]+) -->", body) != [str(nexus_id)]:
                 self.errors.append("B1：nexus_id marker 並非唯一")
                 return
+            if MISSING_BASELINE_MARKER in body:
+                self.errors.append("B3：基準不可用")
+                return
             files = FILE_MARKER.findall(body)
             latest = positive_id(files[0]) if len(files) == 1 and AMBIGUOUS_MAIN not in body else None
             if not latest:
@@ -533,7 +543,7 @@ class Intake:
             folders = [item for item in self.drive.list_children(self.processed)
                        if item.get("name") == str(nexus_id) and item.get("mimeType") == FOLDER_MIME]
             if len(folders) != 1:
-                self.errors.append("B3：已處理資料夾無法唯一辨識")
+                self.errors.append(f"B3：已處理/{nexus_id} 資料夾應有 1 個，實際有 {len(folders)} 個")
                 return
             parent = validate_id(folders[0].get("id"))
             found = []
@@ -547,7 +557,7 @@ class Intake:
                 payload = self.nexus.md5_search(digest)
                 if payload is None:
                     continue
-                match, reason = _nexus_match(payload)
+                match, reason = _nexus_match(payload, unique_row=True)
                 if match is None:
                     self.errors.append(f"B5：{reason}")
                     return
@@ -658,6 +668,12 @@ def _max_files(value):
     return count
 
 
+def _backfill_nexus_id(value):
+    if not re.fullmatch(r"\A[1-9][0-9]*\Z", value):
+        raise argparse.ArgumentTypeError("--backfill-nexus-id 必須是無前導零的 ASCII 正整數")
+    return int(value)
+
+
 def _report_target(path, root):
     target = (root / path).resolve()
     for repo in (root, ROOT):
@@ -671,7 +687,7 @@ def main(argv=None, *, root=None, drive_transport=None, nexus_transport=None,
          github_transport=None, archive_options=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--backfill-nexus-id", type=_max_files)
+    parser.add_argument("--backfill-nexus-id", type=_backfill_nexus_id)
     parser.add_argument("--max-files", type=_max_files, default=20)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args(argv)

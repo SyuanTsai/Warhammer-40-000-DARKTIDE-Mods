@@ -271,3 +271,161 @@ class BackfillTests(unittest.TestCase):
         self.assertIn("B1", report)
         self.assertFalse(self.github_writes)
         self.assertFalse(self.drive_writes)
+
+    # Scenario: Given a generated receipt that reparses to zero or two markers, backfill stops.
+    # Purpose: Require exactly one parsed marker before writing to GitHub.
+    def test_UnitT19_rejects_receipt_that_does_not_reparse_once(self):
+        for count in (0, 2):
+            with self.subTest(count=count):
+                self.setUp()
+                self.prepare()
+
+                def parse(body):
+                    return parse_received_markers(body) * count
+
+                with patch("scripts.mod_update_watch.intake.parse_received_markers", side_effect=parse):
+                    status, report = self.run_backfill()
+
+                self.assertEqual(status, 1)
+                self.assertIn("B6", report)
+                self.assertFalse(self.github_writes)
+                self.assertFalse(self.drive_writes)
+
+    # Scenario: Given no processed folder for this MOD, backfill reports B3.
+    # Purpose: Handle an empty folder search before accessing the result.
+    def test_UnitT20_rejects_missing_processed_folder(self):
+        self.prepare()
+        self.folders["processed"].clear()
+
+        status, report = self.run_backfill()
+
+        self.assertEqual(status, 1)
+        self.assertIn("B3", report)
+        self.assertFalse(self.nexus_calls)
+        self.assertFalse(self.github_writes)
+        self.assertFalse(self.drive_writes)
+
+    # Scenario: Given two processed folders named for this MOD, backfill reports B3.
+    # Purpose: Avoid choosing an arbitrary folder even when one contains the target.
+    def test_UnitT21_rejects_duplicate_processed_folder(self):
+        self.prepare()
+        self.folder("duplicate-42", "42", "processed")
+
+        status, report = self.run_backfill()
+
+        self.assertEqual(status, 1)
+        self.assertIn("B3", report)
+        self.assertFalse(self.nexus_calls)
+        self.assertFalse(self.github_writes)
+        self.assertFalse(self.drive_writes)
+
+    # Scenario: Given a file with no Drive md5Checksum, backfill reports B4.
+    # Purpose: Prevent downloads or Nexus lookups without the Drive digest.
+    def test_UnitT22_rejects_missing_drive_digest(self):
+        self.prepare()
+        del self.folders["dir-42"][0]["md5Checksum"]
+
+        status, report = self.run_backfill()
+
+        self.assertEqual(status, 1)
+        self.assertIn("B4", report)
+        self.assertFalse(self.nexus_calls)
+        self.assertFalse(self.media_reads)
+        self.assertFalse(self.github_writes)
+        self.assertFalse(self.drive_writes)
+
+    # Scenario: Given a matching file ID among multiple Darktide MD5 hits, backfill reports B5.
+    # Purpose: Keep an otherwise eligible receipt from masking an ambiguous response.
+    def test_UnitT23_rejects_multiple_darktide_hits(self):
+        for other_file_id in (12, 13):
+            with self.subTest(other_file_id=other_file_id):
+                self.setUp()
+                self.prepare()
+                self.payload.append({
+                    **self.match,
+                    "file_details": {**self.match["file_details"], "file_id": other_file_id},
+                })
+
+                status, report = self.run_backfill()
+
+                self.assertEqual(status, 1)
+                self.assertIn("B5", report)
+                self.assertFalse(self.media_reads)
+                self.assertFalse(self.github_writes)
+                self.assertFalse(self.drive_writes)
+
+    # Scenario: Given a matching MOD and file ID from another game, backfill reports B5.
+    # Purpose: Require Darktide identity independently of the numeric IDs.
+    def test_UnitT24_rejects_non_darktide_hit(self):
+        self.prepare()
+        self.match["mod"]["domain_name"] = "other-game"
+
+        status, report = self.run_backfill()
+
+        self.assertEqual(status, 1)
+        self.assertIn("B5", report)
+        self.assertFalse(self.media_reads)
+        self.assertFalse(self.github_writes)
+        self.assertFalse(self.drive_writes)
+
+    # Scenario: Given noncanonical IDs or an ASCII positive ID, the CLI rejects or accepts them respectively.
+    # Purpose: Enforce the same string format before contacting external services.
+    def test_UnitT25_cli_requires_canonical_ascii_nexus_id(self):
+        self.prepare()
+        for invalid in ("+42", " 42", "42 ", "4_2", "０４２", "0", "042"):
+            with self.subTest(value=invalid):
+                with self.assertRaises(SystemExit) as error:
+                    self.invoke("--backfill-nexus-id", invalid)
+                self.assertEqual(error.exception.code, 2)
+                self.assertFalse(self.nexus_calls)
+                self.assertFalse(self.github_writes)
+                self.assertFalse(self.drive_writes)
+
+        status, _ = self.run_backfill()
+        self.assertEqual(status, 0)
+        self.assertEqual(len(self.github_writes), 1)
+
+    # Scenario: Given manual workflow input, the shell checks its syntax before passing it to intake.
+    # Purpose: Require an error annotation and exit before invoking the CLI for malformed input.
+    def test_UnitT26_workflow_validates_nexus_id_before_intake(self):
+        from pathlib import Path
+
+        workflow = (Path(__file__).resolve().parents[3] / ".github/workflows/mod-drive-intake.yml").read_text(encoding="utf-8")
+        self.assertRegex(
+            workflow,
+            r'if \[\[ ! "\$INTAKE_BACKFILL_NEXUS_ID" =~ \^\[1-9\]\[0-9\]\*\$ \]\]; then\s+'
+            r'echo "::error::[^"\n]+"\s+exit 1\s+fi\s+args\+=\(--backfill-nexus-id',
+        )
+
+    # Scenario: Given a valid receipt in live or dry-run mode, the summary names the Issue without embedding a marker.
+    # Purpose: Keep machine-readable handoff data in the GitHub comment only.
+    def test_UnitT27_summary_reports_comment_action_without_marker(self):
+        for args, action in (((), "補登留言"), (("--dry-run",), "預計補登留言")):
+            with self.subTest(action=action):
+                self.setUp()
+                self.prepare()
+
+                status, report = self.run_backfill(*args)
+
+                self.assertEqual(status, 0)
+                summary = self.summary.read_text(encoding="utf-8")
+                self.assertEqual(summary, report)
+                self.assertIn(f"- Sample-42-1.zip｜{action} Issue #7", summary.splitlines())
+                self.assertNotIn("<!-- mod-drive-intake:received", summary)
+                self.assertEqual(len(self.github_writes), 0 if args else 1)
+
+    # Scenario: Given a matching Issue marked as missing its baseline, backfill reports why it is blocked.
+    # Purpose: Match discovery and avoid writing a receipt for a target it cannot process.
+    def test_UnitT28_rejects_missing_baseline(self):
+        from scripts.mod_update_watch.issues import MISSING_BASELINE_MARKER
+
+        self.prepare()
+        self.issue_list[0]["body"] += "\n\n" + MISSING_BASELINE_MARKER
+
+        status, report = self.run_backfill()
+
+        self.assertEqual(status, 1)
+        self.assertIn("B3：基準不可用", report)
+        self.assertFalse(self.nexus_calls)
+        self.assertFalse(self.github_writes)
+        self.assertFalse(self.drive_writes)
