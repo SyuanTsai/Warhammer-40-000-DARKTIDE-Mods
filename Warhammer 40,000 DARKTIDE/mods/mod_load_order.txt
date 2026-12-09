@@ -46,7 +46,7 @@ NoBrainer
 --DecodeMinigameSolver
 --TrainSolver   -- OK 
 --Tree_Helper
---ScanHelper    -- OK 
+--ScanMinigameHelper    -- OK 
 
 -- 只會設定一次的MOD
 modular_menu_buttons
