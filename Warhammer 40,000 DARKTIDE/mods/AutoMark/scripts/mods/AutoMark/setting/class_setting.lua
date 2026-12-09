@@ -17,20 +17,32 @@ for class_name, _ in pairs(Archetypes) do
     BASE_CLASSES[class_name] = true
 end
 -- Additional Class Name for Arbites and Veteran
+local VETERAN_FOCUS_TARGET = "veteran_focus_target"
 local ADAMANT_COMPANION    = "adamant_companion"
 local CRYPTIC_SERVO_SKULL  = "cryptic_servo_skull"
-local VETERAN_FOCUS_TARGET = "veteran_focus_target"
+local DAUNTLESS_TAUNT      = "dauntless_taunt"
 -- Valid Class Names
 local VALID_CLASSES        = {
     [ADAMANT_COMPANION] = true,
     [CRYPTIC_SERVO_SKULL] = true,
     [VETERAN_FOCUS_TARGET] = true,
+    [DAUNTLESS_TAUNT] = true,
 }
 for class_name, _ in pairs(Archetypes) do
     VALID_CLASSES[class_name] = true
 end
 
+-- Vetran Focus Targetg Default Settings
+local VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS = table_clone(DEFAULT_CLASS_SETTINGS)
+VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS.toggle_class = false
+VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS.interval = 0
+local veteran_focus_target_breed_priorities = VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS.breed_priorities
+veteran_focus_target_breed_priorities["chaos_mutator_daemonhost_passive"] = 0
+veteran_focus_target_breed_priorities["chaos_daemonhost_torment_passive"] = 0
+
+-- Adamant Companion Default Settings
 local ADAMANT_COMPANION_DEFAULT_CLASS_SETTINGS = table_clone(DEFAULT_CLASS_SETTINGS)
+ADAMANT_COMPANION_DEFAULT_CLASS_SETTINGS.toggle_class = false
 ADAMANT_COMPANION_DEFAULT_CLASS_SETTINGS.interval = 0
 local adamant_companion_breed_priorities = ADAMANT_COMPANION_DEFAULT_CLASS_SETTINGS.breed_priorities
 adamant_companion_breed_priorities["chaos_daemonhost_passive"] = 0
@@ -39,7 +51,9 @@ adamant_companion_breed_priorities["chaos_daemonhost_torment_passive"] = 0
 adamant_companion_breed_priorities["chaos_ogryn_houndmaster"] = 0
 adamant_companion_breed_priorities["chaos_poxwalker_bomber"] = 0
 
+-- Cryptic Servo Skull Default Settings
 local CRYPTIC_SERVO_SKULL_DEFAULT_CLASS_SETTINGS = table_clone(DEFAULT_CLASS_SETTINGS)
+CRYPTIC_SERVO_SKULL_DEFAULT_CLASS_SETTINGS.toggle_class = false
 CRYPTIC_SERVO_SKULL_DEFAULT_CLASS_SETTINGS.interval = 0
 local cryptic_servo_skull_breed_priorities = CRYPTIC_SERVO_SKULL_DEFAULT_CLASS_SETTINGS.breed_priorities
 cryptic_servo_skull_breed_priorities["chaos_daemonhost_passive"] = 0
@@ -47,11 +61,14 @@ cryptic_servo_skull_breed_priorities["chaos_mutator_daemonhost_passive"] = 0
 cryptic_servo_skull_breed_priorities["chaos_daemonhost_torment_passive"] = 0
 cryptic_servo_skull_breed_priorities["chaos_poxwalker_bomber"] = 0
 
-local VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS = table_clone(DEFAULT_CLASS_SETTINGS)
-VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS.interval = 0
-local veteran_focus_target_breed_priorities = VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS.breed_priorities
--- veteran_focus_target_breed_priorities["chaos_daemonhost_passive"] = 0
-veteran_focus_target_breed_priorities["chaos_mutator_daemonhost_passive"] = 0
+-- Dauntless Taunt Default Settings
+local DAUNTLESS_TAUNT_DEFAULT_CLASS_SETTINGS = table_clone(DEFAULT_CLASS_SETTINGS)
+DAUNTLESS_TAUNT_DEFAULT_CLASS_SETTINGS.toggle_class = false
+DAUNTLESS_TAUNT_DEFAULT_CLASS_SETTINGS.interval = 0
+local dauntless_taunt_breed_priorities = DAUNTLESS_TAUNT_DEFAULT_CLASS_SETTINGS.breed_priorities
+dauntless_taunt_breed_priorities["chaos_daemonhost_passive"] = 0
+dauntless_taunt_breed_priorities["chaos_mutator_daemonhost_passive"] = 0
+dauntless_taunt_breed_priorities["chaos_daemonhost_torment_passive"] = 0
 
 local function get_default_class_settings(class_name)
     if class_name == ADAMANT_COMPANION then
@@ -60,7 +77,10 @@ local function get_default_class_settings(class_name)
         return CRYPTIC_SERVO_SKULL_DEFAULT_CLASS_SETTINGS
     elseif class_name == VETERAN_FOCUS_TARGET then
         return VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS
+    elseif class_name == DAUNTLESS_TAUNT then
+        return DAUNTLESS_TAUNT_DEFAULT_CLASS_SETTINGS
     end
+
     return DEFAULT_CLASS_SETTINGS
 end
 
@@ -182,6 +202,8 @@ function mod:get_class_settings(tag_name)
         return auto_mark_settings[ADAMANT_COMPANION]
     elseif tag_name == TAG_NAMES.SERVO_SKULL_TAG then
         return auto_mark_settings[CRYPTIC_SERVO_SKULL]
+    elseif tag_name == TAG_NAMES.SISTER_TAG then
+        return auto_mark_settings[DAUNTLESS_TAUNT]
     end
 end
 
@@ -193,6 +215,8 @@ function mod:get_menu_class_name()
         return VETERAN_FOCUS_TARGET
     elseif context.class_name == "cryptic" and context.has_servo_skull then
         return CRYPTIC_SERVO_SKULL
+    elseif context.class_name == "dauntless" and context.has_accusing_oratory then
+        return DAUNTLESS_TAUNT
     else
         return context.class_name or "adamant"
     end

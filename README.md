@@ -817,10 +817,10 @@
 
 ### [Auto Mark](https://www.nexusmods.com/warhammer40kdarktide/mods/736)
     自動標記 (非狗哨)
-- MOD 網站最後更新日期：Last updated 28 October 2026, 02:29AM
-- MOD 版本：2.5.6
-- MOD 檔案名稱：AutoMark 736 2.5.6 2026-10-27T18-29Z iYOupY3S5
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 08 December 2026, 05:57AM
+- MOD 版本：2.6.0
+- MOD 檔案名稱：AutoMark 736 2.6.0 2026-12-07T21-57Z 6nFZanEnu
+- 手動維護最後下載日期：2026-12-10
 
 ### [ErrorTracker](https://www.nexusmods.com/warhammer40kdarktide/mods/824)
     錯誤追蹤
