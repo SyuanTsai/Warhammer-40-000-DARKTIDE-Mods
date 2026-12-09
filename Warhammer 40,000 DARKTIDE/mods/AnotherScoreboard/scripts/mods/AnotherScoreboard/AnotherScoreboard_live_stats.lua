@@ -21,6 +21,7 @@ return {
     { key = "soulblaze_damage", stat_id = "dot_soulblaze_damage", option = "live_stat_soulblaze_damage", header = "live_header_soulblaze_damage", format = "short" },
     { key = "burning_damage", stat_id = "dot_burning_damage", option = "live_stat_burning_damage", header = "live_header_burning_damage", format = "short" },
     { key = "toxin_damage", stat_id = "dot_toxin_damage", option = "live_stat_toxin_damage", header = "live_header_toxin_damage", format = "short" },
+    { key = "holy_damage", stat_id = "dot_holy_damage", option = "live_stat_holy_damage", header = "live_header_holy_damage", format = "short" },
     { key = "companion_damage", stat_id = "companion_damage", option = "live_stat_companion_damage", header = "live_header_companion_damage", format = "short" },
     { key = "other_damage", stat_id = "other_damage", option = "live_stat_other_damage", header = "live_header_other_damage", format = "short" },
     { key = "explosion_damage", stat_id = "other_explosion_damage", option = "live_stat_explosion_damage", header = "live_header_explosion_damage", format = "short" },

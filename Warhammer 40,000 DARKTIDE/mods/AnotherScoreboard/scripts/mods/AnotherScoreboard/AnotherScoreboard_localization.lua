@@ -208,14 +208,58 @@ local localization = {
         ["zh-tw"] = "滑鼠滾輪：上一頁 / 下一頁說明",
     },
     loadout_hint_equipment = {
-        en = "[U / Esc] Back  |  [1-4 / Wheel / Click player] Player  |  [T] Tree  |  [Hover weapon / curio / talent] Details",
-        ["zh-cn"] = "[U / Esc] 返回  |  [1-4 / 滚轮 / 点击玩家] 玩家  |  [T] 天赋树  |  [悬停武器/珍品/天赋] 详情",
-        ["zh-tw"] = "[U / Esc] 返回  |  [1-4 / 滾輪 / 點擊玩家] 切換玩家  |  [T] 天賦樹  |  [滑鼠移到武器 / 珍品 / 天賦上] 詳細資料",
+        en = "[U / Esc] Back  |  [1-4 / Wheel / Click player] Player  |  [T] Tree  |  [C] Copy build  |  [Hover weapon / curio / talent] Details",
+        ["zh-cn"] = "[U / Esc] 返回  |  [1-4 / 滚轮 / 点击玩家] 玩家  |  [T] 天赋树  |  [C] 复制配装  |  [悬停武器/珍品/天赋] 详情",
+        ["zh-tw"] = "[U / Esc] 返回  |  [1-4 / 滾輪 / 點擊玩家] 切換玩家  |  [T] 天賦樹  |  [C] 複製配置  |  [滑鼠移到武器 / 珍品 / 天賦上] 詳細資料",
     },
     loadout_hint_tree = {
-        en = "[U / Esc] Back  |  [1-4 / Click player] Player  |  [T] Weapons  |  [Wheel] Zoom  |  [Left drag] Pan  |  [Hover talent] Details",
-        ["zh-cn"] = "[U / Esc] 返回  |  [1-4 / 点击玩家] 玩家  |  [T] 武器  |  [滚轮] 缩放  |  [左键拖动] 平移  |  [悬停天赋] 详情",
-        ["zh-tw"] = "[U / Esc] 返回  |  [1-4 / 點擊玩家] 切換玩家  |  [T] 武器  |  [滾輪] 縮放  |  [左鍵拖曳] 移動畫面  |  [滑鼠移到天賦上] 詳細資料",
+        en = "[U / Esc] Back  |  [1-4 / Click player] Player  |  [T] Weapons  |  [C] Copy build  |  [Wheel] Zoom  |  [Left drag] Pan  |  [Hover talent] Details",
+        ["zh-cn"] = "[U / Esc] 返回  |  [1-4 / 点击玩家] 玩家  |  [T] 武器  |  [C] 复制配装  |  [滚轮] 缩放  |  [左键拖动] 平移  |  [悬停天赋] 详情",
+        ["zh-tw"] = "[U / Esc] 返回  |  [1-4 / 點擊玩家] 切換玩家  |  [T] 武器  |  [C] 複製配置  |  [滾輪] 縮放  |  [左鍵拖曳] 移動畫面  |  [滑鼠移到天賦上] 詳細資料",
+    },
+    build_copy_done = {
+        en = "%s's build saved on %s as build preset %d. Select it in your inventory to equip it.",
+        ["zh-tw"] = "已將 %s 的配置存到 %s，成為預設配置 %d。請到庫存中選取它來裝備。",
+    },
+    build_copy_weapon_exact = {
+        en = "%s: same weapon, %d of %d blessings match.",
+        ["zh-tw"] = "%s：同一把武器，%d / %d 個祝福相符。",
+    },
+    build_copy_weapon_family = {
+        en = "%s: you own another mark of it, %d of %d blessings match.",
+        ["zh-tw"] = "%s：你擁有這把武器的其他型號，%d / %d 個祝福相符。",
+    },
+    build_copy_weapon_missing = {
+        en = "%s: you do not own it, your current weapon is kept.",
+        ["zh-tw"] = "%s：你沒有這把武器，將保留目前的武器。",
+    },
+    build_copy_curios = {
+        en = "Curios: %d of %d are of the same type.",
+        ["zh-tw"] = "珍品：%d / %d 個類型相同。",
+    },
+    build_copy_no_build = {
+        en = "This player has no build to copy.",
+        ["zh-tw"] = "這名玩家沒有可複製的配置。",
+    },
+    build_copy_already = {
+        en = "This build is already copied.",
+        ["zh-tw"] = "這套配置已經複製過了。",
+    },
+    build_copy_tree_changed = {
+        en = "The talent tree has changed since this mission, so the build cannot be copied.",
+        ["zh-tw"] = "這場任務之後天賦樹已經改版，無法複製這套配置。",
+    },
+    build_copy_no_character = {
+        en = "You have no %s character to copy this build to.",
+        ["zh-tw"] = "你沒有可套用這套配置的%s角色。",
+    },
+    build_copy_presets_full = {
+        en = "That character's build presets are full. Remove one in the inventory first.",
+        ["zh-tw"] = "該角色的預設配置已滿，請先到庫存中移除一個。",
+    },
+    build_copy_failed = {
+        en = "The build could not be copied.",
+        ["zh-tw"] = "無法複製這套配置。",
     },
 	mod_name = {
 	    en = "Another Scoreboard",
@@ -696,6 +740,11 @@ local localization = {
 	    ["zh-cn"] = "毒素伤害",
 	    ["zh-tw"] = "毒素傷害",
 	},
+	live_stat_holy_damage = {
+	    en = "Sanctification damage",
+	    ["zh-cn"] = "神圣伤害",
+	    ["zh-tw"] = "聖化傷害",
+	},
 	live_stat_companion_damage = {
 	    en = "Companion damage",
 	    ["zh-cn"] = "同伴伤害",
@@ -957,6 +1006,11 @@ local localization = {
 	    en = "Toxin",
 	    ["zh-cn"] = "毒素",
 	    ["zh-tw"] = "毒素",
+	},
+	live_header_holy_damage = {
+	    en = "Sanctif.",
+	    ["zh-cn"] = "神圣",
+	    ["zh-tw"] = "聖化",
 	},
 	live_header_companion_damage = {
 	    en = "Comp Dmg",
@@ -1383,6 +1437,11 @@ local localization = {
 	    en = "Toxin",
 	    ["zh-cn"] = "毒素",
 	    ["zh-tw"] = "毒素",
+	},
+	row_dot_holy_damage = {
+	    en = "Sanctification",
+	    ["zh-cn"] = "神圣",
+	    ["zh-tw"] = "聖化",
 	},
 	row_companion_damage = {
 	    en = "Companion damage",
@@ -1812,6 +1871,61 @@ local localization = {
 	    en = "ESC - Back",
 	    ["zh-cn"] = "ESC - 返回",
 	    ["zh-tw"] = "ESC - 返回",
+	},
+	scoreboard_hint_share_on = {
+	    en = "N - Hide names",
+	    ["zh-cn"] = "N - 隐藏名字",
+	    ["zh-tw"] = "N - 隱藏名稱",
+	},
+	scoreboard_hint_share_off = {
+	    en = "N - Show names",
+	    ["zh-cn"] = "N - 显示名字",
+	    ["zh-tw"] = "N - 顯示名稱",
+	},
+	scoreboard_outcome_won = {
+	    en = "Victory",
+	    ["zh-cn"] = "胜利",
+	    ["zh-tw"] = "勝利",
+	},
+	scoreboard_outcome_lost = {
+	    en = "Defeat",
+	    ["zh-cn"] = "失败",
+	    ["zh-tw"] = "失敗",
+	},
+	share_unknown_class = {
+	    en = "Player",
+	    ["zh-cn"] = "玩家",
+	    ["zh-tw"] = "玩家",
+	},
+	scoreboard_hint_copy_picture = {
+	    en = "C - Copy picture",
+	    ["zh-cn"] = "C - 复制图片",
+	    ["zh-tw"] = "C - 複製圖片",
+	},
+	scoreboard_picture_copied = {
+	    en = "Scoreboard picture copied to the clipboard.",
+	    ["zh-cn"] = "计分板图片已复制到剪贴板。",
+	    ["zh-tw"] = "記分板圖片已複製到剪貼簿。",
+	},
+	scoreboard_picture_black = {
+	    en = "The picture came out black. In exclusive fullscreen the game cannot be copied; use borderless windowed.",
+	    ["zh-cn"] = "图片为黑色。独占全屏下无法复制画面，请使用无边框窗口模式。",
+	    ["zh-tw"] = "圖片是全黑的。獨佔全螢幕模式下無法複製遊戲畫面，請改用無邊框視窗模式。",
+	},
+	scoreboard_picture_not_front = {
+	    en = "The game window must be in front to copy the scoreboard.",
+	    ["zh-cn"] = "游戏窗口必须在最前面才能复制计分板。",
+	    ["zh-tw"] = "遊戲視窗必須在最前面才能複製記分板。",
+	},
+	scoreboard_picture_unavailable = {
+	    en = "Copying a picture is not available here.",
+	    ["zh-cn"] = "此处无法复制图片。",
+	    ["zh-tw"] = "這裡無法複製圖片。",
+	},
+	scoreboard_picture_failed = {
+	    en = "The scoreboard picture could not be copied.",
+	    ["zh-cn"] = "无法复制计分板图片。",
+	    ["zh-tw"] = "無法複製記分板圖片。",
 	},
 	scoreboard_hint_specials_elites = {
 	    en = "E - Specials/Elites",

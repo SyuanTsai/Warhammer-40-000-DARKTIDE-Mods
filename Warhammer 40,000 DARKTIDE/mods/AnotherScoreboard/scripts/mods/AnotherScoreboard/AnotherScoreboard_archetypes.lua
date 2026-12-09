@@ -6,4 +6,5 @@ return {
     { id = "adamant", localization_key = "loc_class_adamant_name", fallback_name = "Arbites" },
     { id = "broker", localization_key = "loc_class_broker_name", fallback_name = "Hive Scum" },
     { id = "cryptic", localization_key = "loc_class_cryptic_name", fallback_name = "Skitarius" },
+    { id = "dauntless", localization_key = "loc_class_dauntless_name", fallback_name = "Sister Novitiate" },
 }
