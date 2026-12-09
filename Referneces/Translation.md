@@ -1660,11 +1660,12 @@
 - Purifying Fumes - 淨化煙霧
 - Sanctification Blast - 聖化爆發
 - Sanctification Grenade - 聖化手榴彈
-- Shield of Aversion - 厭拒之盾
+- Shield of Aversion - 厭拒之盾（官方與 Unshakeable Faith 譯名重複）
 - Shield of Resolve - 決心之盾
 - Shield of Sanctification - 聖化之盾
 - Stoke The Fires of Righteousness - 煽燃正義之火
 - Swift Response - 迅捷回應
+- Unshakeable Faith - 厭拒之盾（官方與 Shield of Aversion 譯名重複）
 - Wellspring of Faith - 信仰泉源
 - Whip Into Frenzy - 鞭笞狂潮
 
@@ -1784,7 +1785,6 @@
 
 - Auto-Chastised - 自動懲戒（暫用，待官方正式翻譯）
 - Blazing Inferno - 熾烈煉獄（暫用，待官方正式翻譯）
-- Unshakeable Faith - 不屈信仰（暫用，待官方正式翻譯）
 - Ammo grants Ranged Damage - 彈藥提升遠程傷害（暫用，待官方正式翻譯）
 - Blocking grants Toughness - 格擋獲得韌性（暫用，待官方正式翻譯）
 - Burning Ranged II - 遠程燃燒 II（暫用，待官方正式翻譯）
