@@ -145,9 +145,9 @@ mod:hook("FlamerGasEffects", "_update_effects", function(func, self, dt, t)
     local from_pos = Matrix4x4.translation(spawner_pose)
     local first_person_rotation = self._first_person_component.rotation
     local position_finder_component = self._action_module_position_finder_component
-    local to_pos = position_finder_component.position
+    local to_pos = position_finder_component.very_low_precision_position
     local position_valid = position_finder_component.position_valid
-    local max_length = self._action_flamer_gas_component.range
+    local max_length = self._action_shoot_flamer_gas_component.range
     local direction = Vector3.normalize(from_pos + Vector3.multiply(Quaternion.forward(first_person_rotation), max_length) - from_pos)
     local rotation = Quaternion.look(direction)
 
