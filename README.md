@@ -860,10 +860,10 @@
 
 ### [Prophet Safe Zone](https://www.nexusmods.com/warhammer40kdarktide/mods/1380)
     對抗腐朽的先知時標示安全環帶與石柱位置，並顯示燃燒和擊退震波的倒數。
-- MOD 網站最後更新日期：2026-10-02T02:52Z（取自檔名，尚未對 Nexus 頁面驗證）
-- MOD 版本：1.0.0
-- MOD 檔案名稱：Prophet Safe Zone 1.0.0 1380 1.0.0 2026-10-02T02-52Z UszQnsmoM.zip
-- 手動維護最後下載日期：2026-11-29
+- MOD 網站最後更新日期：Last updated 21 October 2026, 05:19AM
+- MOD 版本：1.0.1
+- MOD 檔案名稱：Prophet Safe Zone 1.0.1 1380 1.0.1 2026-10-20T21-19Z amZIYmRqa
+- 手動維護最後下載日期：2026-12-09
 
 # 移除的MOD
 

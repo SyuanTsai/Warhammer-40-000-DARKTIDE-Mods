@@ -1,6 +1,6 @@
 -- Prophet Safe Zone
 -- Visual aids for the Prophet of Decay boss fight (Spillway).
--- Written against Darktide 1.13.1. The mod version lives in info.json.
+-- Written against Darktide 1.13.3. The mod version lives in info.json.
 --
 -- This file: the ring ("dance") attack, plus the rendering and countdown
 -- helpers shared with the pillar feature (prophet_safe_zone_pillars.lua,
@@ -11,7 +11,9 @@
 -- every frame: "safe_zone" (which ring, 1-4) and "center_position". We hook
 -- that effect and read the same fields, so the safe ring is painted the
 -- instant the client knows it. "should_play_damage_vfx" tells us when the
--- burning ends.
+-- burning ends. Since 1.13.3 the ring phase ends with a fade-out: the server
+-- sets "dance_is_stopping", then the effect runs its "exiting" callback for a
+-- few seconds before "stop". Either signal ends our wave right away.
 
 local mod = get_mod("prophet_safe_zone")
 
@@ -24,7 +26,7 @@ local ACTIONS_PATH = "scripts/settings/breed/breed_actions/renegade/renegade_wiz
 -- ---------------------------------------------------------------------------
 
 local RINGS = {
-	{ inner = 2.5, outer = 8 },
+	{ inner = 3, outer = 8 },
 	{ inner = 8, outer = 13.5 },
 	{ inner = 13.5, outer = 19 },
 	{ inner = 19, outer = 24.5 },
@@ -385,6 +387,17 @@ local function _on_effect_update(template_data, template_context, dt, t)
 		return
 	end
 
+	-- 1.13.3+: the ring phase is ending (the game fades its rings out over
+	-- 0.5 s). Clear our paint now instead of when the effect finally stops.
+	-- The read returns nil on game versions without this field.
+	if _read_field(game_session, game_object_id, "dance_is_stopping") then
+		if wave and not wave.simulated then
+			_end_wave("ring phase ending")
+		end
+
+		return
+	end
+
 	local zone = _read_field(game_session, game_object_id, "safe_zone")
 	local damage_flag = _read_field(game_session, game_object_id, "should_play_damage_vfx")
 
@@ -408,16 +421,27 @@ local function _on_effect_update(template_data, template_context, dt, t)
 	end
 end
 
-local function _on_effect_stop(template_data, template_context)
+local function _stop_tracking(template_data, reason)
 	if tracker and tracker.template_data == template_data then
-		_debug("ring effect stopped")
+		_debug("ring effect %s", reason)
 
 		tracker = nil
 
 		if wave and not wave.simulated then
-			_end_wave("effect stopped")
+			_end_wave("effect " .. reason)
 		end
 	end
+end
+
+-- 1.13.3+: runs every frame instead of "update" while the game dissolves the
+-- floor slime (about 3 s), before "stop". "update" no longer runs, so nothing
+-- would end our wave until "stop" without this.
+local function _on_effect_exiting(template_data, template_context, dt, t)
+	_stop_tracking(template_data, "exiting")
+end
+
+local function _on_effect_stop(template_data, template_context)
+	_stop_tracking(template_data, "stopped")
 end
 
 mod:hook_require(EFFECT_TEMPLATE_PATH, function (template)
@@ -430,6 +454,11 @@ mod:hook_require(EFFECT_TEMPLATE_PATH, function (template)
 	mod:hook_safe(template, "start", _on_effect_start)
 	mod:hook_safe(template, "update", _on_effect_update)
 	mod:hook_safe(template, "stop", _on_effect_stop)
+
+	-- Added to the game in 1.13.3; older versions don't have it.
+	if type(template.exiting) == "function" then
+		mod:hook_safe(template, "exiting", _on_effect_exiting)
+	end
 end)
 
 -- ---------------------------------------------------------------------------
