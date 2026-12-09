@@ -50,6 +50,7 @@ jobs:
               echo "OK $(sha256sum "$f" | cut -c1-12) ${f#$out/}"
             done < <(find "$out" -name '*.lua' -print0 | sort -z)
           }
+          export LUA_PATH="$(dirname "$(command -v luajit)")/?.lua;;"
           luajit -v
           check 6151df55be9400901022048648cb7f0acd976352 debuff_indicator
           check b6b07735d4977bff78fc08710dd860687b35882c who_are_you
