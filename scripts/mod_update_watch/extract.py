@@ -98,6 +98,7 @@ def run(nexus_id, github, drive, out, *, extract_fn=extract):
         drive.download(receipt.drive_file_id, archive, DEFAULT_LIMITS.max_archive_bytes)
         md5 = hashlib.md5(archive.read_bytes()).hexdigest()
         archive_size = archive.stat().st_size
+        archive_sha256 = _sha256(archive)
         if md5 != receipt.md5.lower():
             raise ExtractError("下載檔案 MD5 與收件紀錄不符")
         files_root = out / "files"
@@ -112,6 +113,7 @@ def run(nexus_id, github, drive, out, *, extract_fn=extract):
     manifest = {
         "nexus_id": nexus_id, "issue": number, "file_id": file_id,
         "drive_file_id": receipt.drive_file_id, "md5": md5, "archive_size_bytes": archive_size,
+        "archive_sha256": archive_sha256,
         "version": receipt.version,
         "filename": getattr(receipt, "filename", "") or "", "files": files,
     }
