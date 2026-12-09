@@ -555,10 +555,10 @@
 
 ### [VFX Swapper](https://www.nexusmods.com/warhammer40kdarktide/mods/678)
     修改特效的顯示方式
-- MOD 網站最後更新日期：Last updated 08 November 2026, 04:25AM
-- MOD 版本：1.3.4
-- MOD 檔案名稱：Vfx Swapper 678 1.3.4 2026-11-07T20-25Z ke28WelLW
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 08 December 2026, 02:39AM
+- MOD 版本：1.3.4.t1
+- MOD 檔案名稱：Vfx Swapper 678 1.3.4.t1 2026-12-07T18-39Z 8bwV4bub1
+- 手動維護最後下載日期：2026-12-10
 
 ### [CombatStats](https://www.nexusmods.com/warhammer40kdarktide/mods/661)
     記分板
