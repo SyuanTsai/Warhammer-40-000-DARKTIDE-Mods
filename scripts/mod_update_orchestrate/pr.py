@@ -319,7 +319,7 @@ def _review_target(pull, branch, marker):
 
 def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_oid,
             paths, *, route="update", mod_staged=False, emit=print, branch=None,
-            review=None, terminology_evidence=None):
+            review=None, terminology_evidence=None, rename_from=None):
     require_reviewed_input(previous, review=review, terminology_request=terminology_evidence)
     marker = pr_marker(body)
     if (not marker or marker[1] != str(nexus_id) or marker[3]
@@ -382,7 +382,8 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
     changes = git("diff", "--cached", "--name-only", "--no-renames", "-z", base_oid, "--")
     if not changes:
         raise ValueError("Git index 無候選異動")
-    validate_paths(filter(None, changes.split("\0")), paths[0], paths[2])
+    from .gate import validate_candidate_paths
+    validate_candidate_paths(filter(None, changes.split("\0")), paths[0], paths[2], rename_from=rename_from)
     if formal:
         staged_blob = git("cat-file", "blob", f":{location}", raw=True)
         staged_sha = hashlib.sha256(staged_blob).hexdigest()

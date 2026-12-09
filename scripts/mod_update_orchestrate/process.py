@@ -44,6 +44,7 @@ from .reviewed import (
 )
 from .section import DEFAULT_SECTION, choose_section, describe
 from .tree import MODS, TreeError, is_localization, locate_mod, read_repo_tree, read_tree
+from . import rename
 
 
 class NeedsHuman(ValueError):
@@ -236,9 +237,13 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
               new_tree, workspace, cache, skill, base_oid, *, max_items, dry_run, emit,
               route="update", upstream_oid=None, skipped_paths=(), review=None, review_template_only=False,
               terminology_key=None, terminology_request=None, localized_source_keys_by_path=None,
-              removed_route=None):
+              removed_route=None, rename_route=None):
     nexus_id = receipt.nexus_id
-    mod_path, _, hash_path = paths
+    mod_path, _, hash_path = paths[:3]
+    rename_from = (MODS / rename_route[0]["from"]).as_posix() if rename_route else None
+    original_rename_readme = (root / "README.md").read_bytes() if rename_route else None
+    original_rename_order = load_order_bytes(root) if rename_route else None
+    expected_order = rename.order(original_rename_order, rename_route[0]["from"], mod.directory) if rename_route else None
     original_readme = (root / "README.md").read_bytes() if removed_route else None
     original_order = load_order_bytes(root) if removed_route else None
     hash_fields = _read_hash(root / hash_path) if (root / hash_path).exists() else {}
@@ -254,13 +259,22 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
             base_root = workspace / "base"
             with log_stage("解壓封存基準"):
                 extract(base_archive, base_root)
-                base = read_tree(locate_mod(base_root, mod.directory))
+                base = read_tree(locate_mod(base_root, rename_route[0]["from"] if rename_route else mod.directory))
         except (ArchiveError, ValueError):
             emit("封存基準無法安全解壓或定位，使用無基準路線")
     repo_mod = root / mod_path
     checkout = read_tree(repo_mod, include_localization=True)
     old_oid = removed_route[2] if removed_route else upstream_oid or base_oid
-    ours = read_repo_tree(git, old_oid, mod_path)
+    ours = read_repo_tree(git, old_oid, rename_from or mod_path)
+    if rename_route:
+        proof, _, old_loc, new_loc = rename_route
+        # Workset OLD is addressed by its original committed path. NEW uses the
+        # same relative localization path only while invoking the existing Skill.
+        workset_tree = dict(new_tree)
+        rename.check_dropped(ours[old_loc], new_tree[new_loc], proof, emit)
+        workset_tree[old_loc] = workset_tree.pop(new_loc)
+        ours = dict(ours)
+        ours[new_loc] = ours.pop(old_loc)
     non_local = {path: value for path, value in new_tree.items() if not is_localization(path)}
     ours_non_local = {path: value for path, value in ours.items() if not is_localization(path)}
     private_files = private_changes(base, ours_non_local) if base is not None else []
@@ -270,16 +284,16 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
     with log_stage("Gate 路徑預檢"):
         validate_paths([*(f"{mod_path}/{path}" for path in merged),
                         *(f"{mod_path}/{path}" for path in new_tree if is_localization(path)),
-                        *paths[1:]], mod_path, hash_path)
+                        *paths[1:3]], mod_path, hash_path)
     formal = terminology_request is not None
     reviewing = review is not None or review_template_only or formal
     evidence = None
     run = review_run(root) if reviewing else tempfile.TemporaryDirectory(prefix=".p3-localization-", dir=root)
     with run as temporary:
-        loc = Localization(root, Path(temporary), workspace, skill, mod_path, old_oid,
+        loc = Localization(root, Path(temporary), workspace, skill, rename_from or mod_path, old_oid,
                            f"nexus-{nexus_id}", cache)
         with log_stage("工作集"):
-            document = loc.generate(new_tree)
+            document = loc.generate(workset_tree if rename_route else new_tree)
         preblocked = [unit for unit in document["units"] if unit["action"] == "BLOCKED"]
         if preblocked:
             details = blocked_units(document, {})
@@ -380,6 +394,9 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
             sync_term_review_translations(reviews, read_json(loc.workset), set(unquoted_keys))
         if reviews:
             emit(term_review_log(reviews))
+        if rename_route:
+            loc.relative = new_loc
+            rename.protect(ours[new_loc], applied, proof, emit)
         layout_base = None if route == "new" else ours.get(loc.relative)
         try:
             merged[loc.relative], layout_note = preserve_layout(layout_base, applied)
@@ -425,7 +442,11 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
     if formal:
         require_current_terminology_target(git, github, number, receipt, route, base_oid)
     section, classification = None, {}
-    if route == "new":
+    if rename_route:
+        expected_readme = rename.readme(original_rename_readme, nexus_id, values, receipt.mod_name)
+        readme.write_bytes(expected_readme)
+        values.update(repo_directory=mod.directory, mod=mod.directory)
+    elif route == "new":
         section, abstract, classification = choose_section(
             skill, readme_sections(readme), mod.name, "" if values["filename"] == PENDING else values["filename"],
             describe(new_tree), dry_run=dry_run)
@@ -441,7 +462,22 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
             values["private_fix"] = "true"
             mark_private_readme(readme, nexus_id)
     update_hash(root / hash_path, values, mod.directory)
+    if rename_route:
+        # The source is a fully validated ordinary tree, inside this checkout.
+        source = (root / rename_from).resolve()
+        if not source.is_relative_to((root / MODS).resolve()):
+            raise rename.reject("R3-10 OLD 不在 mods 下")
+        shutil.rmtree(source)
+        git("update-index", "--force-remove", "--", *(f"{rename_from}/{path}" for path in rename_route[1]))
+        (root / MODS / "mod_load_order.txt").write_bytes(expected_order)
     written = install_tree(repo_mod, checkout, merged, baseline=ours)
+    if rename_route:
+        if (root / rename_from).exists():
+            raise rename.reject("R3-10 不可同時留下 OLD 與 NEW")
+        if readme.read_bytes() != expected_readme:
+            raise rename.reject("R3-7/Q2 README 超出允許變更")
+        if load_order_bytes(root) != expected_order:
+            raise rename.reject("Q3 load order 只可替換 token")
     if removed_route:
         validate_removed_readme(original_readme, readme.read_bytes(), nexus_id)
         if load_order_bytes(root) != original_order:
@@ -451,7 +487,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         git("update-index", "--force-remove", "--", *(f"{mod_path}/{path}" for path in deleted))
     stage_raw(git, (f"{mod_path}/{path}" for path in written), preserve_mode=True)
     with log_stage("Gate Git 異動"):
-        validate_git(git, upstream_oid or base_oid, mod_path, hash_path)
+        validate_git(git, upstream_oid or base_oid, mod_path, hash_path,
+                     **({"rename_from": rename_from} if rename_route else {}))
     code_changes = [(path, delta) for path, delta in change_summary({} if route == "new" else ours, merged, workspace)
                     if not is_localization(path) or delta == FORMAT_ONLY or MIXED_EOL in delta]
     if layout_note:
@@ -471,6 +508,10 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
                      path: hashlib.sha256(data).hexdigest() for path, data in sorted(baseline_tree.items())}}
         receipt_line = "removedRoute: " + json.dumps(proof, ensure_ascii=True)
         body += "\n\n- 路線：removed-update\n\n" + receipt_line + "\n"
+        emit(receipt_line)
+    if rename_route:
+        receipt_line = rename.receipt_line(proof)
+        body += "\n\n" + receipt_line + "\n"
         emit(receipt_line)
     action = {"update": "更新", "new": "新增", "hotfix": "hotfix"}[route]
     version = plain(receipt.version)
@@ -505,6 +546,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
 
 
 def restore(git, base_oid, paths):
+    if len(paths) > 3:
+        return restore_rename(git, base_oid, paths)
     tracked = [path for path in paths if git("ls-files", "--", path)]
     git("restore", "--source", base_oid, "--staged", "--worktree", "--", *tracked)
     git("clean", "-fd", "--", *paths)
@@ -515,6 +558,13 @@ def restore_new(git, base_oid, paths):
     git("reset", base_oid, "--", *paths)
     git("restore", "--source", base_oid, "--worktree", "--", readme)
     git("clean", "-fdx", "--", mod_path, hash_path)
+
+
+def restore_rename(git, base_oid, paths):
+    git("reset", base_oid, "--", *paths)
+    tracked = [path for path in paths if git("ls-tree", "-z", base_oid, "--", path)]
+    git("restore", "--source", base_oid, "--worktree", "--", *tracked)
+    git("clean", "-fd", "--", *paths)
 
 
 def process(root, git, github, drive, processed, number, nexus_id, file_id, skill, scratch, cache,
@@ -561,6 +611,7 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
         cleanup = None
         upstream_oid = None
         removed_route = None
+        rename_route = None
         removed_name = None
         try:
             readme_path = root / "README.md"
@@ -624,7 +675,13 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                 except TreeError as error:
                     if removed_name:
                         raise removed_block("C2", str(error)) from error
-                    raise
+                    if mod and route == "update":
+                        try:
+                            extracted, mod, rename_route = rename.admit(root, git, base_oid, mod, workspace / "new")
+                        except (ValueError, IndexError, UnicodeError) as admission_error:
+                            raise TreeError(str(error)) from admission_error
+                    else:
+                        raise
                 new_tree = read_tree(extracted, include_localization=True)
                 if removed_name:
                     mod, removed_route = removed_mod(root, git, base_oid, nexus_id, extracted.name)
@@ -633,7 +690,10 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                 mod_path = (MODS / mod.directory).as_posix()
                 hash_path = f".hash/{mod.hash_file or mod.directory + '.hash'}"
                 paths = (mod_path, "README.md", hash_path)
-                if removed_route:
+                if rename_route:
+                    paths += ((MODS / rename_route[0]["from"]).as_posix(), (MODS / "mod_load_order.txt").as_posix())
+                    cleanup = paths
+                elif removed_route:
                     cleanup = paths
                 elif route == "new":
                     with log_stage("Gate 上游路徑預檢"):
@@ -648,6 +708,7 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                                     route="update" if removed_route else route,
                                     upstream_oid=upstream_oid, skipped_paths=skipped_paths,
                                     **({"removed_route": removed_route} if removed_route else {}),
+                                    **({"rename_route": rename_route} if rename_route else {}),
                                     review=review, review_template_only=review_template_only,
                                     localized_source_keys_by_path=localized_source_keys_by_path,
                                     **({"terminology_key": terminology_key} if terminology_key is not None else {}),
@@ -692,6 +753,7 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                                     mode, conflicts, upstream_oid or base_oid, paths,
                                     route="update" if removed_route else route,
                                     mod_staged=True, emit=emit, branch=branch,
+                                    **({"rename_from": paths[3]} if rename_route else {}),
                                     **({"review": review} if review is not None else {}), **publication)
                 github.resolve(number, resolved, {"technical-localization"})
                 result = f"結果：已建 PR #{pr_number}（{github.pull_url(pr_number)}）"
@@ -758,4 +820,4 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
             return
         finally:
             if cleanup:
-                restore_new(git, base_oid, cleanup)
+                (restore_rename if rename_route else restore_new)(git, base_oid, cleanup)
