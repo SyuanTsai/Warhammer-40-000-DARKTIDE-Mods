@@ -120,6 +120,16 @@ jobs:
           persist-credentials: false
           sparse-checkout: ${{ steps.game_source_pin.outputs.paths }}
           sparse-checkout-cone-mode: false
+      - name: TEMP driver load diagnostic
+        if: always()
+        working-directory: .skill
+        run: |
+          git log --oneline -6
+          foreach ($rev in @('HEAD', 'd2afe8a', '92261f5', '9a8aa38')) {
+            git show "${rev}:skills/auto-update-darktide-mod/assets/localization-exec-driver.lua" > "drv-$rev.lua"
+            Write-Host "== $rev"
+            & $env:LUAJIT_EXE -e "local f, e = loadfile('drv-$rev.lua'); print(f ~= nil, e)"
+          }
       - name: DMF reserved MOD names against the pinned DMF sources
         if: always()
         working-directory: .skill
