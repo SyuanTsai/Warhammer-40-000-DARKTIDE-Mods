@@ -66,3 +66,64 @@ jobs:
         run: python -m unittest discover -s scripts/localization_lint/tests -t .
       - name: Run MOD update orchestrate tests
         run: python -m unittest discover -s scripts/mod_update_orchestrate/tests -t .
+
+  # TEMPORARY (SYP-743): Markers runtime rules with the pinned LuaJIT on Windows.
+  # MUST be dropped before any pull request to main.
+  temp-syp743-markers:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      SKILL_BRANCH: SYP-743-markers-m1m2
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mods
+          persist-credentials: false
+      - name: Clone Skill work branch
+        run: |
+          $env:AI_TEST_ENV_ROOT = Join-Path $env:RUNNER_TEMP 'ai-test-env'
+          $env:OUT = Join-Path $env:RUNNER_TEMP 'syp743-markers-out'
+          "AI_TEST_ENV_ROOT=$env:AI_TEST_ENV_ROOT" >> $env:GITHUB_ENV
+          "OUT=$env:OUT" >> $env:GITHUB_ENV
+          git -c core.autocrlf=false clone --branch $env:SKILL_BRANCH --single-branch https://github.com/SyuanTsai/Skill-Darktide-Translate.git .skill
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path $env:OUT | Out-Null
+          git -C .skill rev-parse HEAD | Tee-Object (Join-Path $env:OUT 'skill-head.txt')
+      - name: Install pinned LuaJIT with receipt
+        run: |
+          pwsh -NoProfile -File mods/scripts/test_env/Install-LuaJIT.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $commit = (Get-Content mods/config/test-environment.json -Raw | ConvertFrom-Json).luajit.commit
+          $exe = Join-Path $env:AI_TEST_ENV_ROOT "luajit\$commit\luajit.exe"
+          & $exe -v | Tee-Object (Join-Path $env:OUT 'luajit-version.txt')
+          "LUAJIT_EXE=$exe" >> $env:GITHUB_ENV
+          "LUAJIT_RECEIPT=$(Join-Path $env:AI_TEST_ENV_ROOT 'install-receipt.json')" >> $env:GITHUB_ENV
+      - name: Install Pester into a separate tool root
+        run: |
+          $pesterRoot = Join-Path $env:RUNNER_TEMP 'pester-root'
+          pwsh -NoProfile -File .skill/scripts/Install-TestEnvironment.ps1 -Component Pester -ToolRoot $pesterRoot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $manifest = Get-ChildItem (Join-Path $pesterRoot 'modules/Pester') -Filter Pester.psd1 -Recurse | Select-Object -First 1
+          "PESTER_MANIFEST=$($manifest.FullName)" >> $env:GITHUB_ENV
+      - name: Markers runtime rules
+        if: always()
+        working-directory: .skill
+        run: |
+          pwsh -NoProfile -File tests/Invoke-MarkersRuntime.ps1 -PesterManifestPath $env:PESTER_MANIFEST -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -ResultPath (Join-Path $env:OUT 'markers-runtime.xml') *>&1 | Tee-Object (Join-Path $env:OUT 'markers-runtime.log') | Select-Object -Last 60
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Loadout Phase A RuntimeWorkset (shared driver regression)
+        if: always()
+        working-directory: .skill
+        run: |
+          pwsh -NoProfile -File tests/Invoke-LoadoutPhaseA.ps1 -InputRoot (Join-Path $env:RUNNER_TEMP 'no-original-packages') -Mode RuntimeWorkset -PesterManifestPath $env:PESTER_MANIFEST -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -ResultPath (Join-Path $env:OUT 'loadout-runtime.xml') *>&1 | Tee-Object (Join-Path $env:OUT 'loadout-runtime.log') | Select-Object -Last 60
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: syp743-markers-${{ github.run_id }}
+          path: ${{ runner.temp }}\syp743-markers-out
+          retention-days: 7
