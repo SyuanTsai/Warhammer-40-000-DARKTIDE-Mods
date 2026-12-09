@@ -143,7 +143,9 @@ jobs:
     timeout-minutes: 180
     env:
       SKILL_BRANCH: SYP-743-loadout-scanner
-      SKILL_SHA: f515c00ea83a495380c318812a7a54590e1fe239
+      SKILL_SHA: 47d7527101da3d05e2264a18ba2ce8faa211ccf3
+      # Verify the committed fixtures; set to 'true' to regenerate them instead.
+      REGENERATE_FIXTURES: 'false'
     defaults:
       run:
         shell: pwsh
@@ -198,6 +200,7 @@ jobs:
           sparse-checkout: ${{ steps.game_source_pin.outputs.paths }}
           sparse-checkout-cone-mode: false
       - name: Regenerate execution fixtures
+        if: env.REGENERATE_FIXTURES == 'true'
         working-directory: .skill
         run: |
           pwsh -NoProfile -File tests/runtime/LuaLocalizationExecution.LuaJIT.ps1 -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -RegenerateFixtures *>&1 | Tee-Object (Join-Path $env:OUT 'regenerate.log') | Select-Object -Last 40
