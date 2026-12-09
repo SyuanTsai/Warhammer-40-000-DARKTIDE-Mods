@@ -169,15 +169,28 @@ local function destroy_particles()
 	end
 end
 
+local function release_state_package()
+	if not (state and state.package_id) then
+		return
+	end
+
+	local package_manager = Managers.package
+
+	if package_manager and type(package_manager.release) == "function" then
+		package_manager:release(state.package_id)
+	end
+
+	state.package_id = nil
+	state.package_requested = false
+	state.package_loaded = false
+end
+
 local function destroy_state()
 	if state then
 		destroy_line_object()
 		destroy_units()
 		destroy_particles()
-
-		if state.package_id then
-			Managers.package:release(state.package_id)
-		end
+		release_state_package()
 	end
 
 	state = nil
@@ -1030,11 +1043,21 @@ local function update_package_stage(dt)
 		return
 	end
 
-	state.package_requested = true
+	local package_manager = Managers.package
 
-	if Managers.package and Managers.package.has_loaded and Managers.package:has_loaded(package_path) then
-		mod:info("[spillway_route] package '%s' is already loaded", package_path)
+	if
+		not (
+			package_manager
+			and type(package_manager.load) == "function"
+			and type(package_manager.has_loaded) == "function"
+		)
+	then
+		state.package_failed = true
 
+		return
+	end
+
+	if package_manager:has_loaded(package_path) and not state.package_id then
 		state.package_loaded = true
 		state.stage = "render"
 
@@ -1049,21 +1072,28 @@ local function update_package_stage(dt)
 		return
 	end
 
+	state.package_requested = true
+
 	mod:info("[spillway_route] loading package '%s'", package_path)
 
-	state.package_id = Managers.package:load(package_path, PACKAGE_REFERENCE, function()
-		if state then
+	state.package_id = package_manager:load(package_path, PACKAGE_REFERENCE, function()
+		if state and state.package_id then
 			state.package_loaded = true
 		end
 	end)
+
+	if not state.package_id then
+		state.package_requested = false
+		state.package_failed = true
+	end
 end
 
-local function walk_points(points, spacing, callback)
+local function walk_points(points, spacing, callback, callback_data)
 	local count = #points
 
 	if count < 2 then
 		if count == 1 then
-			callback(points[1]:unbox())
+			callback(points[1]:unbox(), callback_data)
 		end
 
 		return
@@ -1071,7 +1101,7 @@ local function walk_points(points, spacing, callback)
 
 	local prev = points[1]:unbox()
 
-	callback(prev)
+	callback(prev, callback_data)
 
 	for i = 2, count do
 		local cur = points[i]:unbox()
@@ -1083,7 +1113,7 @@ local function walk_points(points, spacing, callback)
 			local travelled = spacing
 
 			while travelled < distance do
-				callback(prev + direction * travelled)
+				callback(prev + direction * travelled, callback_data)
 
 				travelled = travelled + spacing
 			end
@@ -1151,7 +1181,7 @@ local function draw_line_route()
 	LineObject.dispatch(world, line_object)
 end
 
-local function add_dot_position(position)
+local function add_dot_position(position, up)
 	local line_object = state.line_object
 
 	if line_object then
@@ -1160,7 +1190,7 @@ local function add_dot_position(position)
 			state.draw_color,
 			position + Vector3(0, 0, ROUTE_Z_OFFSET),
 			DOT_RADIUS,
-			state.draw_up,
+			up,
 			16
 		)
 	end
@@ -1177,7 +1207,7 @@ local function draw_dot_route()
 	end
 
 	state.draw_color = get_route_color()
-	state.draw_up = Vector3.up()
+	local up = Vector3.up()
 
 	LineObject.reset(line_object)
 
@@ -1185,7 +1215,7 @@ local function draw_dot_route()
 		local points = state.route_points[r]
 
 		if points then
-			walk_points(points, DOT_SPACING, add_dot_position)
+			walk_points(points, DOT_SPACING, add_dot_position, up)
 		end
 	end
 
@@ -1229,14 +1259,7 @@ local function draw_arrow_route()
 						local back_left = center - direction * half + perpendicular * half
 						local back_right = center - direction * half - perpendicular * half
 
-						LineObject.add_segmented_line(
-							line_object,
-							color,
-							back_left,
-							tip,
-							ARROW_GAP,
-							ARROW_SUBDIVISIONS
-						)
+						LineObject.add_segmented_line(line_object, color, back_left, tip, ARROW_GAP, ARROW_SUBDIVISIONS)
 						LineObject.add_segmented_line(
 							line_object,
 							color,
@@ -1278,14 +1301,7 @@ local function spawn_particle_at_position(position)
 		return
 	end
 
-	local id = World.create_particles(
-		state.world,
-		config.path,
-		position + Vector3(0, 0, config.z),
-		nil,
-		nil,
-		group
-	)
+	local id = World.create_particles(state.world, config.path, position + Vector3(0, 0, config.z), nil, nil, group)
 
 	if id then
 		state.particle_spawned = state.particle_spawned + 1
@@ -1455,21 +1471,6 @@ mod.update_spillway_path_route = function(dt)
 		if not legs or #legs == 0 then
 			return
 		end
-
-		local leg_summaries = {}
-		for i = 1, math.min(#legs, 5) do
-			local leg = legs[i]
-			local lbl = leg
-				and (
-					leg.path_label
-					or (leg.crossroad_id and leg.road_id and (tostring(leg.crossroad_id) .. ":" .. tostring(leg.road_id)))
-					or string.format("%s->%s", tostring(leg.from_order), tostring(leg.to_order))
-				)
-			if lbl then
-				leg_summaries[#leg_summaries + 1] = lbl
-			end
-		end
-		local summary = #leg_summaries > 0 and table.concat(leg_summaries, ", ") or "n/a"
 
 		start_state(legs, fx)
 	end

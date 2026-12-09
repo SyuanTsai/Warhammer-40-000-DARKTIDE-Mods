@@ -10,10 +10,18 @@ Dispatcher.handlers = {}
 Dispatcher.registered = false
 
 Dispatcher._routes = {}
-Dispatcher._handler_map = {}
+Dispatcher._handler_map = {
+	martyrs_skull = { "martyrs_skull" },
+	servo_skull = { "servo_skull" },
+	player_assistance = { "player_assistance" },
+	event = { "tainted_skull", "tainted_devices", "stolen_rations", "atonement" },
+	spillway_path = { "spillway_path" },
+}
 Dispatcher._handlers_by_name = {}
 Dispatcher._fallback_handlers = {}
 Dispatcher._compiled = false
+
+local EMPTY_ROUTE_NAMES = {}
 
 local function marker_pickup_name(marker)
 	local pickup_type = mod.get_marker_pickup_type(marker)
@@ -74,6 +82,7 @@ function Dispatcher._compile()
 
 	local function build_route(names)
 		local result = {}
+		names = names or EMPTY_ROUTE_NAMES
 
 		for i = 1, #names do
 			local handler = handlers_by_name[names[i]]
@@ -106,10 +115,6 @@ function Dispatcher.initialize()
 		return
 	end
 
-	if not fs.mod_enabled then
-		return
-	end
-
 	Dispatcher.registered = true
 
 	Dispatcher.register("martyrs_skull", "martyrs_skull", function(self, marker)
@@ -127,7 +132,9 @@ function Dispatcher.initialize()
 
 		local unit = valid_marker_unit(marker)
 
-		return unit and has_extension(unit, "decoder_device_system") ~= nil or false
+		local decoder_ext = unit and has_extension(unit, "decoder_device_system") or nil
+
+		return decoder_ext and true or false
 	end)
 
 	Dispatcher.register("player_assistance", "player_assistance", function(self, marker, marker_type)
@@ -145,10 +152,9 @@ function Dispatcher.initialize()
 			return false
 		end
 
-		local fs = mod.frame_settings
-
 		return mod.get_player_units()[unit] == true
-			or (fs and fs.servo_skull_equipped and fs.inject_ally and fs.servo_skull_injecting) or false
+			or (fs.servo_skull_equipped and fs.inject_ally and fs.servo_skull_injecting)
+			or false
 	end)
 
 	Dispatcher.register("tainted_skull", "event", function(self, marker)
@@ -174,9 +180,11 @@ function Dispatcher.initialize()
 	end, function(self, marker)
 		local pickup_name = marker_pickup_name(marker)
 
-		if pickup_name == "live_event_saints_01_pickup_small"
+		if
+			pickup_name == "live_event_saints_01_pickup_small"
 			or pickup_name == "live_event_saints_01_pickup_medium"
-			or pickup_name == "live_event_saints_01_pickup_large" then
+			or pickup_name == "live_event_saints_01_pickup_large"
+		then
 			return true
 		end
 
@@ -185,37 +193,13 @@ function Dispatcher.initialize()
 		local default_context = type(contexts) == "table" and rawget(contexts, "default") or nil
 
 		return type(default_context) == "table"
-			and rawget(default_context, "action_text") == "loc_saints_shrine_interaction_action_text" or false
+				and rawget(default_context, "action_text") == "loc_saints_shrine_interaction_action_text"
+			or false
 	end)
 
 	Dispatcher.register("spillway_path", "spillway_path", function(self, marker)
 		mod.update_spillway_path_markers(self, marker)
 	end)
-
-	Dispatcher._handler_map = {
-		martyrs_skull = {
-			"martyrs_skull",
-		},
-
-		servo_skull = {
-			"servo_skull",
-		},
-
-		player_assistance = {
-			"player_assistance",
-		},
-
-		event = {
-			"tainted_skull",
-			"tainted_devices",
-			"stolen_rations",
-			"atonement",
-		},
-
-		spillway_path = {
-			"spillway_path",
-		},
-	}
 
 	Dispatcher._compile()
 end
@@ -225,9 +209,18 @@ function Dispatcher.dispatch(self, marker, marker_type, dt, t)
 		return
 	end
 
-	local enable = mod.frame_settings.enable
+	if not Dispatcher._compiled then
+		Dispatcher._compile()
+	end
 
-	local handlers = Dispatcher._routes[marker_type]
+	local enable = fs.enable
+
+	if not enable then
+		return
+	end
+
+	local routes = Dispatcher._routes
+	local handlers = routes[marker_type]
 
 	if handlers then
 		for i = 1, #handlers do

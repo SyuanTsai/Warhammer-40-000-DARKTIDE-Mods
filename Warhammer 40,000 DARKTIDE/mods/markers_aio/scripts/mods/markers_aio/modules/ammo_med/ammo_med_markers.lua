@@ -3,7 +3,6 @@ local MarkerTemplate = mod:io_dofile("markers_aio/scripts/mods/markers_aio/modul
 
 local HudElementWorldMarkers = require("scripts/ui/hud/elements/world_markers/hud_element_world_markers")
 local Pickups = require("scripts/settings/pickup/pickups")
-local HUDElementInteractionSettings = require("scripts/ui/hud/elements/interaction/hud_element_interaction_settings")
 local WorldMarkerTemplateInteraction =
 	require("scripts/ui/hud/elements/world_markers/templates/world_marker_template_interaction")
 local UIWidget = require("scripts/managers/ui/ui_widget")
@@ -121,7 +120,8 @@ local function player_ammo_percentage(slots, slot_count)
 end
 
 local function get_ammo_pickup_modifier()
-	local game_mode_manager = Managers.state.game_mode
+	local state = Managers and Managers.state
+	local game_mode_manager = state and state.game_mode
 	local game_mode = game_mode_manager and game_mode_manager:game_mode()
 	local havoc_extension = game_mode and game_mode.extension and game_mode:extension("havoc")
 	local havoc_modifier = havoc_extension and havoc_extension:get_modifier_value("ammo_pickup_modifier")
@@ -130,7 +130,7 @@ local function get_ammo_pickup_modifier()
 		return havoc_modifier
 	end
 
-	local difficulty = Managers.state.difficulty
+	local difficulty = state and state.difficulty
 	return difficulty and difficulty:get_ammo_modifier() or 1
 end
 
@@ -181,7 +181,8 @@ local function predict_ammo_restore(slots, slot_count, pickup_data)
 end
 
 local function find_most_needy_teammate(self_unit, local_percentage)
-	local player_unit_spawn = Managers.state.player_unit_spawn
+	local state = Managers and Managers.state
+	local player_unit_spawn = state and state.player_unit_spawn
 	local alive_players = player_unit_spawn and player_unit_spawn:alive_players()
 
 	if not alive_players or not UISettings or not UISettings.archetype_font_icon then
@@ -294,11 +295,11 @@ local function compute_ammo_status(status_fs, pickup_type, player_unit)
 end
 
 local function update_ammo_status(marker, unit, player_unit)
-	marker.ammo_status = nil
-
 	if not marker or not unit or not player_unit or not Unit.alive(player_unit) then
 		return
 	end
+
+	marker.ammo_status = nil
 
 	if marker.widget and marker.widget.style and marker.widget.style.ammo_needy_icon then
 		marker.widget.content.ammo_needy_icon = ""
@@ -487,6 +488,7 @@ local function apply_ammo_status_marker_visuals(marker)
 				needy_icon_style.offset[2] = circle_offset_y
 				needy_icon_style.offset[3] = 13
 
+				widget.content.ammo_needy_icon = needy.icon
 				widget.content.ammo_status_circle = "content/ui/materials/hud/interactions/frames/mission_back"
 			end
 		else
@@ -606,14 +608,10 @@ mod.check_recolorstimms = function()
 	end
 end
 
-local get_max_distance = function()
-	local max_distance = fs.ammo_med_max_distance
+local get_max_distance = function(is_med_station)
+	local max_distance = is_med_station and fs.med_station_max_distance or fs.ammo_med_max_distance
 
-	if max_distance == nil then
-		max_distance = fs.ammo_med_max_distance
-	end
-
-	return max_distance
+	return tonumber(max_distance) or fs.ammo_med_max_distance or 0
 end
 
 local med_crate_decals = mod:persistent_table("med_crate_decals")
@@ -716,7 +714,8 @@ local function estimate_medcrate_consumption(unit, dt)
 		return 0
 	end
 
-	local player_unit_spawn = Managers.state.player_unit_spawn
+	local state = Managers and Managers.state
+	local player_unit_spawn = state and state.player_unit_spawn
 	local alive_players = player_unit_spawn and player_unit_spawn:alive_players()
 
 	if not alive_players then
@@ -831,9 +830,9 @@ mod.add_medkit_marker_and_proximity = function(self, unit)
 	-- add proximity circle to medkits, thanks Raindish! (From NumericUI)
 	if fs.display_med_ring == true and unit then
 		local package_path = "content/levels/training_grounds/missions/mission_tg_basic_combat_01"
+		local package_manager = Managers.package
 
-		if not Managers.package:has_loaded(package_path) then
-			Managers.package:load(package_path, "ammo_med_markers")
+		if not package_manager or not package_manager.has_loaded or not package_manager:has_loaded(package_path) then
 			return
 		end
 
@@ -910,7 +909,8 @@ mod.check_players_talents_for_Field_Improvisation = function()
 	mod._field_improv_frame = frame
 
 	local result = false
-	local player_unit_spawn = Managers.state.player_unit_spawn
+	local state = Managers and Managers.state
+	local player_unit_spawn = state and state.player_unit_spawn
 	local alive_players = player_unit_spawn and player_unit_spawn:alive_players()
 
 	if alive_players then
@@ -1050,14 +1050,19 @@ mod.update_ammo_med_markers = function(self, marker)
 
 		local is_health_station = unit and mod.get_marker_extension(marker, "health_station_system") or nil
 
+		local is_med_station = (data and data._active_interaction_type == "health_station")
+			or is_health_station
+			or false
+
+		marker.aio_med_station = is_med_station
+
 		if
 			pickup_type and ammo_med_pickup_types[pickup_type]
 			or data_type and ammo_med_pickup_types[data_type]
 			or marker.type == MarkerTemplate.name
-			or data and data._active_interaction_type == "health_station"
-			or is_health_station
+			or is_med_station
 		then
-			local max_distance = get_max_distance()
+			local max_distance = get_max_distance(is_med_station)
 
 			marker.markers_aio_type = "ammo_med"
 
@@ -1067,7 +1072,13 @@ mod.update_ammo_med_markers = function(self, marker)
 
 			update_ammo_status(marker, unit, player_unit)
 
-			mod.set_colour_argb(marker.widget.style.icon.color, 255, 255, 255, 255)
+			local widget = marker.widget
+
+			if not widget or not widget.style or not widget.content then
+				return
+			end
+
+			mod.set_colour_argb(widget.style.icon.color, 255, 255, 255, 255)
 
 			mod.set_colour(marker.widget.style.background.color, mod.lookup_colour(fs.marker_background_colour))
 
@@ -1076,21 +1087,11 @@ mod.update_ammo_med_markers = function(self, marker)
 
 			self._marker_templates[MarkerTemplate.name] = MarkerTemplate
 
-			local max_spawn_distance_sq = max_distance * max_distance
-			HUDElementInteractionSettings.max_spawn_distance_sq = max_spawn_distance_sq
-
-			if self.fade_settings then
-				self.fade_settings.distance_max = max_distance
-				self.fade_settings.distance_min = max_distance - (self.evolve_distance or 0) * 4
-			end
-
 			marker.template.max_distance = max_distance
 			marker.template.fade_settings.distance_max = max_distance
 			marker.template.fade_settings.distance_min = max_distance - (marker.template.evolve_distance or 0) * 8
 
-			local med_crate_pos = POSITION_LOOKUP[marker.unit]
-
-			if data and data._active_interaction_type == "health_station" or is_health_station then
+			if is_med_station then
 				marker.aio_check_line_of_sight = fs.med_station_require_line_of_sight
 
 				local health_station_extension = is_health_station
@@ -1113,7 +1114,14 @@ mod.update_ammo_med_markers = function(self, marker)
 				end
 
 				if fs.display_med_charges == true then
-					marker.widget.content.marker_text_ammo_med = tostring(remaining_charges)
+					local charge_text = remaining_charges == nil and "nil" or tostring(remaining_charges)
+
+					if marker._aio_charge_text ~= charge_text or marker._aio_charge_text_widget ~= marker.widget then
+						marker._aio_charge_text = charge_text
+						marker._aio_charge_text_widget = marker.widget
+					end
+
+					marker.widget.content.marker_text_ammo_med = marker._aio_charge_text
 				end
 
 				if fs.change_colour_for_ammo_charges == true then
@@ -1164,67 +1172,77 @@ mod.update_ammo_med_markers = function(self, marker)
 			local field_improv_active = mod.check_players_talents_for_Field_Improvisation()
 
 			if pickup_type == "ammo_cache_deployable" or data_type == "ammo_cache_deployable" then
-				local game_session = Managers.state.game_session:game_session()
-				local game_object_id = Managers.state.unit_spawner:game_object_id(unit)
-				local remaining_charges = GameSession.game_object_field(game_session, game_object_id, "charges")
+				local state = Managers and Managers.state
+				local game_session_manager = state and state.game_session
+				local game_session = game_session_manager and game_session_manager:game_session()
+				local unit_spawner = state and state.unit_spawner
+				local game_object_id = unit and Unit.alive(unit) and unit_spawner and unit_spawner:game_object_id(unit)
+					or nil
+				local remaining_charges = game_session
+					and game_object_id
+					and GameSession.game_object_field(game_session, game_object_id, "charges")
 
-				if
-					marker.widget
-					and marker.widget.style
-					and marker.widget.style.marker_text_ammo_med
-					and marker.widget.style.icon
-					and marker.widget.style.icon.size[1]
-				then
-					--marker.widget.style.marker_text.font_size = marker.widget.style.icon.size[1]
-				end
+				if marker.widget and marker.widget.style then
+					if fs.display_ammo_charges == true and marker.widget.content then
+						local charge_text = remaining_charges == nil and "nil" or tostring(remaining_charges)
 
-				if fs.display_ammo_charges == true then
-					marker.widget.content.marker_text_ammo_med = tostring(remaining_charges)
-				end
+						if
+							marker._aio_charge_text ~= charge_text
+							or marker._aio_charge_text_widget ~= marker.widget
+						then
+							marker._aio_charge_text = charge_text
+							marker._aio_charge_text_widget = marker.widget
+						end
 
-				if fs.change_colour_for_ammo_charges == true then
-					if remaining_charges == 4 then
+						marker.widget.content.marker_text_ammo_med = marker._aio_charge_text
+					end
+
+					if fs.change_colour_for_ammo_charges == true and marker.widget.style.background then
+						if remaining_charges == 4 then
+							mod.set_colour_argb(
+								marker.widget.style.background.color,
+								255,
+								fs.charges_4_colour_R,
+								fs.charges_4_colour_G,
+								fs.charges_4_colour_B
+							)
+						elseif remaining_charges == 3 then
+							mod.set_colour_argb(
+								marker.widget.style.background.color,
+								255,
+								fs.charges_3_colour_R,
+								fs.charges_3_colour_G,
+								fs.charges_3_colour_B
+							)
+						elseif remaining_charges == 2 then
+							mod.set_colour_argb(
+								marker.widget.style.background.color,
+								255,
+								fs.charges_2_colour_R,
+								fs.charges_2_colour_G,
+								fs.charges_2_colour_B
+							)
+						elseif remaining_charges == 1 then
+							mod.set_colour_argb(
+								marker.widget.style.background.color,
+								255,
+								fs.charges_1_colour_R,
+								fs.charges_1_colour_G,
+								fs.charges_1_colour_B
+							)
+						end
+					end
+
+					if marker.widget.style.icon then
 						mod.set_colour_argb(
-							marker.widget.style.background.color,
-							255,
-							fs.charges_4_colour_R,
-							fs.charges_4_colour_G,
-							fs.charges_4_colour_B
-						)
-					elseif remaining_charges == 3 then
-						mod.set_colour_argb(
-							marker.widget.style.background.color,
-							255,
-							fs.charges_3_colour_R,
-							fs.charges_3_colour_G,
-							fs.charges_3_colour_B
-						)
-					elseif remaining_charges == 2 then
-						mod.set_colour_argb(
-							marker.widget.style.background.color,
-							255,
-							fs.charges_2_colour_R,
-							fs.charges_2_colour_G,
-							fs.charges_2_colour_B
-						)
-					elseif remaining_charges == 1 then
-						mod.set_colour_argb(
-							marker.widget.style.background.color,
-							255,
-							fs.charges_1_colour_R,
-							fs.charges_1_colour_G,
-							fs.charges_1_colour_B
+							marker.widget.style.icon.color,
+							100,
+							fs.ammo_crate_colour_R,
+							fs.ammo_crate_colour_G,
+							fs.ammo_crate_colour_B
 						)
 					end
 				end
-
-				mod.set_colour_argb(
-					marker.widget.style.icon.color,
-					100,
-					fs.ammo_crate_colour_R,
-					fs.ammo_crate_colour_G,
-					fs.ammo_crate_colour_B
-				)
 			end
 
 			self.max_distance = max_distance
@@ -1337,7 +1355,11 @@ mod.update_ammo_med_markers = function(self, marker)
 						marker.data.type = "medical_crate_deployable"
 					end
 
-					local charges, is_estimate = mod.get_proximityheal_medcrate_charges(unit)
+					local charges, is_estimate
+
+					if unit and Unit.alive(unit) then
+						charges, is_estimate = mod.get_proximityheal_medcrate_charges(unit)
+					end
 
 					if charges then
 						if charges == math.huge then
@@ -1357,7 +1379,14 @@ mod.update_ammo_med_markers = function(self, marker)
 								percentage_text = "~" .. tostring(math.min(100, range_low + 20)) .. "%"
 							end
 
-							marker.widget.content.marker_text = percentage_text
+							if
+								marker._aio_med_percentage_text ~= percentage_text
+								or marker._aio_med_percentage_widget ~= marker.widget
+							then
+								marker._aio_med_percentage_text = percentage_text
+								marker._aio_med_percentage_widget = marker.widget
+								marker.widget.content.marker_text = percentage_text
+							end
 
 							mod.set_colour_argb(
 								marker.widget.style.icon.color,
@@ -1419,7 +1448,7 @@ mod.update_ammo_med_markers = function(self, marker)
 end
 
 mod:hook(CLASS.HudElementWorldMarkers, "_create_widget", function(func, self, name, definition)
-	fs = mod.frame_settings
+	local fs = mod.frame_settings
 
 	-- add new marker text widget to definitions
 	local marker_text_style = table.clone(UIFontSettings.header_2)
