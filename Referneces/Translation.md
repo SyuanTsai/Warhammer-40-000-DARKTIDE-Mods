@@ -157,6 +157,24 @@
 - Heretical Artifacts - 異端聖物
 - Tainted Skull - 腐化顱骨
   - 來源檔案：Warhammer 40,000 DARKTIDE/mods/markers_aio/scripts/mods/markers_aio/
+- Blighted Hordes - 瘟疫敵群
+- Defend the Faithful - 守護信眾
+- Heretic Pillagers - 異端掠奪者
+- Heretic Assault - 異端突襲
+- Heretical Might - 異端之力
+- Hi-Intensity - 高強度（組合：高強度瘟疫敵群、高強度守護信眾；官方為「高強度瘟疫大軍」「高強度「守護信眾」」，刻意統一為「敵群」並去引號）
+- Endless Hordes - 無盡敵群
+- Dark Rituals - 黑暗儀式
+- Ransacked Routes - 遭洗劫的路線
+- Relics in Ruins - 廢墟聖物
+- Tainted Sacrament - 腐化聖禮
+- Zeal Of The Faithful - 信徒的熱忱（聖者積怨活動增益）
+- Blessings of the Saint - 聖者的祝福（聖壇增益，同名技能）
+- Hunting Grounds - 狩獵場（範圍：任務變體，組合格式「主名稱（變體）」）
+- Power Supply Interruption - 供電中斷（範圍：任務變體）
+- Pox Gas - 瘟疫毒氣（範圍：任務變體）
+- Shock Troop Gauntlet - 突擊兵試煉（範圍：任務變體）
+- Ventilation Purge - 清掃通風（範圍：任務變體）
 
 ### 興奮劑
 
@@ -233,6 +251,7 @@
 - Groaner - 呻吟者
 - Mutated Poxwalker - 變異瘟疫行者（遊戲繁中：異變瘟疫行者；內部名稱含 lesser）
 - Poxwalker - 瘟疫行者
+- Poxwalker Spewer - 瘟疫行者噴吐者（1.14.1新增怪物）
 - Scab Bruiser - 血痂格鬥兵
 - Scab Shooter - 血痂射手
 - Scab Stalker - 血痂潛行者
@@ -308,6 +327,44 @@
 - Shambling Pyres - 蹣跚焚屍（保留的舊詞條定義）
 - Heretical Disruption - 異端干擾（保留的舊詞條定義）
 
+#### 瘟疫印記（Blight Marks）
+
+- Blight Marks - 瘟疫印記（賦予專家、巨怪與隊長強化效果；任務中的印記數量決定強化效果數量）
+- Lifesteal - 生命竊取
+- Ranged Immunity - 免疫遠程傷害
+- Stagger Immune - 免疫踉蹌
+- Regenerative - 再生
+- Sacrificer - 獻祭者
+- Hex of Crippling - 致殘詛咒
+- Hex of Weakness - 虛弱詛咒
+- Frenzy - 狂暴
+- Aura of Dread - 恐懼光環
+- Aura of Cursedness - 詛咒光環
+- Aura of Rotflies - 腐蠅光環（1.14.1新增）
+- Repulsive - 憎惡（1.14.1新增）
+- Stimmed - 已施打興奮劑
+- Tactical - 戰術
+- Aura of Protection - 守護光環
+- Flesh-Bound - 血肉束縛
+- Mirrored - 鏡像
+- Rivals - 宿敵
+- Dutybound - 盡責
+- Packleader - 族群領袖
+- Leashed - 束縛
+- Upset Stomach - 腸胃不適
+- Fuming - 煙霧瀰漫（1.14.1新增）
+- Combustion - 爆燃（1.14.1新增）
+- Malign Influence - 惡毒影響（1.14.1新增）
+- Aura of Recklessness - 魯莽光環（1.14.1新增）
+- Aura of Deflection - 偏斜光環（1.14.1新增）
+- Aura of Misfortune - 厄運光環（1.14.1新增）
+- Aura of Resistance - 抗性光環（1.14.1新增）
+- Aura of Quickness - 迅捷光環（1.14.1新增）
+- Leech - 吸血（1.14.1新增）
+- Hex of Lethargy - 怠惰詛咒（1.14.1新增）
+- Vengeful - 復仇（1.14.1新增）
+- Steadfast - 堅定不移（1.14.1新增）
+
 #### 既有英文別名
 
 - Blight Spreads - 瘟疫蔓延（完整名稱：The Blight Spreads）
@@ -342,8 +399,12 @@
 - Heavy Eviscerator - 重型開膛劍
 - Heavy Sword - 重劍
 - Latrine Shovel - 廁所鏟
+- Mace of the Righteous - 正義權杖
 - Mechanicus Power Sword - 機械神教動力劍
+- Novitiate Blade - 見習修女之劍
+- Novitiate Blade and Shield - 見習修女劍與盾
 - Paired Transonic Blades - 穿音速雙刀
+- Penitent Eviscerator - 懺罪者開腸鋸
 - Power Falchion - 動力彎刀
 - Power Maul - 動力錘／動力鎚（遊戲繁中：動力錘）
 - Power Sword - 動力劍
@@ -392,6 +453,7 @@
 - Exterminator Shotgun - 滅絕者霰彈槍
 - Galvanic Rifle - 電能步槍
 - Grenadier Gauntlet - 擲彈兵臂鎧
+- Hand Flamer - 手持火焰槍
 - Heavy Laspistol - 重型鐳射手槍
 - Heavy Stubber - 重伐木槍（與 Twin-Linked Heavy Stubber 的雙鏈種類區分）
 - Helbore Lasgun - 冥潮鐳射槍
@@ -400,6 +462,7 @@
 - Infantry Lasgun - 步兵鐳射槍
 - Inferno Force Staff - 烈焰力場法杖
 - Kickback - 反衝者
+- Meltagun - 熱熔槍
 - Needle Pistol - 針彈手槍
 - Phosphor Blast Pistol - 磷光爆破手槍
 - Plasma Gun - 電漿槍
@@ -410,6 +473,7 @@
 - Rumbler - 震盪槍
 - Shredder Autopistol - 撕裂者自動手槍
 - Spearhead Boltgun - 矛頭爆矢槍
+- Stakethrower - 投樁槍
 - Subductor Shotpistol and Riot Shield - 衝覆者霰彈手槍和防暴盾牌
 - Thugshot - 惡棍槍
 - Twin-Linked Heavy Stubber - 雙鏈重型機槍
@@ -973,7 +1037,7 @@
 - Blood Redemption - 鮮血救贖（1.13 改為職業內建被動）
 - Second Wind - 精力復蘇
 - Vicious Offering - 惡毒贈禮
-- Purge the Unclean - 淨化不潔
+- Purge the Unclean - 淨化不淨者（以1.14.1官方為準；舊譯：淨化不潔）
 - Duellist - 決鬥者
 - Until Death - 死戰到底
 - Sustained Assault - 持續突擊
@@ -1150,7 +1214,7 @@
 - Castigator's Stance - 懲戒者姿態
 - Blessed Armament - 蒙福軍武
 - Writ of Execution - 處決令
-- Bloodlust - 嗜血殺戮
+- Bloodlust - 嗜血（以1.14.1官方為準；舊譯：嗜血殺戮）
 - Inspiring Recitation - 振奮朗誦
 - Fear of Justice - 畏怯正義
 - Break the Line - 突破重圍
@@ -1535,6 +1599,214 @@
 - Motive Force - 原動力
 - Noosphere / Noospheric - 心智網
 - Omnissiah / Omnissian - 歐姆尼賽亞
+
+### Dauntless - 見習修女
+
+#### 見習修女專有名詞
+
+- Sister Novitiate - 見習修女
+- Novitiate Exactor - 見習修女：執罰者
+- Novitiate Hospitaller - 見習修女：醫療修士
+- Novitiate Reliquarius - 見習修女：聖匣持有者
+- Faith - 信仰
+- Act of Faith / Acts of Faith - 信仰行動
+- Primary Act of Faith - 主要信仰行動
+- Secondary Act of Faith - 次要信仰行動
+- Act of Faith Modifier - 信仰行動特性
+- Sanctification - 聖化
+- Gilded Health - 鍍金生命值
+- Gilded Toughness - 鍍金韌性
+- Ardour - 熱忱
+
+#### 見習修女武器特殊詞
+
+- Bless - 祝福
+- Stoke the Flames - 煽風點火
+- Guarded Offense - 攻守兼備
+- Blessed Blade - 神佑之刃
+- Blessed Shield - 神佑之盾
+- Riposte - 反擊（見習修女新武器關鍵字；近戰祝福名稱仍為「還擊」）
+- Gain Efficiency - 效率提升
+- Loss Efficiency - 效率降低
+
+#### 見習修女天賦
+
+##### 戰鬥技能與閃擊
+
+- Admonishing Sermon - 告誡講道
+- Auto-Broadcaster - 自動播音器
+- Blessed Salve - 祝福藥膏
+- Blessings of the Saint - 聖者的祝福
+- Chastising Neural Whip - 譴責神經鞭
+- Chirurgeon's Tools - 外科醫師工具
+- Conduit of His Will - 祂意志的媒介
+- Divine Intervention - 神聖介入
+- Empowered by Rage - 怒火加持
+- Enfeebling Sermon - 削弱講道
+- Enhanced Neural Whip - 強化神經鞭
+- Expanded Influence - 擴大影響力
+- Extended Auto-Broadcaster - 延長型自動播音器
+- Fear The God-Emperor - 敬畏神皇
+- Icon of Purity - 聖潔聖像
+- Inspiring Sacrifice - 鼓舞犧牲。
+- Invigorating Lashes - 振奮鞭擊
+- Miraculous Recovery - 奇蹟復原
+- Neural Whip - 神經鞭
+- Obscuring Incense - 遮蔽薰香
+- Pin-Point Lash - 精準鞭擊
+- Pious Rebuke - 虔誠斥責
+- Pious Sermon - 虔誠講道
+- Punishing Neural Whip - 懲戒神經鞭
+- Purifying Fumes - 淨化煙霧
+- Sanctification Blast - 聖化爆發
+- Sanctification Grenade - 聖化手榴彈
+- Shield of Aversion - 厭拒之盾
+- Shield of Resolve - 決心之盾
+- Shield of Sanctification - 聖化之盾
+- Stoke The Fires of Righteousness - 煽燃正義之火
+- Swift Response - 迅捷回應
+- Wellspring of Faith - 信仰泉源
+- Whip Into Frenzy - 鞭笞狂潮
+
+##### 基石
+
+- Auto-Chastise - 自動懲戒
+- Battlefield Meditation - 戰場冥想
+- Burning Light - 燒灼之光
+- Catechism of Austerity - 苦修教理
+- Catechism of Aversion - 厭拒教理
+- Catechism of Devotion - 奉獻教理
+- Catechism of Repulsion - 排斥教理
+- Catechism of Rivening - 撕裂教理
+- Deafening Oratory - 震耳欲聾的演說
+- Divine Intervention - 神聖介入
+- Divine Weapon - 神聖兵器
+- Echoes of Faith - 信仰餘響
+- Empowerment Through Repetition - 反覆淬鍊的強化
+- God Emperor Guide Me - 神皇引導我
+- God Emperor's Beacon - 神皇明燈
+- His Will Manifest - 祂意顯現
+- Light in the Darkness - 黑暗中的光芒
+- Path of the Penitent - 懺罪者之道
+- Path of the Reliquarius - 聖骨匣之道
+- Pious Mantra - 虔誠箴言
+- Pious Scorn - 虔誠蔑視
+- Reverberations of Faith - 信仰迴響
+- Revered Reliquae - 崇敬聖物匣
+- Revitalising Aura - 復甦光環
+- Sainted Fury - 聖者之怒
+- Sainted Reliquae - 聖化聖物匣
+
+##### 天賦
+
+- Accusing Oratory - 定罪演說
+- Adaptable Soldier - 應變型士兵
+- Advanced Weapon Training - 進階武器訓練
+- Apostate Execution - 叛教者處決
+- Ardent Vengeance - 熱血復仇
+- Assign Act of Faith - 指派信仰行動
+- Beacon of Virtue - 美德燈塔
+- Beatific Ballistics - 祝福彈道
+- Blessed are His Warriors - 祂的戰士皆蒙祝福
+- Blessed Constitution - 神佑的體魄
+- Blessed Swiftness - 祝佑迅捷
+- Bloodlust - 嗜血
+- Burning Fury - 燒灼之怒
+- Conduit of His Will - 祂意志的媒介
+- Cut Down the Unbeliever - 斬殺異端
+- Driven by Faith - 信仰驅動
+- Effort Brings Reward - 付出必有回報
+- Emboldened by Persecution - 受迫而勇
+- Empowered by the Divine - 神力加持
+- Fatal Condemnation - 致命宣判
+- Fleet of Foot - 腳步輕快
+- Focusing Mantra - 專注箴言
+- Furious Firepower - 暴怒火力
+- Hammer Blows - 鎚擊
+- Heretic Hunter - 異端獵人
+- Inspiring Aura - 鼓舞光環
+- Inspiring Piety - 鼓舞虔誠
+- Inviolable Onslaught - 神聖猛攻
+- Lethal Proximity - 致命零距離
+- Might of the Ecclesiarchy - 國教之力
+- Miraculous Agility - 奇蹟敏捷
+- Miraculous Replenishment - 奇蹟恢復
+- Miraculous Resilience - 奇蹟韌性
+- My Faith is Unbreakable - 我的信仰堅不可摧
+- On My Target - 以我為準
+- Ordained Ammunition - 祝聖彈藥
+- Press the Advantage - 乘勝追擊
+- Protection Through Persecution - 受迫而得守護
+- Protective Mantra - 守護箴言
+- Punishing Strike - 懲罰突擊
+- Purge the Unclean - 淨化不淨者
+- Purifying Flame - 淨化之焰
+- Relentless Barrage - 無情彈幕
+- Resolute - 堅定不移
+- Restored by Violence - 以暴制暴
+- Righteous Fury - 正義之怒
+- Rousing Catechisms - 激昂教義
+- Sanctified Ammunition - 聖化彈藥
+- Sanctified Persecution - 聖化迫害
+- Sanctified Protection - 聖化守護
+- Sanctified Punishment - 聖化懲罰
+- Sanctified Restoration - 聖化回復
+- Sanctified Retribution - 聖化報應
+- Sanctioned Slaughter - 認證屠戮
+- Shared Boon - 共享祝福
+- Shield of Faith - 信仰之盾
+- Strength in Congregation - 信眾之力
+- Unburdened - 輕裝上陣
+- Uncorruptable - 不受腐化
+- Unstoppable Crusader - 勢不可擋的聖戰士
+- Unwavering Devotion - 堅貞不渝的虔誠
+- Vital Ruin - 生命崩壞
+- Zealous Focus - 狂熱專注
+- Purgatus Push - 淨化者推擊
+- Unshakeable Belief - 堅定不移的信念
+- Unkillable - 不死之身
+- Haughty Rebuke - 傲慢斥責
+- Expert Duellist - 決鬥專家
+- Composure Through Training - 訓練造就沉著
+- Hardened Warrior - 久經沙場的戰士
+- Punishing Shot - 懲戒射擊
+
+##### 虔誠與光環
+
+- Divine Vengeance - 神聖復仇
+- Doctrines - 教義
+- Pious Purgator - 虔誠淨化者
+- Promising Hospitaller - 前途無量的醫療修士
+- Stirring Rhetoric - 振奮雄辯
+
+##### 暫用譯名（官方尚未翻譯；官方正式翻譯出現後一律以官方為準並替換）
+
+- Auto-Chastised - 自動懲戒（含 Minimum Stack／Regeneration／Rending／Upgrade 副標）（暫用，待官方正式翻譯）
+- Blazing Inferno - 熾烈煉獄（含 Damage／Immortal Flame／Explosion／Mark 副標）（暫用，待官方正式翻譯）
+- Path of the Preceptor - 訓導者之道（暫用，待官方正式翻譯）
+- Sainted Reliquae - 聖化聖物匣（含 Regeneration／Toughness／Strength／Free Act of Faith 副標；正名官方已譯，副標官方未翻）（暫用，待官方正式翻譯）
+- Unshakeable Faith - 不屈信仰（官方現為「厭拒之盾」，與 Shield of Aversion 重複，疑似官方錯誤）（暫用，待官方正式翻譯）
+- Ammo grants Ranged Damage - 彈藥提升遠程傷害（暫用，待官方正式翻譯）
+- Blocking grants Toughness - 格擋獲得韌性（暫用，待官方正式翻譯）
+- Burning Ranged II - 遠程燃燒 II（暫用，待官方正式翻譯）
+- Crits grant Strength - 暴擊獲得力量（暫用，待官方正式翻譯）
+- Damage based on Clip - 傷害依彈匣量（暫用，待官方正式翻譯）
+- Damage Reduction from Attacks - 受擊傷害減少（暫用，待官方正式翻譯）
+- Decreased Block Cost - 降低格擋消耗（暫用，待官方正式翻譯）
+- Faithful Reloader - 虔誠裝彈手（暫用，待官方正式翻譯）
+- Finesse Clip - 靈巧彈匣（暫用，待官方正式翻譯）
+- Increased Max Health - 提高最大生命（暫用，待官方正式翻譯）
+- Increased Ranged Crit Chance - 提高遠程暴擊率（暫用，待官方正式翻譯）
+- Increased Reload Speed - 提高裝彈速度（暫用，待官方正式翻譯）
+- Increased Toughness - 提高韌性（暫用，待官方正式翻譯）
+- Mass Revive - 群體復活（暫用，待官方正式翻譯）
+- Melee Attacks grants Attack Speed - 近戰攻擊提升攻擊速度（暫用，待官方正式翻譯）
+- Slow Movement Benefits - 緩行增益（暫用，待官方正式翻譯）
+- Spread Reduction - 準星散佈縮減（暫用，待官方正式翻譯）
+- Stronger Pushes - 強化推擊（暫用，待官方正式翻譯）
+- Suppressive Abilities - 壓制技能（暫用，待官方正式翻譯）
+- Suppressive Faith - 壓制信仰（暫用，待官方正式翻譯）
+- Ye Olde Classic - 古式經典（暫用，待官方正式翻譯）
 
 ### 天賦相關 (小型節點)
 
