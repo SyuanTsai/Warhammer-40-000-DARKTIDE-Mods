@@ -162,15 +162,15 @@
 - Heretic Pillagers - 異端掠奪者
 - Heretic Assault - 異端突襲
 - Heretical Might - 異端之力
-- Hi-Intensity - 高強度（組合：高強度瘟疫敵群、高強度守護信眾；官方為「高強度瘟疫大軍」「高強度「守護信眾」」，刻意統一為「敵群」並去引號）
+- Hi-Intensity - 高強度
 - Endless Hordes - 無盡敵群
 - Dark Rituals - 黑暗儀式
 - Ransacked Routes - 遭洗劫的路線
 - Relics in Ruins - 廢墟聖物
 - Tainted Sacrament - 腐化聖禮
-- Zeal Of The Faithful - 信徒的熱忱（聖者積怨活動增益）
-- Blessings of the Saint - 聖者的祝福（聖壇增益，同名技能）
-- Hunting Grounds - 狩獵場（範圍：任務變體，組合格式「主名稱（變體）」）
+- Zeal Of The Faithful - 信徒的熱忱
+- Blessings of the Saint - 聖者的祝福
+- Hunting Grounds - 狩獵場（範圍：任務變體）
 - Power Supply Interruption - 供電中斷（範圍：任務變體）
 - Pox Gas - 瘟疫毒氣（範圍：任務變體）
 - Shock Troop Gauntlet - 突擊兵試煉（範圍：任務變體）
@@ -251,7 +251,7 @@
 - Groaner - 呻吟者
 - Mutated Poxwalker - 變異瘟疫行者（遊戲繁中：異變瘟疫行者；內部名稱含 lesser）
 - Poxwalker - 瘟疫行者
-- Poxwalker Spewer - 瘟疫行者噴吐者（1.14.1新增怪物）
+- Poxwalker Spewer - 瘟疫行者噴吐者
 - Scab Bruiser - 血痂格鬥兵
 - Scab Shooter - 血痂射手
 - Scab Stalker - 血痂潛行者
@@ -329,7 +329,7 @@
 
 #### 瘟疫印記（Blight Marks）
 
-- Blight Marks - 瘟疫印記（賦予專家、巨怪與隊長強化效果；任務中的印記數量決定強化效果數量）
+- Blight Marks - 瘟疫印記
 - Lifesteal - 生命竊取
 - Ranged Immunity - 免疫遠程傷害
 - Stagger Immune - 免疫踉蹌
@@ -340,8 +340,8 @@
 - Frenzy - 狂暴
 - Aura of Dread - 恐懼光環
 - Aura of Cursedness - 詛咒光環
-- Aura of Rotflies - 腐蠅光環（1.14.1新增）
-- Repulsive - 憎惡（1.14.1新增）
+- Aura of Rotflies - 腐蠅光環
+- Repulsive - 憎惡
 - Stimmed - 已施打興奮劑
 - Tactical - 戰術
 - Aura of Protection - 守護光環
@@ -352,18 +352,18 @@
 - Packleader - 族群領袖
 - Leashed - 束縛
 - Upset Stomach - 腸胃不適
-- Fuming - 煙霧瀰漫（1.14.1新增）
-- Combustion - 爆燃（1.14.1新增）
-- Malign Influence - 惡毒影響（1.14.1新增）
-- Aura of Recklessness - 魯莽光環（1.14.1新增）
-- Aura of Deflection - 偏斜光環（1.14.1新增）
-- Aura of Misfortune - 厄運光環（1.14.1新增）
-- Aura of Resistance - 抗性光環（1.14.1新增）
-- Aura of Quickness - 迅捷光環（1.14.1新增）
-- Leech - 吸血（1.14.1新增）
-- Hex of Lethargy - 怠惰詛咒（1.14.1新增）
-- Vengeful - 復仇（1.14.1新增）
-- Steadfast - 堅定不移（1.14.1新增）
+- Fuming - 煙霧瀰漫
+- Combustion - 爆燃
+- Malign Influence - 惡毒影響
+- Aura of Recklessness - 魯莽光環
+- Aura of Deflection - 偏斜光環
+- Aura of Misfortune - 厄運光環
+- Aura of Resistance - 抗性光環
+- Aura of Quickness - 迅捷光環
+- Leech - 吸血
+- Hex of Lethargy - 怠惰詛咒
+- Vengeful - 復仇
+- Steadfast - 堅定不移
 
 #### 既有英文別名
 
@@ -1037,7 +1037,7 @@
 - Blood Redemption - 鮮血救贖（1.13 改為職業內建被動）
 - Second Wind - 精力復蘇
 - Vicious Offering - 惡毒贈禮
-- Purge the Unclean - 淨化不淨者（以1.14.1官方為準；舊譯：淨化不潔）
+- Purge the Unclean - 淨化不淨者
 - Duellist - 決鬥者
 - Until Death - 死戰到底
 - Sustained Assault - 持續突擊
@@ -1214,7 +1214,7 @@
 - Castigator's Stance - 懲戒者姿態
 - Blessed Armament - 蒙福軍武
 - Writ of Execution - 處決令
-- Bloodlust - 嗜血（以1.14.1官方為準；舊譯：嗜血殺戮）
+- Bloodlust - 嗜血
 - Inspiring Recitation - 振奮朗誦
 - Fear of Justice - 畏怯正義
 - Break the Line - 突破重圍
@@ -1625,7 +1625,7 @@
 - Guarded Offense - 攻守兼備
 - Blessed Blade - 神佑之刃
 - Blessed Shield - 神佑之盾
-- Riposte - 反擊（見習修女新武器關鍵字；近戰祝福名稱仍為「還擊」）
+- Riposte - 反擊（範圍：見習修女武器關鍵字）
 - Gain Efficiency - 效率提升
 - Loss Efficiency - 效率降低
 
@@ -1781,11 +1781,11 @@
 
 ##### 暫用譯名（官方尚未翻譯；官方正式翻譯出現後一律以官方為準並替換）
 
-- Auto-Chastised - 自動懲戒（含 Minimum Stack／Regeneration／Rending／Upgrade 副標）（暫用，待官方正式翻譯）
-- Blazing Inferno - 熾烈煉獄（含 Damage／Immortal Flame／Explosion／Mark 副標）（暫用，待官方正式翻譯）
+- Auto-Chastised - 自動懲戒（暫用，待官方正式翻譯）
+- Blazing Inferno - 熾烈煉獄（暫用，待官方正式翻譯）
 - Path of the Preceptor - 訓導者之道（暫用，待官方正式翻譯）
-- Sainted Reliquae - 聖化聖物匣（含 Regeneration／Toughness／Strength／Free Act of Faith 副標；正名官方已譯，副標官方未翻）（暫用，待官方正式翻譯）
-- Unshakeable Faith - 不屈信仰（官方現為「厭拒之盾」，與 Shield of Aversion 重複，疑似官方錯誤）（暫用，待官方正式翻譯）
+- Sainted Reliquae - 聖化聖物匣（暫用，待官方正式翻譯）
+- Unshakeable Faith - 不屈信仰（暫用，待官方正式翻譯）
 - Ammo grants Ranged Damage - 彈藥提升遠程傷害（暫用，待官方正式翻譯）
 - Blocking grants Toughness - 格擋獲得韌性（暫用，待官方正式翻譯）
 - Burning Ranged II - 遠程燃燒 II（暫用，待官方正式翻譯）
