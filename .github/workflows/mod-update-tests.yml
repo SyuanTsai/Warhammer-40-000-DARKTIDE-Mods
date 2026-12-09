@@ -123,6 +123,16 @@ jobs:
           persist-credentials: false
           sparse-checkout: ${{ steps.game_source_pin.outputs.paths }}
           sparse-checkout-cone-mode: false
+      - name: Full Skill Pester suite on committed fixtures
+        continue-on-error: true
+        timeout-minutes: 120
+        working-directory: .skill
+        run: |
+          $manifest = Get-ChildItem (Join-Path $env:AI_TEST_ENV_ROOT 'modules/Pester') -Filter Pester.psd1 -Recurse | Select-Object -First 1
+          pwsh -NoProfile -File tests/Invoke-Tests.ps1 -PesterManifestPath $manifest.FullName -ToolRoot $env:AI_TEST_ENV_ROOT *>&1 | Tee-Object (Join-Path $env:OUT 'full-pester-committed.log') | Select-Object -Last 30
+          $code = $LASTEXITCODE
+          git status --short | Tee-Object (Join-Path $env:OUT 'skill-status-after-committed-pester.txt')
+          exit $code
       - name: Regenerate execution fixtures
         working-directory: .skill
         run: |
