@@ -427,10 +427,10 @@
 
 ### [Improved Havoc Tags](https://www.nexusmods.com/warhammer40kdarktide/mods/500)
     浩劫詞條說明改善
-- MOD 網站最後更新日期：Last updated 02 September 2026, 10:55PM
-- MOD 版本：3.2
-- MOD 檔案名稱：Improved Havoc Tags 500 3.2 2026-09-02T14-55Z ke28Welah
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 08 December 2026, 01:28PM
+- MOD 版本：3.3
+- MOD 檔案名稱：Improved Havoc Tags 500 3.3 2026-12-08T05-28Z H3Uny3B3e
+- 手動維護最後下載日期：2026-12-10
 
 ### [Ovenproof's Scoreboard Plugin - Community Patch](https://www.nexusmods.com/warhammer40kdarktide/mods/514)
     記分板排版工具

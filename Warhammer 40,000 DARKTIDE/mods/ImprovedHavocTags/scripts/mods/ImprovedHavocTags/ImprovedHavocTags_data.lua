@@ -87,6 +87,12 @@ return {
                 default_value = {255, 255, 242, 0},  -- citadel_dorn_yellow
                 has_alpha = true,
             },
+			{
+                setting_id = "poxwalker_spewers",
+                type = "color",
+                default_value = {255, 92, 103, 48},  -- citadel deathworld forest
+                has_alpha = true,
+            },
             {
                 setting_id = "ember",
                 type = "color",
