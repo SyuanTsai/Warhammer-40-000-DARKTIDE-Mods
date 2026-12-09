@@ -31,7 +31,7 @@ OFFICIAL_TYPE = re.compile(OFFICIAL_SOURCE.format(
 SECTION = re.compile(r"^# (?P<name>.+?)\s*$")
 
 
-def removed_entry(readme_text, nexus_id):
+def removed_entry(readme_text, nexus_id, *, if_listed=False):
     """Return the unique removed heading, without changing registry membership."""
     removed = False
     entries = []
@@ -40,9 +40,19 @@ def removed_entry(readme_text, nexus_id):
             removed = True
         if (match := README_MOD.match(line)) and int(match[2]) == nexus_id:
             entries.append((removed, match[1]))
+    if if_listed and not any(is_removed for is_removed, _ in entries):
+        return None
     if len(entries) != 1 or not entries[0][0]:
         raise TreeError("BLOCKED：README 已有相同 Nexus ID（C1：須為唯一移除區條目）")
     return entries[0][1]
+
+
+def removed_readme_entry(root, nexus_id):
+    try:
+        text = (root / "README.md").read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        return None
+    return removed_entry(text, nexus_id, if_listed=True)
 
 
 def validate_removed_readme(before, after, nexus_id):
