@@ -1688,6 +1688,7 @@
 - His Will Manifest - 祂意顯現
 - Light in the Darkness - 黑暗中的光芒
 - Path of the Penitent - 懺罪者之道
+- Path of the Preceptor - 訓誡者之道
 - Path of the Reliquarius - 聖骨匣之道
 - Pious Mantra - 虔誠箴言
 - Pious Scorn - 虔誠蔑視
@@ -1783,7 +1784,6 @@
 
 - Auto-Chastised - 自動懲戒（暫用，待官方正式翻譯）
 - Blazing Inferno - 熾烈煉獄（暫用，待官方正式翻譯）
-- Path of the Preceptor - 訓導者之道（暫用，待官方正式翻譯）
 - Unshakeable Faith - 不屈信仰（暫用，待官方正式翻譯）
 - Ammo grants Ranged Damage - 彈藥提升遠程傷害（暫用，待官方正式翻譯）
 - Blocking grants Toughness - 格擋獲得韌性（暫用，待官方正式翻譯）
@@ -1801,7 +1801,7 @@
 - Mass Revive - 群體復活（暫用，待官方正式翻譯）
 - Melee Attacks grants Attack Speed - 近戰攻擊提升攻擊速度（暫用，待官方正式翻譯）
 - Slow Movement Benefits - 緩行增益（暫用，待官方正式翻譯）
-- Spread Reduction - 準星散佈縮減（暫用，待官方正式翻譯）
+- Spread Reduction - 子彈散佈降低（暫用，待官方正式翻譯）
 - Stronger Pushes - 強化推擊（暫用，待官方正式翻譯）
 - Suppressive Abilities - 壓制技能（暫用，待官方正式翻譯）
 - Suppressive Faith - 壓制信仰（暫用，待官方正式翻譯）
