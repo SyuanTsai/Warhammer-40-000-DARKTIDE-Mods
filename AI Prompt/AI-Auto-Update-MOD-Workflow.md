@@ -367,6 +367,30 @@ https://www.nexusmods.com/users/myaccount?tab=download+history
 - 依 MOD 名稱、Nexus ID、版本與完整檔名識別；得到唯一配對時自主搬移，存在多個候選時請使用者指定。
 - 搬移到 `AI Auto Update/<完整原始檔名>` 前後都比較檔案大小與 SHA-256；同名且雜湊相同時沿用既有檔，雜湊不同時保留兩者並請使用者決定檔名。
 
+### 6.4 從收件紀錄唯讀取檔（`extract_nexus_id`，SYP-832 分支專用）
+
+協助翻譯需要新版上游檔，但 dry run 不上傳 artifact 時，用 `mod-drive-intake.yml` 的 `extract_nexus_id` 輸入取檔。這個功能只在 `SYP-832-extract` 分支上，不合併進 main。
+
+```text
+gh workflow run mod-drive-intake.yml --ref SYP-832-extract -f extract_nexus_id=<Nexus ID>
+```
+
+- 觸發前先用 `gh run list` 確認沒有排隊中的 intake 或編排 run。
+- 輸入只接受 `^[1-9][0-9]*$`，workflow shell 和 `scripts/mod_update_watch/extract.py` 兩邊都會驗證。
+- 帶這個輸入時只執行 `extract` job，不執行收件；排程和不帶輸入的手動觸發仍只執行原本的 `intake` job。
+- 取檔規則：
+  - Issue：同一 MOD 的開啟中更新 Issue 若有兩張以上就停止；只有一張時用它；沒有開啟中的就用最近更新的已關閉 Issue。
+  - 檔案：只取該 Issue 的 `latest_file_id` 對應的機器人收件紀錄（同一檔有多筆時取最後一筆）。
+  - 下載後 MD5 必須與收件紀錄一致，否則不產出任何檔案。
+- 解壓沿用 `safe_extract`，路徑穿越、連結、裝置檔和超限封存一律拒絕。
+- Artifact `extract-<Nexus ID>-<run ID>`：
+  - `files/`：解壓後的 MOD 目錄。
+  - `manifest.json`：nexus_id、Issue、file_id、drive_file_id、md5、版本、檔名，以及每個檔的路徑、大小和 sha256。
+- 這個 job 不留言、不搬移 Drive 檔，也不開 PR。權限只有 `contents: read`、`issues: read` 和唯讀 Drive scope。
+- 取回 artifact 的一方：
+  - 放在獨立的新資料夾，只當資料讀，不執行任何 MOD 程式。
+  - 用 Python 讀取時加 `-I`。
+
 ## 7. 候選檔識別、Nexus 即時核對與取得鎖
 
 1. 從檔名、README 與既有 MOD 目錄解析 MOD 名稱、slug、Nexus ID、README heading、精確 MOD 目錄及現有 `_localization.lua` 相對路徑；所有路徑以 repository/worktree root 為基準正規化後寫入 state。

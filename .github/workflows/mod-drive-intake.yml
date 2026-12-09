@@ -9,6 +9,10 @@ on:
         description: Preview moves and Issue actions
         type: boolean
         default: false
+      extract_nexus_id:
+        description: Read-only extract of the receipt archive for this Nexus MOD ID (artifact only)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -21,6 +25,7 @@ concurrency:
 
 jobs:
   intake:
+    if: github.event_name != 'workflow_dispatch' || inputs.extract_nexus_id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -101,3 +106,55 @@ jobs:
             args+=(--dry-run)
           fi
           python -m scripts.mod_update_watch.intake "${args[@]}"
+
+  extract:
+    if: github.event_name == 'workflow_dispatch' && inputs.extract_nexus_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+    steps:
+      - name: Validate extract_nexus_id
+        shell: bash
+        env:
+          EXTRACT_NEXUS_ID: ${{ inputs.extract_nexus_id }}
+        run: |
+          if [[ ! "$EXTRACT_NEXUS_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::extract_nexus_id must be a positive ASCII integer without leading zeros."
+            exit 2
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install 7-Zip
+        shell: bash
+        run: sudo apt-get install -y 7zip || echo "::warning::7-Zip unavailable; 7z/RAR archives will be rejected."
+      - name: Authenticate to Google Drive (read-only)
+        id: gauth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/drive.readonly
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Extract receipt archive
+        shell: bash
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EXTRACT_NEXUS_ID: ${{ inputs.extract_nexus_id }}
+          OUT: ${{ runner.temp }}/extract
+        run: python -m scripts.mod_update_watch.extract --nexus-id "$EXTRACT_NEXUS_ID" --out "$OUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extract-${{ inputs.extract_nexus_id }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/extract
+          retention-days: 7
+          if-no-files-found: error
