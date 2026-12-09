@@ -447,6 +447,14 @@ class LocalizationBlockingTests(unittest.TestCase):
         staged = self._staged_for(source, {"scripts/mods/Example/utils/x٣.lua": b"return 1"})
         self.assertEqual(staged, ["scripts/mods/Example/Example_localization.lua"])
 
+    # Scenario: The receiver is a non-BMP identifier that ends in "mod" (one identifier for the Skill and LuaJIT).
+    # Purpose: The tokenizer keeps the whole identifier, so it is not the mod receiver and nothing extra is staged.
+    def test_UnitT32_generate_ignores_non_bmp_identifier_ending_in_mod(self):
+        source = ('local \U00020000mod = mod\n'
+                  '\U00020000mod:io_dofile("Example/scripts/mods/Example/utils/x")\nreturn {}\n').encode("utf-8")
+        staged = self._staged_for(source, {"scripts/mods/Example/utils/x.lua": b"return 1"})
+        self.assertEqual(staged, ["scripts/mods/Example/Example_localization.lua"])
+
     # Scenario: Contract technical and excluded outcomes conflict with legacy status.
     # Purpose: Raise LocalizationBlocked only for the contract-defined blocked outcome.
     def test_UnitT30_generate_uses_contract_outcome_precedence(self):

@@ -13,9 +13,9 @@ import re
 _WHITESPACE = " \t\n\r\f\v"
 _LONG_OPEN = re.compile(r"\[(=*)\[")
 _OPERATORS = ("...", "..", "==", "~=", "<=", ">=", "//", "<<", ">>", "::")
-_IDENTIFIER_START = re.compile(r"[A-Za-z_\u0080-\uffff]")
-_IDENTIFIER_PART = re.compile(r"[A-Za-z0-9_\u0080-\uffff]")
-_NUMBER_PART = re.compile(r"[A-Za-z0-9._\u0080-\uffff]")
+_IDENTIFIER_START = re.compile(r"[A-Za-z_\u0080-\U0010ffff]")
+_IDENTIFIER_PART = re.compile(r"[A-Za-z0-9_\u0080-\U0010ffff]")
+_NUMBER_PART = re.compile(r"[A-Za-z0-9._\u0080-\U0010ffff]")
 _HEX_PREFIX = re.compile(r"0_*[xX]")
 _DIGITS = "0123456789"
 

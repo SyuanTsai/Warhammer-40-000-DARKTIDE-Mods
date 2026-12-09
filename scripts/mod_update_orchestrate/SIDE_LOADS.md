@@ -33,7 +33,9 @@ segment of the MOD path).
 Call targets are found by `lua_targets.py`, a port of the Skill's tokenizer and string
 decoder (`Get-LuaTokens`, `ConvertFrom-LuaKeyString`, `Get-IoDofileLiteralTargets` in
 `LuaLocalizationScanner.psm1`): comments are skipped, short strings decode every Lua escape,
-long brackets are strings, and only `mod : io_dofile ( <string> )` counts. Together with the
+long brackets are strings, identifiers may contain any non-ASCII character
+(`\u0080`-`\U0010ffff`, matching the Skill's surrogate code units), and only
+`mod : io_dofile ( <string> )` counts. Together with the
 binding rules (`Get-LocalizationExecutionSideloads` / `Get-LocalizationExecutionNestedTargets`
 in `LocalizationCoverage.psm1`), staging offers the Skill exactly the nested files it binds.
 
@@ -55,6 +57,7 @@ additionally walks every staged side-load path component with reparse checks.
   localization location), UnitT28 (unsupported MOD name), UnitT29 (a `0x…E` numeral before
   a comment: a sign continues a numeral only after its exponent letter, `p`/`P` for `0x`
   numerals and `e`/`E` otherwise), UnitT31 (an invalid escape before a non-ASCII digit yields
-  no target and does not abort generation).
+  no target and does not abort generation), UnitT32 (a non-BMP identifier ending in `mod` is
+  one identifier, as in the Skill's UTF-16 scan and LuaJIT, so it is not the `mod` receiver).
 - `tests/test_tree.py`: UnitT10 (regular members), UnitT20 (symlink file member), UnitT30
   (junction directory member).
