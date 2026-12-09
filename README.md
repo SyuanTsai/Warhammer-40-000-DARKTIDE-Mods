@@ -131,11 +131,11 @@
 
 ### [True Level](https://www.nexusmods.com/warhammer40kdarktide/mods/156)
     真實等級 - 顯示真正的等級
-- MOD 網站最後更新日期：Last updated 09 October 2026, 08:34PM
-- MOD 版本：1.11.5
-- MOD 檔案名稱：True Level 156 1.11.5 2026-10-09T12-34Z oudzUunTm
-- 手動維護最後下載日期：2026-11-25
-- 來源類型：Nexus 正式主檔（Main file ID 8911，Main file uploaded at UTC 2026-10-09T12:34:22Z）
+- MOD 網站最後更新日期：Last updated 08 December 2026, 11:03AM
+- MOD 版本：1.13.0
+- MOD 檔案名稱：True Level 156 1.13.0 2026-12-08T03-03Z pRus3RlRB
+- 手動維護最後下載日期：2026-12-09
+- 來源類型：Nexus 正式主檔（Main file ID 10368，Main file uploaded at UTC 2026-12-08T03:03:29Z）
 - 歷史社群來源：[Nexus True Level 1.11.0 公開測試貼文](https://www.nexusmods.com/warhammer40kdarktide/mods/156?tab=posts#comment-176898600)
 - 歷史社群程式來源：[LucLeto/zombine04-darktide-mods](https://github.com/LucLeto/zombine04-darktide-mods/tree/f2a7b33848bbe46ff16baca4560ee808ee31ca33/true_level)；分支 `integration/true-level-havoc`；固定提交 `f2a7b33848bbe46ff16baca4560ee808ee31ca33`。
 - GitHub（原作者上游與個人 fork）:
