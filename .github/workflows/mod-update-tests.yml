@@ -109,6 +109,17 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $manifest = Get-ChildItem (Join-Path $pesterRoot 'modules/Pester') -Filter Pester.psd1 -Recurse | Select-Object -First 1
           "PESTER_MANIFEST=$($manifest.FullName)" >> $env:GITHUB_ENV
+      - name: Read game-source pin
+        id: game_source_pin
+        run: python mods/scripts/game_source_pin.py --skill-root .skill >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        with:
+          repository: Aussiemon/Darktide-Source-Code
+          ref: ${{ steps.game_source_pin.outputs.commit }}
+          path: .game-source
+          persist-credentials: false
+          sparse-checkout: ${{ steps.game_source_pin.outputs.paths }}
+          sparse-checkout-cone-mode: false
       - name: DMF reserved MOD names against the pinned DMF sources
         if: always()
         working-directory: .skill
@@ -119,7 +130,7 @@ jobs:
         if: always()
         working-directory: .skill
         run: |
-          pwsh -NoProfile -File tests/Invoke-MarkersRuntime.ps1 -PesterManifestPath $env:PESTER_MANIFEST -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -ResultPath (Join-Path $env:OUT 'markers-runtime.xml') *>&1 | Tee-Object (Join-Path $env:OUT 'markers-runtime.log') | Select-Object -Last 60
+          pwsh -NoProfile -File tests/Invoke-MarkersRuntime.ps1 -PesterManifestPath $env:PESTER_MANIFEST -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -GameSourceRoot (Join-Path $env:GITHUB_WORKSPACE '.game-source') -ResultPath (Join-Path $env:OUT 'markers-runtime.xml') *>&1 | Tee-Object (Join-Path $env:OUT 'markers-runtime.log') | Select-Object -Last 60
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Loadout Phase A RuntimeWorkset (shared driver regression)
         if: always()
