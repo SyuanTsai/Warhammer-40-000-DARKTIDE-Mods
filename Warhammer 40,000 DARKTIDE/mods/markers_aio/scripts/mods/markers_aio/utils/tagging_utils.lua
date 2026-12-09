@@ -3,11 +3,21 @@ local has_extension = ScriptUnit.has_extension
 local UISettings = require("scripts/settings/ui/ui_settings")
 local HudElementSmartTagging = require("scripts/ui/hud/elements/smart_tagging/hud_element_smart_tagging")
 
+local fs = mod.frame_settings
 local temp_numeric_parts = {}
 local tag_localize_args = { distance = "", description = "" }
+local EMPTY_TAG_TEMPLATE = {}
 
 HudElementSmartTagging._is_marker_valid_for_tagging = function(self, player_unit, marker, distance)
+	if not marker then
+		return false
+	end
+
 	local template = marker.template
+
+	if not template then
+		return false
+	end
 
 	if template.using_smart_tag_system and not template.get_smart_tag_id then
 		return false
@@ -26,13 +36,13 @@ HudElementSmartTagging._is_marker_valid_for_tagging = function(self, player_unit
 	end
 
 	local marker_unit = marker.unit
-	local smart_tag_extension = marker_unit and has_extension(marker_unit, "smart_tag_system")
+	local marker_unit_alive = marker_unit and type(marker_unit) == "userdata" and Unit.alive(marker_unit) or false
+	local smart_tag_extension = marker_unit_alive and has_extension(marker_unit, "smart_tag_system") or nil
 	local tag_id = template.get_smart_tag_id and template.get_smart_tag_id(marker)
+	local aio_type = marker.markers_aio_type
 
-	if marker_unit and not smart_tag_extension and not tag_id then
-		if marker.markers_aio_type then
-			--
-		else
+	if marker_unit_alive and not smart_tag_extension and not tag_id then
+		if not aio_type then
 			local ie = has_extension(marker_unit, "interactee_system")
 			if not (ie and ie:interaction_type() == "decoding") then
 				return false
@@ -43,18 +53,18 @@ HudElementSmartTagging._is_marker_valid_for_tagging = function(self, player_unit
 	local in_line_of_sight = not marker.raycast_result
 
 	if not tag_id and not in_line_of_sight then
-		if marker.markers_aio_type then
+		if aio_type then
 			local check_los = marker.aio_check_line_of_sight
 			if check_los == nil then
-				local fs = mod.frame_settings
-				local pt = fs.per_type[marker.markers_aio_type]
+				local pt = fs.per_type[aio_type]
 				check_los = pt and pt.require_line_of_sight
 			end
 			if check_los ~= false then
 				return false
 			end
 		else
-			local ie = has_extension(marker_unit, "interactee_system")
+			local ie = marker_unit_alive and has_extension(marker_unit, "interactee_system") or nil
+
 			if not (ie and ie:interaction_type() == "decoding") then
 				return false
 			end
@@ -66,7 +76,7 @@ HudElementSmartTagging._is_marker_valid_for_tagging = function(self, player_unit
 	end
 
 	if not tag_id then
-		if smart_tag_extension and not smart_tag_extension:can_tag(player_unit) then
+		if smart_tag_extension and player_unit and not smart_tag_extension:can_tag(player_unit) then
 			return false
 		end
 
@@ -83,13 +93,40 @@ end
 HudElementSmartTagging._handle_selected_marker = function(self, marker)
 	local marker_template = marker.template
 	local tag_id = marker_template.get_smart_tag_id and marker_template.get_smart_tag_id(marker)
+	
 	if tag_id then
-		self:_trigger_smart_tag_interaction(tag_id)
+		self:_trigger_smart_tag_interaction_markers(tag_id, marker.unit)
 	else
 		local marker_unit = marker.unit
+
 		if marker_unit then
 			self:_trigger_smart_tag_unit_contextual(marker_unit)
 		end
+	end
+end
+
+HudElementSmartTagging._trigger_smart_tag_interaction = function(self, tags, target_unit, is_double_tag)
+	local parent = self._parent
+	local player_unit = parent and parent:player_unit()
+	local extension_manager = Managers.state and Managers.state.extension
+	local smart_tag_system = extension_manager and extension_manager:system("smart_tag_system")
+	local has_interact = false
+
+	if tags and player_unit and smart_tag_system then
+		for i = 1, #tags do
+			local tag_id = tags[i]
+			local success = smart_tag_system:trigger_tag_interaction(tag_id, player_unit, target_unit, is_double_tag)
+
+			if success then
+				has_interact = true
+
+				break
+			end
+		end
+	end
+
+	if not has_interact and target_unit and player_unit and smart_tag_system then
+		self:_trigger_smart_tag_unit_contextual(target_unit, is_double_tag)
 	end
 end
 
@@ -109,7 +146,9 @@ local function aio_marker_display_name_key(marker)
 	elseif aio_type == "ammo_med" then
 		if
 			marker.data and marker.data._active_interaction_type == "health_station"
-			or marker.unit and type(marker.unit) == "userdata" and Unit.alive(marker.unit)
+			or marker.unit
+				and type(marker.unit) == "userdata"
+				and Unit.alive(marker.unit)
 				and has_extension(marker.unit, "health_station_system")
 		then
 			return "mod_marker_medicae_station_name"
@@ -170,9 +209,7 @@ local function resolve_marker_display_name(hud_element, marker, player_unit)
 	local display_name
 	local tag_template
 
-	local state = Managers.state
-	local extension_system = state and state.extension
-	local smart_tag_system = extension_system and extension_system:system("smart_tag_system")
+	local smart_tag_system = mod.get_smart_tag_system()
 
 	if tag_id and smart_tag_system then
 		local tag = smart_tag_system:tag_by_id(tag_id)
@@ -190,7 +227,7 @@ local function resolve_marker_display_name(hud_element, marker, player_unit)
 			local smart_tag_extension = has_extension(marker_unit, "smart_tag_system")
 
 			if smart_tag_extension then
-				local extension_tag_id = smart_tag_extension:tag_id()
+				local extension_tag_id = smart_tag_extension:tag_ids()
 
 				if not tag_id and extension_tag_id and smart_tag_system then
 					local tag = smart_tag_system:tag_by_id(extension_tag_id)
@@ -212,12 +249,12 @@ local function resolve_marker_display_name(hud_element, marker, player_unit)
 
 	if not display_name and marker.markers_aio_type then
 		display_name = aio_marker_display_name_key(marker)
-		tag_template = {}
+		tag_template = EMPTY_TAG_TEMPLATE
 	end
 
 	display_name = display_name or "mod_marker_item_name"
 
-	return display_name, tag_template or {}, tag_id
+	return display_name, tag_template or EMPTY_TAG_TEMPLATE, tag_id
 end
 
 local function localize_display_name(display_name)
@@ -227,17 +264,13 @@ local function localize_display_name(display_name)
 
 	local localized = Localize and Localize(display_name)
 
-	if localized and localized ~= "" and string.sub(localized, 1, 13) ~= "<unlocalized " then
+	if localized and localized ~= "" and string.find(localized, "<unlocalized ", 1, true) ~= 1 then
 		return localized
 	end
 
 	localized = mod:localize(display_name)
 
-	if
-		localized
-		and localized ~= ""
-		and not (string.sub(localized, 1, 1) == "<" and string.sub(localized, -1) == ">")
-	then
+	if localized and localized ~= "" and not (string.byte(localized, 1) == 60 and string.byte(localized, -1) == 62) then
 		return localized
 	end
 
@@ -265,11 +298,8 @@ HudElementSmartTagging._handle_interaction_draw = function(self, dt, t, input_se
 		self._interaction_scan_delay_duration = self._interaction_scan_delay_duration - dt
 	else
 		local force_update_targets = false
-		local best_marker, best_unit, _ =
+		local best_marker, best_unit =
 			self:_find_best_smart_tag_interaction(ui_renderer, render_settings, force_update_targets)
-		local parent = self._parent
-		local player = parent:player()
-		local player_unit = mod.get_player_unit(player)
 		local previous_active_interaction_data = self._active_interaction_data
 
 		if not best_marker and best_unit then
@@ -280,6 +310,9 @@ HudElementSmartTagging._handle_interaction_draw = function(self, dt, t, input_se
 
 		if best_marker then
 			if not previous_active_interaction_data or previous_active_interaction_data.marker ~= best_marker then
+				local parent = self._parent
+				local player = parent and parent:player()
+				local player_unit = mod.get_player_unit(player)
 				local display_name, tag_template, tag_id = resolve_marker_display_name(self, best_marker, player_unit)
 
 				self._active_interaction_data = {
@@ -317,7 +350,7 @@ end
 
 HudElementSmartTagging._can_present_tag_interaction = function(self)
 	local parent = self._parent
-	local player = parent:player()
+	local player = parent and parent:player()
 
 	if not player then
 		return false
@@ -341,11 +374,13 @@ HudElementSmartTagging._can_present_tag_interaction = function(self)
 
 		if ALIVE[interactee_unit] and interactor_extension:can_interact(interactee_unit) then
 			if has_extension(interactee_unit, "smart_tag_system") then
-				if self._world_markers_list then
-					for i = 1, #self._world_markers_list do
-						local marker = self._world_markers_list[i]
+				local markers = self._world_markers_list
 
-						if marker.unit == interactee_unit and marker.markers_aio_type then
+				if markers then
+					for i = 1, #markers do
+						local marker = markers[i]
+
+						if marker and marker.unit == interactee_unit and marker.markers_aio_type then
 							return true
 						end
 					end
@@ -381,7 +416,8 @@ mod:hook_safe(HudElementSmartTagging, "_update_tag_interaction_information", fun
 					local marker_distance = marker.distance
 					local meters = marker_distance and marker_distance > 1 and math.floor(marker_distance) or 0
 
-					if marker._aio_tag_text_status ~= status
+					if
+						marker._aio_tag_text_status ~= status
 						or marker._aio_tag_text_display_name ~= data.display_name
 						or marker._aio_tag_text_meters ~= meters
 						or marker._aio_tag_text_version ~= mod._settings_version
