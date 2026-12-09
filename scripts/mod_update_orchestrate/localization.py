@@ -220,6 +220,31 @@ def _nested_side_loads(source, mod_name, localization):
     return result
 
 
+# Blocker codes that report an OLD zh-TW translation overwritten, lost or unproven to
+# survive. Such a block is reported as is; it is never retried in pinned mode.
+_OLD_ZH_TW_RISK = re.compile(r"zh_?tw|survival|preserv|localization_key_no_longer_unit|new_key_set_unproven",
+                             re.IGNORECASE)
+
+
+def _proof_mode_reason(result):
+    """None when the off-mode result may be retried in pinned mode, else why it stands."""
+    if is_ready_workset_result(result):
+        return "off-ready"
+    if not is_blocked_workset_result(result):
+        return "off-not-blocked"
+    if classify_workset_result(result).kind != "technical":
+        return "off-human-decision"
+    blockers = result.get("blockers")
+    if isinstance(blockers, list) and blockers:
+        texts = [str(item.get(field) or "") for item in blockers if isinstance(item, dict)
+                 for field in ("code", "detailCode")]
+    else:
+        texts = [str(result.get("reason") or "")]
+    if any(_OLD_ZH_TW_RISK.search(text) for text in texts):
+        return "off-old-zh-tw-at-risk"
+    return None
+
+
 class Localization:
     def __init__(self, root, run, workspace, skill, mod_path, base_oid, source_id, cache):
         self.root = root
@@ -235,6 +260,50 @@ class Localization:
         self.workset = self.artifacts / "localization-workset.json"
         self.summary = workspace / "summary.json"
         self.localized_source_lint_keys = frozenset()
+        # Proof mode (GAME_SOURCE.md). None before generate: a verified root is
+        # passed as before. generate sets it explicitly for its own runs and then
+        # records the chosen mode; later Skill calls replay that record.
+        self.use_game_source = None
+        self.proof_mode = None
+        self.proof_mode_path = self.artifacts / "proof-mode.json"
+
+    def _workset_game_source_files(self):
+        try:
+            document = read_json(self.workset)
+        except (OSError, ValueError):
+            return None
+        sides = []
+        for side in ("old", "new"):
+            proof = document.get(side, {}).get("executionProof") if isinstance(document.get(side), dict) else None
+            game_source = proof.get("gameSource") if isinstance(proof, dict) else None
+            files = game_source.get("files") if isinstance(game_source, dict) else None
+            sides.append(bool(files))
+        return sides
+
+    def _record_proof_mode(self, mode, reason, first):
+        blockers = first.get("blockers") if isinstance(first, dict) else None
+        self.proof_mode = {
+            "gameSourceMode": mode, "reason": reason,
+            "firstOutcome": (first.get("outcome") or first.get("status")) if isinstance(first, dict) else None,
+            "firstBlockers": sorted({str(item.get("code")) for item in blockers if isinstance(item, dict)})
+            if isinstance(blockers, list) else [],
+        }
+        self.proof_mode_path.write_text(json.dumps(self.proof_mode, ensure_ascii=False, sort_keys=True) + "\n",
+                                        encoding="utf-8")
+        _log(f"proof mode: {json.dumps(self.proof_mode, ensure_ascii=False, sort_keys=True)}")
+
+    def _replay_game_source(self):
+        """Mode for Skill calls after generate: the recorded mode, never the workset's own claim."""
+        try:
+            recorded = json.loads(self.proof_mode_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            recorded = None
+        if recorded != self.proof_mode or self.proof_mode.get("gameSourceMode") not in ("off", "pinned"):
+            raise LocalizationError("BLOCKED：證明模式紀錄遭變更")
+        pinned = self.proof_mode["gameSourceMode"] == "pinned"
+        if self._workset_game_source_files() != [pinned, pinned]:
+            raise LocalizationError("BLOCKED：工作集的遊戲原始碼證據與紀錄的證明模式不符")
+        return pinned
 
     def powershell(self, script, *args):
         luajit, receipt = test_env.resolve_luajit_with_receipt()
@@ -252,11 +321,20 @@ class Localization:
                 command.extend(("-LuaJitReceiptPath", receipt))
             else:
                 _log(f"Skill 版本不支援 -LuaJitReceiptPath，略過完整性檢查（{reason}）")
-        game_source, reason = resolve_game_source_root(self.skill)
-        if game_source is not None:
-            command.extend(("-GameSourceRoot", game_source))
-        elif reason is not None:
-            _log(f"{GAME_SOURCE_ENVIRONMENT} 未通過驗證，不傳 -GameSourceRoot（{reason}）")
+        if self.use_game_source is not None:
+            use_game_source = self.use_game_source
+        elif self.proof_mode is not None:
+            use_game_source = self._replay_game_source()
+        else:
+            use_game_source = True
+        if use_game_source:
+            game_source, reason = resolve_game_source_root(self.skill)
+            if game_source is not None:
+                command.extend(("-GameSourceRoot", game_source))
+            elif self.proof_mode is not None:
+                raise LocalizationError(f"BLOCKED：證明模式為 pinned，但遊戲原始碼未通過驗證（{reason}）")
+            elif reason is not None:
+                _log(f"{GAME_SOURCE_ENVIRONMENT} 未通過驗證，不傳 -GameSourceRoot（{reason}）")
         try:
             status, last = _run_skill([*command, *map(str, args)], self.root, f"Skill {script}")
             if status == 0:
@@ -333,11 +411,48 @@ class Localization:
                 (self.stage / member).parent.mkdir(parents=True, exist_ok=True)
                 (self.stage / member).write_bytes(data)
         (self.artifacts / "new.lua").write_bytes(new_files[self.relative])
-        result = self.powershell(
+        arguments = (
             "New-LocalizationWorkset", "-RepositoryRoot", self.root, "-BaseOid", self.base_oid,
             "-ModRelativePath", self.mod_path, "-StagingModPath", self.stage,
             "-OutputPath", self.workset, "-SourceId", self.source_id, "-TranslationMode", "update",
         )
+        # Proof mode (GAME_SOURCE.md): the default proof (off) runs first, exactly as
+        # without game source. Only a technical block that puts no OLD zh-TW at risk,
+        # with a verified pinned game source, is rebuilt once in pinned mode; the
+        # pinned result is taken whole, and only when it is ready. Otherwise the
+        # first result and its workset stand unchanged.
+        self.proof_mode = None
+        self.use_game_source = False
+        try:
+            result = self.powershell(*arguments)
+        finally:
+            self.use_game_source = None
+        first, mode, reason = result, "off", _proof_mode_reason(result)
+        if reason is None:
+            game_source, problem = resolve_game_source_root(self.skill)
+            if game_source is None:
+                reason = "game-source-unset" if problem is None else "game-source-unverified"
+        if reason is None:
+            default = self.workset.with_name(self.workset.name + ".off")
+            if self.workset.exists():
+                self.workset.replace(default)
+            self.use_game_source = True
+            try:
+                retry = self.powershell(*arguments)
+            except LocalizationError:
+                retry = None
+            finally:
+                self.use_game_source = None
+            if is_ready_workset_result(retry) and self._workset_game_source_files() == [True, True]:
+                result, mode, reason = retry, "pinned", "off-technical-block-pinned-ready"
+                default.unlink(missing_ok=True)
+            else:
+                reason = "pinned-not-ready"
+                self.workset.unlink(missing_ok=True)
+                if default.exists():
+                    default.replace(self.workset)
+        self.artifacts.mkdir(parents=True, exist_ok=True)
+        self._record_proof_mode(mode, reason, first)
         if is_blocked_workset_result(result):
             raise LocalizationBlocked(classify_workset_result(result))
         if not is_ready_workset_result(result):

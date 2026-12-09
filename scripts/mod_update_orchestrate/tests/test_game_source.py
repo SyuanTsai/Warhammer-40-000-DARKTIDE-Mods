@@ -248,6 +248,189 @@ class SkillGameSourceArgumentTests(GameSourceFixture):
         self.assertIn("SHA-256 mismatch: scripts/foundation/utilities/color.lua", self.log.call_args.args[0])
 
 
+class ProofModeTests(GameSourceFixture):
+    """Off proof first; one whole pinned proof only after a safe technical block (GAME_SOURCE.md)."""
+
+    READY = {"status": "ready", "blockingContract": "localization-blockers-v1", "outcome": "ready",
+             "blockers": [], "humanDecisions": []}
+    TECHNICAL = {"status": "blocked", "blockingContract": "localization-blockers-v1", "outcome": "technical-block",
+                 "reason": "old: execution_static_mismatch: return/mod_description",
+                 "blockers": [{"code": "execution_static_mismatch", "detailCode": None, "scope": "document",
+                               "side": "old", "key": "return/mod_description", "stage": "execution-proof",
+                               "humanDecision": None}],
+                 "humanDecisions": []}
+    TREE = {"scripts/mods/Example/Example_localization.lua": b"return {}"}
+
+    def setUp(self):
+        super().setUp()
+        self.loc = Localization(self.temp, self.temp / "run", self.temp, self.skill, "mods/Example",
+                                "base", "nexus-123", self.temp / "cache")
+        scripts = self.skill / "skills/auto-update-darktide-mod/scripts"
+        scripts.mkdir(parents=True)
+        for name in ("New-LocalizationWorkset", "Apply-LocalizationWorkset"):
+            (scripts / f"{name}.ps1").write_text("param($LuaJitPath, $GameSourceRoot)\n", encoding="utf-8")
+        self.enterContext(patch("scripts.test_env.resolve_luajit_with_receipt", return_value=("luajit", None)))
+        self.enterContext(patch("scripts.test_env.validate_skill_luajit_pin"))
+        self.log = self.enterContext(patch.object(localization, "_log"))
+        self.enterContext(patch.dict(os.environ, {ENVIRONMENT: str(self.root)}))
+        self.outcomes = {"off": self.TECHNICAL, "pinned": self.READY}
+        self.game_files = [{"path": "scripts/foundation/utilities/color.lua", "sha256": "0" * 64}]
+        self.fail_pinned = False
+        self.calls = []
+        self.run = self.enterContext(patch.object(localization, "_run_skill", side_effect=self.fake_skill))
+
+    def fake_skill(self, command, *_):
+        mode = "pinned" if "-GameSourceRoot" in command else "off"
+        script = Path(command[command.index("-File") + 1]).stem
+        self.calls.append((script, mode))
+        if script != "New-LocalizationWorkset":
+            return 0, b'{"result":"passed"}'
+        if mode == "pinned" and self.fail_pinned:
+            return 1, b""
+        files = self.game_files if mode == "pinned" else []
+        output = Path(command[command.index("-OutputPath") + 1])
+        output.write_text(json.dumps({
+            "mode": mode, "units": [], "translationBinding": {"rulesSha256": "r", "glossarySha256": "g"},
+            "old": {"executionProof": {"gameSource": {"commit": COMMIT, "files": files}}},
+            "new": {"executionProof": {"gameSource": {"commit": COMMIT, "files": files}}},
+        }), encoding="utf-8")
+        return 0, json.dumps(self.outcomes[mode]).encode("utf-8")
+
+    def saved_mode(self):
+        return json.loads(self.loc.workset.read_text(encoding="utf-8"))["mode"]
+
+    def record(self):
+        return json.loads(self.loc.proof_mode_path.read_text(encoding="utf-8"))
+
+    def blocked(self):
+        with self.assertRaises(localization.LocalizationBlocked) as caught:
+            self.loc.generate(self.TREE)
+        return caught.exception.block
+
+    def apply(self):
+        return self.loc.powershell("Apply-LocalizationWorkset", "-WorksetPath", self.loc.workset)
+
+    # Scenario: Loadout type - the off proof is ready although a verified root is configured.
+    # Purpose: One off run, record off/off-ready, and Apply replays off (no -GameSourceRoot).
+    def test_UnitT40_loadout_type_off_ready(self):
+        self.outcomes["off"] = self.READY
+        self.assertEqual(self.loc.generate(self.TREE)["mode"], "off")
+        self.assertEqual(self.calls, [("New-LocalizationWorkset", "off")])
+        self.assertEqual(self.record(), {"gameSourceMode": "off", "reason": "off-ready", "firstOutcome": "ready",
+                                         "firstBlockers": []})
+        self.apply()
+        self.assertEqual(self.calls[-1], ("Apply-LocalizationWorkset", "off"))
+
+    # Scenario: Numeric type - off is a technical block, pinned is ready.
+    # Purpose: The whole pinned workset is used, the record keeps the first outcome, and Apply replays pinned.
+    def test_UnitT41_numeric_type_off_blocked_pinned_ready(self):
+        self.assertEqual(self.loc.generate(self.TREE)["mode"], "pinned")
+        self.assertEqual(self.calls, [("New-LocalizationWorkset", "off"), ("New-LocalizationWorkset", "pinned")])
+        self.assertEqual(self.record(), {"gameSourceMode": "pinned", "reason": "off-technical-block-pinned-ready",
+                                         "firstOutcome": "technical-block",
+                                         "firstBlockers": ["execution_static_mismatch"]})
+        self.assertFalse(self.loc.workset.with_name(self.loc.workset.name + ".off").exists())
+        self.apply()
+        self.assertEqual(self.calls[-1], ("Apply-LocalizationWorkset", "pinned"))
+
+    # Scenario: The off result needs a human decision.
+    # Purpose: No pinned run; the first result is reported.
+    def test_UnitT42_human_decision_is_not_retried(self):
+        self.outcomes["off"] = {**self.TECHNICAL, "outcome": "needs-human-decision",
+                                "humanDecisions": ["abandon the OLD zh-TW?"]}
+        self.assertEqual(self.blocked().kind, "human")
+        self.assertEqual(self.calls, [("New-LocalizationWorkset", "off")])
+        self.assertEqual(self.record()["reason"], "off-human-decision")
+
+    # Scenario: The technical block reports an OLD zh-TW overwrite or loss (code or detailCode).
+    # Purpose: No pinned run; the first result is reported.
+    def test_UnitT43_old_zh_tw_block_is_not_retried(self):
+        for field, value in (("code", "generated_positional_zh_tw_output_removed"),
+                             ("detailCode", "localization_key_no_longer_unit")):
+            with self.subTest(field=field):
+                self.calls.clear()
+                blocker = {**self.TECHNICAL["blockers"][0], field: value}
+                self.outcomes["off"] = {**self.TECHNICAL, "blockers": [blocker, *self.TECHNICAL["blockers"]]}
+                self.loc = Localization(self.temp, self.temp / f"run-{field}", self.temp, self.skill, "mods/Example",
+                                        "base", "nexus-123", self.temp / "cache")
+                self.assertEqual(self.blocked().kind, "technical")
+                self.assertEqual(self.calls, [("New-LocalizationWorkset", "off")])
+                self.assertEqual(self.record()["reason"], "off-old-zh-tw-at-risk")
+
+    # Scenario: The configured root fails pin verification (hash mismatch), or no root is configured.
+    # Purpose: No pinned run; the first result is reported.
+    def test_UnitT44_unverified_pin_is_not_retried(self):
+        (self.root / "scripts/foundation/utilities/color.lua").write_bytes(b"tampered\n")
+        self.blocked()
+        self.assertEqual(self.calls, [("New-LocalizationWorkset", "off")])
+        self.assertEqual(self.record()["reason"], "game-source-unverified")
+        os.environ.pop(ENVIRONMENT)
+        self.calls.clear()
+        self.loc = Localization(self.temp, self.temp / "run2", self.temp, self.skill, "mods/Example",
+                                "base", "nexus-123", self.temp / "cache")
+        self.blocked()
+        self.assertEqual(self.calls, [("New-LocalizationWorkset", "off")])
+        self.assertEqual(self.record()["reason"], "game-source-unset")
+
+    # Scenario: The pinned proof is also blocked, fails, or is ready without game-source evidence.
+    # Purpose: The first result and its workset are reported unchanged; nothing is mixed in.
+    def test_UnitT45_unusable_pinned_proof_reports_first_result(self):
+        cases = {"blocked": lambda: self.outcomes.update(pinned={**self.TECHNICAL, "reason": "pinned reason"}),
+                 "failed": lambda: setattr(self, "fail_pinned", True),
+                 "no-evidence": lambda: setattr(self, "game_files", [])}
+        for name, arrange in cases.items():
+            with self.subTest(name):
+                self.outcomes, self.fail_pinned = {"off": self.TECHNICAL, "pinned": self.READY}, False
+                self.game_files = [{"path": "scripts/foundation/utilities/color.lua", "sha256": "0" * 64}]
+                arrange()
+                self.loc = Localization(self.temp, self.temp / f"run-{name}", self.temp, self.skill, "mods/Example",
+                                        "base", "nexus-123", self.temp / "cache")
+                block = self.blocked()
+                self.assertEqual(block.raw_reason, self.TECHNICAL["reason"])
+                self.assertEqual(self.saved_mode(), "off")
+                self.assertEqual(self.record()["gameSourceMode"], "off")
+                self.assertEqual(self.record()["reason"], "pinned-not-ready")
+                self.assertFalse(self.loc.workset.with_name(self.loc.workset.name + ".off").exists())
+
+    # Scenario: Between generate and Apply the record, or the workset's game-source evidence, is changed.
+    # Purpose: Replay is blocked; the mode comes from the record, never from the workset.
+    def test_UnitT46_tampered_mode_blocks_replay(self):
+        def tamper_record():
+            self.loc.proof_mode_path.write_text(json.dumps({**self.record(), "gameSourceMode": "off"}), encoding="utf-8")
+
+        def tamper_workset():
+            document = json.loads(self.loc.workset.read_text(encoding="utf-8"))
+            document["new"]["executionProof"]["gameSource"]["files"] = []
+            self.loc.workset.write_text(json.dumps(document), encoding="utf-8")
+
+        for name, tamper in (("record", tamper_record), ("workset", tamper_workset)):
+            with self.subTest(name):
+                self.loc = Localization(self.temp, self.temp / f"run-{name}", self.temp, self.skill, "mods/Example",
+                                        "base", "nexus-123", self.temp / "cache")
+                self.loc.generate(self.TREE)
+                tamper()
+                with self.assertRaisesRegex(localization.LocalizationError, "BLOCKED"):
+                    self.apply()
+                self.assertNotIn(("Apply-LocalizationWorkset", "off"), self.calls)
+                self.assertNotIn(("Apply-LocalizationWorkset", "pinned"), self.calls)
+
+    # Scenario: The pinned record is replayed after the game-source root stops verifying.
+    # Purpose: Replay is blocked instead of silently running off.
+    def test_UnitT47_pinned_replay_requires_verified_root(self):
+        self.loc.generate(self.TREE)
+        (self.root / "scripts/foundation/utilities/color.lua").write_bytes(b"tampered\n")
+        with self.assertRaisesRegex(localization.LocalizationError, "BLOCKED"):
+            self.apply()
+
+    # Scenario: The off run fails with an unrelated status (not a block).
+    # Purpose: The generic error contract is kept and no pinned run is made.
+    def test_UnitT48_failed_off_status_is_not_retried(self):
+        self.outcomes["off"] = {"status": "failed"}
+        with self.assertRaises(localization.LocalizationError):
+            self.loc.generate(self.TREE)
+        self.assertEqual(self.calls, [("New-LocalizationWorkset", "off")])
+
+
 class WorkflowGameSourceTests(unittest.TestCase):
     def setUp(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
