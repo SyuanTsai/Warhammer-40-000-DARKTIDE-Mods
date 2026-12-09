@@ -435,12 +435,12 @@
 ### [Ovenproof's Scoreboard Plugin - Community Patch](https://www.nexusmods.com/warhammer40kdarktide/mods/514)
     記分板排版工具
 - 原版 MOD：[Ovenproof's Scoreboard Plugin](https://www.nexusmods.com/warhammer40kdarktide/mods/241)
-- MOD 網站最後更新日期：Last updated 22 February 2024, 10:22AM
-- MOD 版本：1.4.2
+- MOD 網站最後更新日期：Last updated 08 December 2026, 05:18PM
+- MOD 版本：1.14.4
 - Patch 網站最後更新日期：Last updated 01 October 2026, 12:52AM
 - Patch 版本：1.14.1
-- MOD 檔案名稱：OvenProof's Scoreboard Plugin - Community Patch 514 1.14.1 2026-09-30T16-52Z yonmho6gN.zip
-- 手動維護最後下載日期：2026-10-01
+- MOD 檔案名稱：OvenProof's Scoreboard Plugin - Community Patch 514 1.14.4 2026-12-08T09-18Z DEJ2kE0hj
+- 手動維護最後下載日期：2026-12-09
 - GitHub :
 - Source=>  https://github.com/Backup158/DarktideOvenproofScoreboardPluginPatch
 - Fork  =>  https://github.com/SyuanTsai/Darktide-Mods-OvenproofScoreboardPluginPatch
