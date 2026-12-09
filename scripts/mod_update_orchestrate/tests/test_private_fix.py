@@ -28,13 +28,6 @@ BRANCH = "auto/private-fix/123"
 NOTE = "- 私人修正（非官方）："
 
 
-requires_luajit = unittest.skipIf(
-    resolve_luajit() is None and os.environ.get("DARKTIDE_ALLOW_NO_LUAJIT") == "1"
-    and os.environ.get("GITHUB_ACTIONS") != "true",
-    "已明確允許缺少 LuaJIT（DARKTIDE_ALLOW_NO_LUAJIT=1）",
-)
-
-
 class PrivateFixTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -185,7 +178,6 @@ class PrivateFixTests(unittest.TestCase):
 
     # Scenario: 私人修正的 Apply 通過，但 OLD 存續檢查失敗。
     # Purpose: 既有 PR 標記 needs-human 並保留 head；不寫檔、不推送新候選。
-    @requires_luajit
     def test_UnitT45_survival_failure_preserves_existing_pr(self):
         self.expected = OLD
         previous = {"number": 7, "head": {"sha": OLD},
@@ -237,7 +229,6 @@ class PrivateFixTests(unittest.TestCase):
 
     # Scenario: MOD 非本地化檔不同，同一固定分支已有標記 PR。
     # Purpose: 更新原 PR、保留 hash 欄位、驗證 lease 與 verified head。
-    @requires_luajit
     def test_UnitT50_private_fix_updates_legacy_pr_using_merge_base(self):
         # Given
         # 此流程測試使用純文字佔位內容；Lua 載入與阻擋另有專屬測試。

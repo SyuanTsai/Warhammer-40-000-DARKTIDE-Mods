@@ -12,7 +12,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
-from scripts.test_env import resolve_luajit
 from scripts.localization_lint import LocalizationSyntaxError
 from scripts.localization_lint.runtime import LocalizationValidationError
 from scripts.mod_update_orchestrate.github import GitHub
@@ -41,13 +40,6 @@ READY = {"units": [{**PENDING["units"][0], "reviewStatus": "approved",
          "translationBinding": {"rulesSha256": "rules", "glossarySha256": "terms"}}
 # Distinct, valid Lua blobs keep review hashes meaningful through runtime validation.
 REVIEW_OLD, REVIEW_NEW = b"return {}\n", b"return { }\n"
-
-
-requires_luajit = unittest.skipIf(
-    resolve_luajit() is None and os.environ.get("DARKTIDE_ALLOW_NO_LUAJIT") == "1"
-    and os.environ.get("GITHUB_ACTIONS") != "true",
-    "已明確允許缺少 LuaJIT（DARKTIDE_ALLOW_NO_LUAJIT=1）",
-)
 
 
 class ExecutionTests(unittest.TestCase):
@@ -569,7 +561,6 @@ class ExecutionTests(unittest.TestCase):
 
     # Scenario: Preview and replay a reviewed value over a versioned PR for the same file.
     # Purpose: Bind retrievable evidence to the new commit, retain lease, and skip API and merge.
-    @requires_luajit
     def test_UnitT22_reviewed_cli_replays_over_previous_head(self):
         evidence = self.reviewed_fixture(r'"{#color(255,0,0)}Ammo %d \u{E000}{#reset()}\nDetails"')
         translation = '{#color(255,0,0)}"彈藥" %d \ue000{#reset()}\n詳細資料'
@@ -623,7 +614,6 @@ class ExecutionTests(unittest.TestCase):
 
     # Scenario: One reviewed unit is approved while another still needs the adapter.
     # Purpose: Resume with the seeded review intact and reject an adapter that overwrites it.
-    @requires_luajit
     def test_UnitT25_partial_review_resumes_remaining_unit(self):
         evidence = self.reviewed_fixture()
         second = {**PENDING["units"][0], "unitId": "b", "key": "stop",

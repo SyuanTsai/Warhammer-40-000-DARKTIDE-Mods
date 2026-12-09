@@ -8,7 +8,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.test_env import resolve_luajit
 from scripts.localization_lint.__main__ import main
 from scripts.localization_lint.skill_classification import (
     SKILL_SHA, assert_classifications_match_requests, localized_source_keys_by_path,
@@ -53,13 +52,6 @@ def classification_document(records=None, **overrides):
     }
     value.update(overrides)
     return value
-
-
-requires_luajit = unittest.skipIf(
-    resolve_luajit() is None and os.environ.get("DARKTIDE_ALLOW_NO_LUAJIT") == "1"
-    and os.environ.get("GITHUB_ACTIONS") != "true",
-    "已明確允許缺少 LuaJIT（DARKTIDE_ALLOW_NO_LUAJIT=1）",
-)
 
 
 class SkillClassificationContractTests(unittest.TestCase):
@@ -171,9 +163,6 @@ class SkillLintIntegrationTests(unittest.TestCase):
         finally:
             os.chdir(previous)
 
-    # Scenario: Lint classifies actual Lua changes on a local host.
-    # Purpose: Exercise runtime validation unless the explicit missing-tool opt-out applies.
-    @requires_luajit
     def test_InterT01_precheck_requests_only_missing_translation_and_defers_only_that_error(self):
         self.write(
             'missing = {en="Updated"}',
@@ -187,9 +176,6 @@ class SkillLintIntegrationTests(unittest.TestCase):
         request_data = json.loads(output.read_text(encoding="utf-8"))
         self.assertEqual(request_data["requests"], [{"path": PATH, "modRelativePath": MOD, "key": KEY.replace("requested", "missing")}])
 
-    # Scenario: Lint classifies actual Lua changes on a local host.
-    # Purpose: Exercise runtime validation unless the explicit missing-tool opt-out applies.
-    @requires_luajit
     def test_InterT02_manual_translation_change_has_no_skill_request(self):
         self.write('key = {en="Before", ["zh-tw"]="人工翻譯"}')
         head = self.commit("manual translation")
@@ -198,9 +184,6 @@ class SkillLintIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["requests"], [])
 
-    # Scenario: Lint classifies actual Lua changes on a local host.
-    # Purpose: Exercise runtime validation unless the explicit missing-tool opt-out applies.
-    @requires_luajit
     def test_InterT03_exact_localized_source_none_request_can_be_exempted(self):
         self.write('requested = {en="Updated"}')
         head = self.commit("missing translation")
@@ -233,9 +216,6 @@ class SkillLintIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["requests"], [])
 
-    # Scenario: Lint classifies actual Lua changes on a local host.
-    # Purpose: Exercise runtime validation unless the explicit missing-tool opt-out applies.
-    @requires_luajit
     def test_InterT06_old_proxy_changed_to_literal_requests_skill_and_only_localized_source_none_exempts(self):
         self.write('requested = {en=TextUtils.localize_to_upper(loc_x)}')
         self.base = self.commit("proxy base")
@@ -285,9 +265,6 @@ class SkillLintIntegrationTests(unittest.TestCase):
         })
         self.assertEqual(self.call_main(["--diff", self.base, head]), 0)
 
-    # Scenario: Lint classifies actual Lua changes on a local host.
-    # Purpose: Exercise runtime validation unless the explicit missing-tool opt-out applies.
-    @requires_luajit
     def test_InterT08_new_english_proxy_is_requested_and_only_localized_source_none_exempts(self):
         self.write('key = {en="Before"}',
                    'localized_upper = {en=TextUtils.localize_to_upper("loc_x")}')
