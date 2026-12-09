@@ -16,7 +16,7 @@ from pathlib import Path
 from .detect import file_category, file_version, uploaded_at
 from .drive import DriveClient, DriveError, DriveSizeLimit, FOLDER_MIME, InvalidDriveText, validate_id
 from .handoff import build_received_marker, parse_received_markers, valid_source_url
-from .issues import FILE_MARKER, GitHubClient, GitHubError, _time, find_existing, issue_markers
+from .issues import AMBIGUOUS_MAIN, FILE_MARKER, GitHubClient, GitHubError, _time, find_existing, issue_markers
 from .nexus import GAME_DOMAIN, RATE_HEADERS, NexusClient, NexusError
 from .registry import _normalized_name, load_registry, parse_uploaded, positive_id
 from .safe_extract import (
@@ -526,11 +526,14 @@ class Intake:
                 self.errors.append("B1：nexus_id marker 並非唯一")
                 return
             files = FILE_MARKER.findall(body)
-            latest = positive_id(files[0]) if len(files) == 1 else None
+            latest = positive_id(files[0]) if len(files) == 1 and AMBIGUOUS_MAIN not in body else None
+            if not latest:
+                self.errors.append("B3：Issue 的 latest_file_id 不可用")
+                return
             folders = [item for item in self.drive.list_children(self.processed)
                        if item.get("name") == str(nexus_id) and item.get("mimeType") == FOLDER_MIME]
-            if len(folders) != 1 or not latest:
-                self.errors.append("B3：資料夾或 latest_file_id 無法唯一辨識")
+            if len(folders) != 1:
+                self.errors.append("B3：已處理資料夾無法唯一辨識")
                 return
             parent = validate_id(folders[0].get("id"))
             found = []
@@ -541,12 +544,10 @@ class Intake:
                 if not digest:
                     self.errors.append("B4：Drive 缺少有效 MD5")
                     return
-                try:
-                    match, reason = _nexus_match(self.nexus.md5_search(digest))
-                except NexusError as error:
-                    if error.status != 404:
-                        raise
+                payload = self.nexus.md5_search(digest)
+                if payload is None:
                     continue
+                match, reason = _nexus_match(payload)
                 if match is None:
                     self.errors.append(f"B5：{reason}")
                     return

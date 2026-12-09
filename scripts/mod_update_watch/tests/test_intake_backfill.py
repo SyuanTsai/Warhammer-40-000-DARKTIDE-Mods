@@ -3,11 +3,13 @@ import shutil
 import unittest
 import zipfile
 from urllib.parse import urlsplit
+from unittest.mock import patch
 
 BASH = shutil.which("bash")
 
 from scripts.mod_update_watch.tests import test_intake
 from scripts.mod_update_watch.handoff import build_received_marker, parse_received_markers
+from scripts.mod_update_watch.issues import AMBIGUOUS_MAIN
 from scripts.mod_update_orchestrate.discover import latest_receipt, matches_issue
 
 
@@ -124,13 +126,17 @@ class BackfillTests(unittest.TestCase):
     def test_UnitT08_original_golden(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
-            archive.writestr(zipfile.ZipInfo("Sample/info.json", (2020, 1, 1, 0, 0, 0)), '{"version": "1.9"}')
+            entry = zipfile.ZipInfo("Sample/info.json", (2020, 1, 1, 0, 0, 0))
+            entry.create_system = 3
+            entry.external_attr = 0o100644 << 16
+            entry.compress_type = zipfile.ZIP_STORED
+            archive.writestr(entry, '{"version": "1.9"}')
         self.archive = buffer.getvalue()
         self.file()
         self.comments = []
         status, report = self.invoke()
         expected = ("# MOD drive intake\n\n- 處理數：1\n- Nexus 正式版數：1\n- 作者 hotfix數：0\n- 無法辨識數：0\n- Nexus API 呼叫次數：1\n\n## 處理結果\n\n- Sample-42-1.zip｜搬到 已處理/42，留言 Issue #7\n\n## 無法辨識清單\n\n- 無\n\n## 錯誤\n\n- 無\n\n## Nexus 額度\n\n- X-RL-Daily-Limit：未知\n- X-RL-Daily-Remaining：未知\n- X-RL-Daily-Reset：未知\n- X-RL-Hourly-Limit：未知\n- X-RL-Hourly-Remaining：24\n- X-RL-Hourly-Reset：未知\n")
-        body = "已收到 Nexus 原檔：Sample-42-1.zip（MD5 8cbbd91b299a1a9aa7735b06d44f86de，file_id 12，版本 1.0，類別 主檔）；已移到「已處理/42」\n\nNexus 檔案名稱：Nexus Sample\n\n<!-- mod-drive-intake:received v=1 nexus_id=42 file_id=12 drive_file_id=archive md5=8cbbd91b299a1a9aa7735b06d44f86de category=MAIN version=1.0 filename=Sample-42-1.zip sha256=59c92f6e72f2cb27ffc2820795c388d78ebd265757e46c348ccbf8617b49a5c6 -->"
+        body = "已收到 Nexus 原檔：Sample-42-1.zip（MD5 de3f795aefed1ffad752d176ef065b62，file_id 12，版本 1.0，類別 主檔）；已移到「已處理/42」\n\nNexus 檔案名稱：Nexus Sample\n\n<!-- mod-drive-intake:received v=1 nexus_id=42 file_id=12 drive_file_id=archive md5=de3f795aefed1ffad752d176ef065b62 category=MAIN version=1.0 filename=Sample-42-1.zip sha256=550a5109cfa97e8c25417df417aa04b4f38f1357ed59e90a7deecf31b9f2b9b8 -->"
         self.assertEqual((status, report, self.summary.read_text(encoding="utf-8")), (0, expected, expected))
         self.assertEqual(self.github_writes, [("POST", "/repos/owner/repo/issues/7/comments", {"body": body})])
         self.assertEqual(self.moves, [("archive", "dir-42", "upload")])
@@ -181,7 +187,6 @@ class BackfillTests(unittest.TestCase):
     # Scenario: Given an invalid generated receipt, when backfilling, then no comment is written.
     # Purpose: Report the failed B6 marker validation.
     def test_UnitT13_invalid_receipt(self):
-        from unittest.mock import patch
         self.prepare()
         with patch("scripts.mod_update_watch.intake.build_received_marker", side_effect=ValueError("invalid")):
             _, report = self.run_backfill()
@@ -208,3 +213,61 @@ class BackfillTests(unittest.TestCase):
                 env = dict(os.environ, GITHUB_EVENT_NAME=event, INTAKE_BACKFILL_NEXUS_ID=value, INTAKE_DRY_RUN="false")
                 result = subprocess.run([bash, "-c", script], env=env, capture_output=True, text=True, check=True)
                 self.assertEqual(result.stdout, expected)
+
+    # Scenario: Given an old file missing from Nexus and a valid target, backfill writes the target receipt.
+    # Purpose: A 404 must not prevent selection of a different matching archive.
+    def test_UnitT15_skips_nexus_404_and_receives_target(self):
+        self.prepare()
+        old_digest = self.file("old", "Old.zip", "dir-42", data=self.archive + b"old")
+        self.folders["dir-42"].reverse()
+        target_digest = self.folders["dir-42"][1]["md5Checksum"]
+        self.search_status = lambda attempt: 404 if attempt == 1 else 200
+
+        status, _ = self.run_backfill()
+
+        self.assertEqual(status, 0)
+        self.assertEqual(self.nexus_calls, [old_digest, target_digest])
+        self.assertEqual(self.media_reads, ["archive"])
+        self.assertEqual(len(self.github_writes), 1)
+        receipt, = parse_received_markers(self.github_writes[0][2]["body"])
+        self.assertEqual((receipt.drive_file_id, receipt.file_id), ("archive", 12))
+        self.assertFalse(self.drive_writes)
+
+    # Scenario: Given an ambiguous main marker alongside a matching latest file ID, backfill rejects the issue.
+    # Purpose: Respect the same ambiguous main exclusion as discovery.
+    def test_UnitT16_rejects_ambiguous_main(self):
+        self.prepare()
+        self.issue_list[0]["body"] += "\n\n" + AMBIGUOUS_MAIN
+
+        status, report = self.run_backfill()
+
+        self.assertEqual(status, 1)
+        self.assertIn("B3", report)
+        self.assertFalse(self.github_writes)
+        self.assertFalse(self.drive_writes)
+
+    # Scenario: Given one valid MAIN file whose ID differs from the latest marker, backfill rejects it.
+    # Purpose: Require the Nexus file ID to match the one requested by the issue.
+    def test_UnitT17_rejects_non_latest_file(self):
+        self.prepare()
+        self.match["file_details"]["file_id"] = 13
+
+        status, report = self.run_backfill()
+
+        self.assertEqual(status, 1)
+        self.assertIn("B3", report)
+        self.assertFalse(self.github_writes)
+        self.assertFalse(self.drive_writes)
+
+    # Scenario: Given a unique open issue and a valid target file, backfill rejects an unregistered MOD.
+    # Purpose: Keep the registry requirement independent of issue and file eligibility.
+    def test_UnitT18_rejects_unregistered_mod(self):
+        self.prepare()
+
+        with patch("scripts.mod_update_watch.intake.load_registry", return_value=([], [])):
+            status, report = self.run_backfill()
+
+        self.assertEqual(status, 1)
+        self.assertIn("B1", report)
+        self.assertFalse(self.github_writes)
+        self.assertFalse(self.drive_writes)
