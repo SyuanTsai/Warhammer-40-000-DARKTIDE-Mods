@@ -21,6 +21,7 @@ from scripts.localization_lint.workset_keys import lint_key_for_workset_unit as 
 
 from .blocking import classify_workset_result, is_blocked_workset_result, is_ready_workset_result
 from .loc_layout import literal_has_boundary_quote, unwrap_literal_outer_double_quotes
+from .lua_targets import io_dofile_literal_targets
 from .report import blocked_units
 from .reviewed import (
     TERMINOLOGY_CORRECTION, TerminologyEvidence, canonical_json, verify_resume, verify_terminology_proof,
@@ -182,6 +183,43 @@ def _unexpected_quotes(unit):
     return all(raw is None or literal_has_boundary_quote(raw) is False for raw in references)
 
 
+_SIDE_LOAD_SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
+_SIDE_LOAD_MAIN = re.compile(r"[A-Za-z0-9_-]+\.lua")
+
+
+def _nested_side_loads(source, mod_name, localization):
+    """MOD-relative paths of literal io_dofile targets strictly below the localization directory.
+
+    Mirrors the Skill's nested side-load binding (Get-LocalizationExecutionSideloads
+    and Get-LocalizationExecutionNestedTargets): the MOD name is [A-Za-z0-9_-]+ and
+    the localization file is scripts/mods/<dir>/<name>.lua, otherwise the Skill
+    binds no side loads and nothing nested is staged. Targets come from
+    `mod:io_dofile(<one string literal>)` calls (lua_targets). A target's first
+    segment must be this MOD (DMF resolves io_dofile against the mods root, so an
+    absolute or drive-qualified path never matches), every later segment is
+    [A-Za-z0-9_-]+ (no ".", "..", empty or backslash segments), and the path lies
+    strictly below the localization directory. DMF appends ".lua". Anything else
+    is not staged and stays unbound in the Skill (fail-closed).
+    """
+    main = PurePosixPath(localization)
+    below = main.parent.parts
+    if (not _SIDE_LOAD_SEGMENT.fullmatch(mod_name) or len(below) != 3 or below[:2] != ("scripts", "mods")
+            or not _SIDE_LOAD_SEGMENT.fullmatch(below[2]) or not _SIDE_LOAD_MAIN.fullmatch(main.name)):
+        return set()
+    result = set()
+    for target in io_dofile_literal_targets(source):
+        parts = target.split("/")
+        if parts[0] != mod_name:
+            continue
+        relative = parts[1:]
+        if not all(_SIDE_LOAD_SEGMENT.fullmatch(part) for part in relative):
+            continue
+        if len(relative) < len(below) + 2 or tuple(relative[:len(below)]) != below:
+            continue
+        result.add("/".join(relative) + ".lua")
+    return result
+
+
 class Localization:
     def __init__(self, root, run, workspace, skill, mod_path, base_oid, source_id, cache):
         self.root = root
@@ -279,16 +317,19 @@ class Localization:
         staged.parent.mkdir(parents=True)
         self.artifacts.mkdir()
         staged.write_bytes(new_files[self.relative])
-        # Stage the other Lua files at or below the localization directory as
-        # read-only inputs: the Skill binds same-directory files and exact
-        # literal io_dofile targets below it as side loads, and the sidecar
-        # absence check then inspects the real NEW directory. Only the
-        # localization file is ever written back.
+        # Stage read-only side-load inputs; only the localization file is ever
+        # written back. Same-directory Lua files are staged as before (the Skill
+        # binds them, and its sidecar absence check inspects this staging root).
+        # A file below that directory is staged only when it is a literal
+        # io_dofile target of the localization file that resolves strictly
+        # below it inside this MOD (see _nested_side_loads and SIDE_LOADS.md).
         directory = PurePosixPath(self.relative).parent
+        nested = _nested_side_loads(new_files[self.relative], Path(self.mod_path).name, self.relative)
         for path, data in new_files.items():
             member = PurePosixPath(path)
-            if (path != self.relative and member.suffix.casefold() == ".lua"
-                    and directory in member.parents and ".." not in member.parts):
+            if path == self.relative:
+                continue
+            if (member.parent == directory and member.suffix.casefold() == ".lua") or path in nested:
                 (self.stage / member).parent.mkdir(parents=True, exist_ok=True)
                 (self.stage / member).write_bytes(data)
         (self.artifacts / "new.lua").write_bytes(new_files[self.relative])
