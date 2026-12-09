@@ -533,10 +533,10 @@
 
 ### [Clear Smoke](https://www.nexusmods.com/warhammer40kdarktide/mods/517)
     煙霧輔助
-- MOD 網站最後更新日期：Last updated 24 July 2026, 8:41PM
-- MOD 版本：1.5
-- MOD 檔案名稱：clear_smoke 517 1.5 2026-07-24T12-41Z AVBg7VNZu.zip
-- 手動維護最後下載日期：2026-08-15
+- MOD 網站最後更新日期：Last updated 09 December 2026, 06:20AM
+- MOD 版本：1.6
+- MOD 檔案名稱：clear_smoke 517 1.6 2026-12-08T22-20Z rlqxBlHDE
+- 手動維護最後下載日期：2026-12-09
 - Use Google driver.
 
 ### [Quick Level Mastery](https://www.nexusmods.com/warhammer40kdarktide/mods/395)
