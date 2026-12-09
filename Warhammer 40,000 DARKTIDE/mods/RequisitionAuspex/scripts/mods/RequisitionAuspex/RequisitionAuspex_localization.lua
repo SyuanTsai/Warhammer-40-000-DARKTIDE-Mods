@@ -114,7 +114,7 @@ return {
     },
     hub_widget_interact_key_description = {
         en = "While in the Mourningstar, hold this key to release the mouse cursor so Curios Auspex BUY / CONFIRM buttons can be clicked. Release the key to return immediately to normal camera control. Bind Left Ctrl here for the intended test if you want that behavior.",
-        ["zh-tw"] = "在哀星號時按住此鍵可釋放滑鼠游標，以便點擊 Curios Auspex 的 BUY／CONFIRM 按鈕。放開按鍵即立刻恢復一般的視角操控。若想要原本設計的操作方式，請在此綁定左 Ctrl 鍵。",
+        ["zh-tw"] = "在哀星號時按住此鍵可釋放滑鼠游標，以便點擊Mod的 BUY／CONFIRM 按鈕。放開按鍵即立刻恢復一般的視角操控。若要進行原本設計的測試，請在此綁定左 Ctrl 鍵。",
     },
 
     group_curio_wishlist = {
