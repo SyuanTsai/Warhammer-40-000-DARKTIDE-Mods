@@ -143,7 +143,6 @@ jobs:
     timeout-minutes: 180
     env:
       SKILL_BRANCH: SYP-743-loadout-scanner
-      SKILL_SHA: 47d7527101da3d05e2264a18ba2ce8faa211ccf3
       # Verify the committed fixtures; set to 'true' to regenerate them instead.
       REGENERATE_FIXTURES: 'false'
     defaults:
@@ -163,6 +162,8 @@ jobs:
           "OUT=$env:OUT" >> $env:GITHUB_ENV
           git -c core.autocrlf=false clone --branch $env:SKILL_BRANCH --single-branch https://github.com/SyuanTsai/Skill-Darktide-Translate.git .skill
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The expected commit is the Skill pin (not repeated here; test_skill_pin UnitT03).
+          $env:SKILL_SHA = (Get-Content mods/config/skill-pin.json -Raw | ConvertFrom-Json).sha
           git -C .skill checkout --quiet $env:SKILL_SHA
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path $env:OUT | Out-Null
