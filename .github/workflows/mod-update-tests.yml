@@ -20,6 +20,38 @@ permissions:
   contents: read
 
 jobs:
+  temp-syp832-inspect:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install 7-Zip
+        run: sudo apt-get install -y 7zip || true
+      - name: Drive auth
+        id: gauth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/drive.readonly
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Read-only archive and processed-folder listing
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
+          GDRIVE_PROCESSED_FOLDER_ID: ${{ vars.GDRIVE_PROCESSED_FOLDER_ID }}
+        run: PYTHONPATH=. python .github/temp-syp832/inspect.py 1Oq6KircwcaKy3VTiBcboopg0d87v6iwo
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -70,7 +102,7 @@ jobs:
   # TEMPORARY (SYP-743): Markers runtime rules with the pinned LuaJIT on Windows.
   # MUST be dropped before any pull request to main.
   temp-syp743-markers:
-    if: github.event_name == 'workflow_dispatch'
+    if: false
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -158,7 +190,7 @@ jobs:
   # on the Windows runner with the receipt-verified pinned LuaJIT, then run the
   # full Skill Pester suite on them. Drop before any pull request to main.
   temp-syp743-markers-fixtures:
-    if: github.event_name == 'workflow_dispatch'
+    if: false
     runs-on: windows-latest
     timeout-minutes: 180
     env:
