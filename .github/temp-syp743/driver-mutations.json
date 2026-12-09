@@ -1,0 +1,5 @@
+[
+  {"id":"DM1","name":"DM1 open mode check removed","file":"skills/auto-update-darktide-mod/assets/localization-exec-driver.lua","from":"nodes[mode] or mode ~= \"r\" or select","to":"nodes[mode] or select","filter":"RuntimeT11*"},
+  {"id":"DM2","name":"DM2 absent path check removed","file":"skills/auto-update-darktide-mod/assets/localization-exec-driver.lua","from":"if not hostAbsentFiles[path] then fail(","to":"if false then fail(","filter":"RuntimeT11*"},
+  {"id":"DM3","name":"DM3 language receiver check removed","file":"skills/auto-update-darktide-mod/assets/localization-exec-driver.lua","from":"if not rawequal(receiver, localization) or select","to":"if select","filter":"RuntimeT11*"}
+]

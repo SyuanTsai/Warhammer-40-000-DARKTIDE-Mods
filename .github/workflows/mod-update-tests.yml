@@ -123,6 +123,11 @@ jobs:
         run: |
           pwsh -NoProfile -File tests/Invoke-LoadoutPhaseA.ps1 -InputRoot (Join-Path $env:RUNNER_TEMP 'no-original-packages') -Mode RuntimeWorkset -PesterManifestPath $env:PESTER_MANIFEST -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -ResultPath (Join-Path $env:OUT 'runtime-workset.xml') *>&1 | Tee-Object (Join-Path $env:OUT 'runtime-workset.log') | Select-Object -Last 60
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Driver mutation runs (must all be killed)
+        if: always()
+        run: |
+          pwsh -NoProfile -File mods/.github/temp-syp743/Invoke-DriverMutations.ps1 -SkillRoot .skill -MutationPath mods/.github/temp-syp743/driver-mutations.json -OutRoot $env:OUT -PesterManifestPath $env:PESTER_MANIFEST -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
