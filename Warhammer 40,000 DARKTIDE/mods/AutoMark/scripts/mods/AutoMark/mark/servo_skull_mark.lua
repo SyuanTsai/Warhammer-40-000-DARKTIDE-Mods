@@ -36,9 +36,8 @@ local function servo_skull_mark_callback()
         return
     end
 
-    local target_tag = smart_tag_system:unit_tag(target_unit)
     local tag_name = TAG_NAMES.SERVO_SKULL_TAG
-    mod:set_manual_mark(tag_name, target_unit, target_tag)
+    mod:set_manual_mark(tag_name, target_unit)
 end
 
 local function enemy_mark_callback()
@@ -52,13 +51,21 @@ local function enemy_mark_callback()
         return
     end
 
-    local target_tag = smart_tag_system:unit_tag(target_unit)
-    if target_tag then
+    local target_tag_ids = smart_tag_system:unit_tag_ids(target_unit)
+    if not target_tag_ids then
         return
     end
 
+    for i = 1, #target_tag_ids do
+        local target_tag_id = target_tag_ids[i]
+        local target_tag = smart_tag_system:tag_by_id(target_tag_id)
+        if target_tag and target_tag._template.name ~= TAG_NAMES.ENEMY_TAG then
+            return
+        end
+    end
+
     local tag_name = TAG_NAMES.ENEMY_TAG
-    mod:set_manual_mark(tag_name, target_unit, target_tag)
+    mod:set_manual_mark(tag_name, target_unit)
 end
 
 mod.servo_skull_mark = function()
@@ -106,11 +113,19 @@ local function hack_mark_callback()
         return
     end
 
-    local target_tag = smart_tag_system:unit_tag(target_unit)
-    local tagger_player = target_tag and target_tag._tagger_player
-    local tagger_player_unit = tagger_player and tagger_player.player_unit
-    if tagger_player_unit then
-        smart_tag_system:cancel_tag(target_tag._id, tagger_player_unit, true)
+    local target_tag_ids = smart_tag_system:unit_tag_ids(target_unit)
+    if not target_tag_ids then
+        return
+    end
+
+    for i = #target_tag_ids, 1, -1 do
+        local target_tag_id = target_tag_ids[i]
+        local target_tag = smart_tag_system:tag_by_id(target_tag_id)
+        local tagger_player = target_tag and target_tag._tagger_player
+        local tagger_player_unit = tagger_player and tagger_player.player_unit
+        if tagger_player_unit then
+            smart_tag_system:cancel_tag(target_tag._id, tagger_player_unit, true)
+        end
     end
 
     smart_tag_system:set_tag(HACK_TAG_NAME, player_unit, target_unit)
@@ -245,14 +260,22 @@ function mod:auto_hack(dt, t, fixed_frame)
         return
     end
 
-    local target_tag = smart_tag_system:unit_tag(target_unit)
-    local tagger_player = target_tag and target_tag._tagger_player
-    local tagger_player_unit = tagger_player and tagger_player.player_unit
-    if tagger_player_unit then
-        smart_tag_system:cancel_tag(target_tag._id, tagger_player_unit, true)
+    hack_interval = 1
+    local target_tag_ids = smart_tag_system:unit_tag_ids(target_unit)
+    if not target_tag_ids then
+        return
     end
 
-    hack_interval = 1
+    for i = #target_tag_ids, 1, -1 do
+        local target_tag_id = target_tag_ids[i]
+        local target_tag = smart_tag_system:tag_by_id(target_tag_id)
+        local tagger_player = target_tag and target_tag._tagger_player
+        local tagger_player_unit = tagger_player and tagger_player.player_unit
+        if tagger_player_unit then
+            smart_tag_system:cancel_tag(target_tag._id, tagger_player_unit, true)
+        end
+    end
+
     smart_tag_system:set_tag(HACK_TAG_NAME, player_unit, target_unit)
 end
 

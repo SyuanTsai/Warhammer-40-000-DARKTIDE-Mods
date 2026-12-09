@@ -702,7 +702,7 @@ local localization = {
     },
     veteran_focus_target = {
         en = "Veteran Focus Target",
-        ["zh-cn"] = "老兵聚焦目标",
+        ["zh-cn"] = "老兵 聚焦目标",
         ["zh-tw"] = "老兵專注目標",
     },
     cryptic_servo_skull = {
@@ -863,6 +863,11 @@ local localization = {
         ["zh-cn"] = "重置",
         ["zh-tw"] = "重設",
     },
+    dauntless_taunt = {
+        en = "Sister Novitiate Accusing Oratory",
+        ["zh-cn"] = "见习修女 控诉布道",
+        ["zh-tw"] = "見習修女 定罪演說",
+    },
 }
 
 local function is_localization_valid(text)
@@ -875,7 +880,7 @@ local function add_breed_localization(breed_name, breed_data, is_passive)
         if is_passive then
             localization[breed_name .. "_passive"] = {
                 en = text .. " (Dormant)",
-                ["zh-cn"] = text .. "（休眠）",
+                ["zh-cn"] = text .. "(休眠)",
                 ["zh-tw"] = text .. "（休眠）",
             }
         elseif breed_name == "chaos_mutator_ritualist" then
@@ -887,7 +892,7 @@ local function add_breed_localization(breed_name, breed_data, is_passive)
         elseif breed_name ~= "chaos_mutator_daemonhost" and string.find(breed_name, "mutator") then
             localization[breed_name] = {
                 en = text .. " (Mutator)",
-                ["zh-cn"] = text .. "（变异体）",
+                ["zh-cn"] = text .. "(变异体)",
                 ["zh-tw"] = text .. "（變異體）",
             }
         else

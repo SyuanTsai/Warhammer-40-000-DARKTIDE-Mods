@@ -108,6 +108,7 @@ local TALENT_NAMES                  = {
     FORCE_FIELD        = "cryptic_grenade_ability_force_field",
     ARC_GRENADE        = "cryptic_grenade_ability_arc_grenade",
     NOOSPHERIC_COMMAND = "cryptic_servo_skull_improved_tagging",
+    ACCUSING_ORATORY   = "dauntless_passive_double_tag_taunt",
 }
 -- Talent Settings
 local talent_settings               = require("scripts/settings/talent/talent_settings")
@@ -137,12 +138,15 @@ local function init_player_talent_status(player_talent_extension)
 
     context.has_noospheric_command = context.class_name == "cryptic" and not not talents[TALENT_NAMES.NOOSPHERIC_COMMAND]
 
+    context.has_accusing_oratory = context.class_name == "dauntless" and not not talents[TALENT_NAMES.ACCUSING_ORATORY]
+
     mod:print_debug("has companion", context.has_companion)
     mod:print_debug("has execution order", context.has_execution_order)
     mod:print_debug("has focus target", context.has_focus_target)
     mod:print_debug("focus target max stacks", context.focus_target_max_stacks)
     mod:print_debug("has servo skull", context.has_servo_skull)
     mod:print_debug("has noospheric command", context.has_noospheric_command)
+    mod:print_debug("has accusing oratory", context.has_accusing_oratory)
 end
 
 -- Track Systems

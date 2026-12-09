@@ -15,6 +15,7 @@ local TAG_NAMES            = {
     VETERAN_TAG     = "enemy_over_here_veteran",
     COMPANION_TAG   = "enemy_companion_target",
     SERVO_SKULL_TAG = "servo_skull_enemy_companion_target",
+    SISTER_TAG      = "dauntless_enemy_companion_target",
 }
 mod.TAG_NAMES              = TAG_NAMES
 
@@ -151,6 +152,7 @@ local context                            = {
     focus_target_max_stacks            = 0,
     has_servo_skull                    = false,
     has_noospheric_command             = false,
+    has_accusing_oratory               = false,
     smart_targeting_extension          = nil,
     companion_spawner_extension        = nil,
     player_ability_extension           = nil,
@@ -169,9 +171,9 @@ mod.auto_mark_settings                   = auto_mark_settings
 -- Mark States
 ---@class AutoMarkMarkContext
 local mark_context                       = {
-    auto_mark_interval          = 0,
-    execution_order_units       = setmetatable({}, { __mode = "k" }),
-    [TAG_NAMES.ENEMY_TAG]       = {
+    auto_mark_interval = 0,
+    execution_order_units = setmetatable({}, { __mode = "k" }),
+    [TAG_NAMES.ENEMY_TAG] = {
         tag                      = nil,
         cooldown                 = 0,
         priority_switch_cooldown = 0,
@@ -182,7 +184,7 @@ local mark_context                       = {
         manual_unit_expired_time = nil,
         is_manual                = false,
     },
-    [TAG_NAMES.VETERAN_TAG]     = {
+    [TAG_NAMES.VETERAN_TAG] = {
         tag                       = nil,
         cooldown                  = 0,
         priority_switch_cooldown  = 0,
@@ -199,9 +201,8 @@ local mark_context                       = {
         is_switch_range           = false,
         auto_fire_unit            = nil,
         auto_fire_unit_start_time = math.huge,
-        removed_units             = setmetatable({}, { __mode = "k" }),
     },
-    [TAG_NAMES.COMPANION_TAG]   = {
+    [TAG_NAMES.COMPANION_TAG] = {
         tag                      = nil,
         cooldown                 = 0,
         priority_switch_cooldown = 0,
@@ -214,7 +215,6 @@ local mark_context                       = {
         pounce_start_time        = nil,
         is_cancelable            = false,
         canceled_units           = setmetatable({}, { __mode = "k" }),
-        removed_units            = setmetatable({}, { __mode = "k" }),
     },
     [TAG_NAMES.SERVO_SKULL_TAG] = {
         tag                          = nil,
@@ -230,7 +230,17 @@ local mark_context                       = {
         noospheric_command_next_time = math.huge,
         servo_skull_lose_sight_time  = nil,
         canceled_units               = setmetatable({}, { __mode = "k" }),
-        removed_units                = setmetatable({}, { __mode = "k" }),
+    },
+    [TAG_NAMES.SISTER_TAG] = {
+        tag                      = nil,
+        cooldown                 = 0,
+        priority_switch_cooldown = 0,
+        delay                    = 0,
+        delay_times              = 0,
+        interval                 = 0,
+        manual_unit              = nil,
+        manual_unit_expired_time = nil,
+        is_manual                = false,
     },
 }
 mod.mark_context                         = mark_context
@@ -286,18 +296,15 @@ local function reset_context()
     veteran_tag_context.is_switch_range = false
     veteran_tag_context.auto_fire_unit = nil
     veteran_tag_context.auto_fire_unit_start_time = math.huge
-    table_clear(veteran_tag_context.removed_units)
     local companion_tag_context = mark_context[TAG_NAMES.COMPANION_TAG]
     companion_tag_context.pounce_start_time = nil
     companion_tag_context.is_cancelable = false
     table_clear(companion_tag_context.canceled_units)
-    table_clear(companion_tag_context.removed_units)
     local servo_skull_tag_context = mark_context[TAG_NAMES.SERVO_SKULL_TAG]
     servo_skull_tag_context.shoot_start_time = nil
     servo_skull_tag_context.noospheric_command_next_time = math.huge
     servo_skull_tag_context.servo_skull_lose_sight_time = nil
     table_clear(servo_skull_tag_context.canceled_units)
-    table_clear(servo_skull_tag_context.removed_units)
 end
 
 local function destroy_references()
@@ -472,7 +479,10 @@ local function is_tag_valid(tag_name)
         return context.class_name ~= "veteran" or not context.has_focus_target
     elseif tag_name == TAG_NAMES.SERVO_SKULL_TAG then
         return context.class_name == "cryptic" and context.has_servo_skull and not mod:is_servo_skull_hacking() and can_noospheric_command_boost()
+    elseif tag_name == TAG_NAMES.SISTER_TAG then
+        return context.class_name == "dauntless" and context.has_accusing_oratory
     end
+
     return false
 end
 
@@ -491,7 +501,7 @@ local function auto_mark_by_tag(tag_name, t, fixed_frame)
     local marked_tag_is_manual = tag_context.is_manual
     local disabled_character_state_component = context.disabled_character_state_component
     local is_character_disabled = disabled_character_state_component and disabled_character_state_component.is_disabled and DISABLING_TYPES[disabled_character_state_component.disabling_type]
-    local target_unit, target_tag, target_is_dormant_daemonhost
+    local target_unit, target_is_dormant_daemonhost
     if is_character_disabled and (tag_name == TAG_NAMES.COMPANION_TAG or tag_name == TAG_NAMES.SERVO_SKULL_TAG) then
         local disabling_unit = disabled_character_state_component and disabled_character_state_component.disabling_unit
         if disabling_unit and (not marked_tag or marked_tag._target_unit ~= disabling_unit) then
@@ -506,26 +516,28 @@ local function auto_mark_by_tag(tag_name, t, fixed_frame)
         local is_priority_switch = tag_context.priority_switch_cooldown <= 0 and class_settings.priority_switch and marked_tag
         if class_settings.toggle_class and (class_settings.override_manual or not marked_tag_is_manual) then
             if is_cooldown_ready then
-                target_unit, target_tag, target_is_dormant_daemonhost = mod:find_auto_mark_target_unit(class_settings.min_range, class_settings.max_range, tag_name, tag_context, class_settings)
+                target_unit, target_is_dormant_daemonhost = mod:find_auto_mark_target_unit(class_settings.min_range, class_settings.max_range, tag_name, tag_context, class_settings)
             elseif is_priority_switch then
-                target_unit, target_tag, target_is_dormant_daemonhost = mod:find_auto_mark_target_unit(class_settings.min_range, class_settings.max_range, tag_name, tag_context, class_settings, marked_tag)
+                target_unit, target_is_dormant_daemonhost = mod:find_auto_mark_target_unit(class_settings.min_range, class_settings.max_range, tag_name, tag_context, class_settings, marked_tag)
             end
         end
     end
 
     if target_unit then
         if tag_name == TAG_NAMES.VETERAN_TAG and target_is_dormant_daemonhost then
-            mod:set_auto_mark(TAG_NAMES.ENEMY_TAG, target_unit, target_tag)
+            mod:set_auto_mark(TAG_NAMES.ENEMY_TAG, target_unit)
         else
-            mod:set_auto_mark(tag_name, target_unit, target_tag)
+            mod:set_auto_mark(tag_name, target_unit)
         end
+
         return true
     end
 
     if tag_name == TAG_NAMES.VETERAN_TAG then
-        if mod_settings.focus_target_overwrite and marked_tag then
+        local smart_tag_system = context.smart_tag_system
+        if mod_settings.focus_target_overwrite and marked_tag and smart_tag_system then
             local marked_unit = marked_tag._target_unit
-            if not mod:is_dormant_daemonhost(marked_unit) and mod:can_focus_target_overwrite(marked_unit, marked_tag) and mod:is_target_pingable(marked_unit) then
+            if not mod:is_dormant_daemonhost(marked_unit) and mod:can_focus_target_overwrite(marked_unit, smart_tag_system:unit_tag_ids(marked_unit), smart_tag_system) and mod:is_target_pingable(marked_unit) then
                 mod:print_debug("Focus Target Overwrite")
                 if tag_context.is_switch_melee then
                     tag_context.switch_melee_unit = marked_unit
@@ -535,7 +547,7 @@ local function auto_mark_by_tag(tag_name, t, fixed_frame)
                 if marked_tag_is_manual then
                     mod:on_manual_mark(tag_context, marked_unit)
                 end
-                mod:set_auto_mark(tag_name, marked_unit, target_tag)
+                mod:set_auto_mark(tag_name, marked_unit)
 
                 return true
             end
@@ -554,7 +566,7 @@ local function auto_mark_by_tag(tag_name, t, fixed_frame)
                 if marked_tag_is_manual then
                     mod:on_manual_mark(tag_context, marked_unit)
                 end
-                mod:set_auto_mark(tag_name, marked_unit, target_tag)
+                mod:set_auto_mark(tag_name, marked_unit)
 
                 return true
             end
@@ -599,6 +611,10 @@ local function auto_mark(dt, t, fixed_frame)
         return
     end
     -- all kinds of tag to mark
+    if auto_mark_by_tag(TAG_NAMES.VETERAN_TAG, t, fixed_frame) then
+        return
+    end
+
     if auto_mark_by_tag(TAG_NAMES.COMPANION_TAG, t, fixed_frame) then
         return
     end
@@ -607,7 +623,7 @@ local function auto_mark(dt, t, fixed_frame)
         return
     end
 
-    if auto_mark_by_tag(TAG_NAMES.VETERAN_TAG, t, fixed_frame) then
+    if auto_mark_by_tag(TAG_NAMES.SISTER_TAG, t, fixed_frame) then
         return
     end
 
@@ -651,14 +667,6 @@ local function clean_expired_units(t)
             for unit, expired_time in pairs(canceled_units) do
                 if t >= expired_time then
                     canceled_units[unit] = nil
-                end
-            end
-        end
-        local removed_units = tag_context.removed_units
-        if removed_units then
-            for unit, expired_time in pairs(removed_units) do
-                if t >= expired_time then
-                    removed_units[unit] = nil
                 end
             end
         end

@@ -54,8 +54,35 @@ function mod:cancel_mark(tag_id)
     smart_tag_system:cancel_tag(tag_id, player_unit)
 end
 
+local function cancel_player_tags_on_enemy(tag_name, player_unit, target_unit, smart_tag_system)
+    if tag_name ~= TAG_NAMES.COMPANION_TAG and tag_name ~= TAG_NAMES.VETERAN_TAG and tag_name ~= TAG_NAMES.SERVO_SKULL_TAG and tag_name ~= TAG_NAMES.SISTER_TAG then
+        return
+    end
+
+    local target_tag_ids = smart_tag_system:unit_tag_ids(target_unit)
+    if not target_tag_ids or #target_tag_ids <= 0 then
+        return
+    end
+
+    local player_enemy_tag = mark_context[TAG_NAMES.ENEMY_TAG].tag
+    local player_enemy_tag_id = player_enemy_tag and player_enemy_tag._id
+    local player_special_tag = mark_context[tag_name].tag
+    local player_special_tag_id = player_special_tag and player_special_tag._id
+    if not player_enemy_tag_id and not player_special_tag_id then
+        return
+    end
+
+    for i = #target_tag_ids, 1, -1 do
+        local target_tag_id = target_tag_ids[i]
+        if target_tag_id == player_enemy_tag_id or target_tag_id == player_special_tag_id then
+            mod:print_debug("Cancel Player Mark On Enemy", target_tag_id, target_unit)
+            smart_tag_system:cancel_tag(target_tag_id, player_unit, true)
+        end
+    end
+end
+
 -- mark target unit with tag
-function mod:set_auto_mark(tag_name, target_unit, target_tag)
+function mod:set_auto_mark(tag_name, target_unit)
     local player = context.player
     local player_unit = player and player.player_unit
     local tag_context = mark_context[tag_name]
@@ -75,24 +102,17 @@ function mod:set_auto_mark(tag_name, target_unit, target_tag)
         return
     end
 
-    if target_tag then
-        if tag_name == TAG_NAMES.COMPANION_TAG or tag_name == TAG_NAMES.VETERAN_TAG or tag_name == TAG_NAMES.SERVO_SKULL_TAG then
-            local template = target_tag._template
-            local is_enemy_mark = template and template.name == TAG_NAMES.ENEMY_TAG
-            if is_enemy_mark then
-                local tagger_player = target_tag._tagger_player
-                local tagger_player_unit = tagger_player and tagger_player.player_unit
-                if tagger_player_unit then
-                    smart_tag_system:cancel_tag(target_tag._id, tagger_player_unit, true)
-                end
-            end
-        end
-    end
+    cancel_player_tags_on_enemy(tag_name, player_unit, target_unit, smart_tag_system)
 
     mod:print_debug("Auto Mark", tag_name, target_unit)
     on_set_tag(tag_context)
     local template_name_id = NetworkLookup.smart_tag_templates[tag_name]
     if smart_tag_system._is_server then
+        local ext = smart_tag_system._unit_extension_data[target_unit];
+        if ext and not ext:can_add_tag() then
+            return
+        end
+
         local tag_id = smart_tag_system:_generate_tag_id()
         local tag = smart_tag_system:_create_tag_locally(tag_id, tag_name, player_unit, target_unit)
         smart_tag_system:_server_check_tag_group_limit(player_unit, tag:group())
@@ -102,7 +122,7 @@ function mod:set_auto_mark(tag_name, target_unit, target_tag)
     end
 end
 
-function mod:set_manual_mark(tag_name, target_unit, target_tag)
+function mod:set_manual_mark(tag_name, target_unit)
     local player = context.player
     local player_unit = player and player.player_unit
     local smart_tag_system = context.smart_tag_system
@@ -110,19 +130,7 @@ function mod:set_manual_mark(tag_name, target_unit, target_tag)
         return
     end
 
-    if target_tag then
-        if tag_name == TAG_NAMES.COMPANION_TAG or tag_name == TAG_NAMES.VETERAN_TAG or tag_name == TAG_NAMES.SERVO_SKULL_TAG then
-            local template = target_tag._template
-            local is_enemy_mark = template and template.name == TAG_NAMES.ENEMY_TAG
-            if is_enemy_mark then
-                local tagger_player = target_tag._tagger_player
-                local tagger_player_unit = tagger_player and tagger_player.player_unit
-                if tagger_player_unit then
-                    smart_tag_system:cancel_tag(target_tag._id, tagger_player_unit, true)
-                end
-            end
-        end
-    end
+    cancel_player_tags_on_enemy(tag_name, player_unit, target_unit, smart_tag_system)
 
     smart_tag_system:set_tag(tag_name, player_unit, target_unit)
 end
@@ -253,17 +261,14 @@ mod:hook(CLASS.SmartTag, "destroy",
             end
 
             if tag_name == TAG_NAMES.COMPANION_TAG then
-                tag_context.removed_units[self._target_unit] = mod:get_latest_fixed_time() + 1.5
                 tag_context.pounce_start_time = nil
                 tag_context.is_cancelable = false
                 delay_normal_tag()
             elseif tag_name == TAG_NAMES.SERVO_SKULL_TAG then
-                tag_context.removed_units[self._target_unit] = mod:get_latest_fixed_time() + 1.5
                 tag_context.shoot_start_time = nil
                 tag_context.noospheric_command_next_time = math.huge
                 delay_normal_tag()
             elseif tag_name == TAG_NAMES.VETERAN_TAG then
-                tag_context.removed_units[self._target_unit] = mod:get_latest_fixed_time() + 1.5
                 if tag_context.is_switch_melee and tag_context.cooldown < FOCUS_TARGET_DELAY then
                     tag_context.cooldown = FOCUS_TARGET_DELAY
                 end

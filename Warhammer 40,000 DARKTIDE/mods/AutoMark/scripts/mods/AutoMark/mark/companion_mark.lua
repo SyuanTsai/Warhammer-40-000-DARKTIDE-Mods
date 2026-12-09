@@ -35,9 +35,8 @@ local function companion_mark_callback()
         return
     end
 
-    local target_tag = smart_tag_system:unit_tag(target_unit)
     local tag_name = TAG_NAMES.COMPANION_TAG
-    mod:set_manual_mark(tag_name, target_unit, target_tag)
+    mod:set_manual_mark(tag_name, target_unit)
 end
 
 -- Callback Function for Enemy Mark
@@ -52,13 +51,21 @@ local function enemy_mark_callback()
         return
     end
 
-    local target_tag = smart_tag_system:unit_tag(target_unit)
-    if target_tag then
+    local target_tag_ids = smart_tag_system:unit_tag_ids(target_unit)
+    if not target_tag_ids then
         return
     end
 
+    for i = 1, #target_tag_ids do
+        local target_tag_id = target_tag_ids[i]
+        local target_tag = smart_tag_system:tag_by_id(target_tag_id)
+        if target_tag and target_tag._template.name ~= TAG_NAMES.ENEMY_TAG then
+            return
+        end
+    end
+
     local tag_name = TAG_NAMES.ENEMY_TAG
-    mod:set_manual_mark(tag_name, target_unit, target_tag)
+    mod:set_manual_mark(tag_name, target_unit)
 end
 
 -- Companion Mark Keybind Function

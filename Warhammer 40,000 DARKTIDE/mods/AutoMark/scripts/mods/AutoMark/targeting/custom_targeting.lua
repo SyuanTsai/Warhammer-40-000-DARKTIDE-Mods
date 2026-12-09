@@ -133,9 +133,23 @@ local function is_breed_group_valid(breed_data, class_settings)
     end
 end
 
-function mod:can_focus_target_overwrite(target_unit, target_tag)
-    if not target_tag then
+function mod:can_focus_target_overwrite(target_unit, target_tag_ids, smart_tag_system)
+    if not target_tag_ids then
+        return false
+    end
+
+    if #target_tag_ids <= 0 then
         return true
+    end
+
+    local target_has_veteran_tag = false
+    for i = 1, #target_tag_ids do
+        local target_tag_id = target_tag_ids[i]
+        local target_tag = smart_tag_system:tag_by_id(target_tag_id)
+        if target_tag and target_tag._template.name == TAG_NAMES.VETERAN_TAG then
+            target_has_veteran_tag = true
+            break
+        end
     end
 
     local target_buff_extension = ScriptUnit_extension(target_unit, "buff_system")
@@ -145,14 +159,14 @@ function mod:can_focus_target_overwrite(target_unit, target_tag)
 
     local focus_target_debuff = target_buff_extension._stacking_buffs["veteran_improved_tag_debuff"]
     local target_stack_count = focus_target_debuff and focus_target_debuff:stack_count() or 0
-    local target_tag_name = target_tag and target_tag._template.name
+
     -- target does not have focus target debuff
-    if target_tag_name ~= TAG_NAMES.VETERAN_TAG and target_stack_count <= 0 then
+    if not target_has_veteran_tag and target_stack_count <= 0 then
         return true
     end
 
     -- latency bug
-    if target_tag_name == TAG_NAMES.VETERAN_TAG and target_stack_count <= 0 then
+    if target_has_veteran_tag and target_stack_count <= 0 then
         return false
     end
 
@@ -176,19 +190,11 @@ function mod:can_focus_target_overwrite(target_unit, target_tag)
         or player_stack_count - target_stack_count >= mod_settings.focus_target_overwrite_delta
 end
 
-local function is_focus_target_tag_target_valid(target_unit, target_tag, target_breed_name, target_attacking_unit_id, removed_units)
-    local target_tag_name = target_tag and target_tag._template.name
-    if target_tag_name == TAG_NAMES.COMPANION_TAG or target_tag_name == TAG_NAMES.SERVO_SKULL_TAG then
-        if removed_units[target_unit] then
-            return false
-        end
-    end
-
+local function is_focus_target_tag_target_valid(target_unit, target_tag_ids, target_breed_name, target_attacking_unit_id, smart_tag_system)
     if target_breed_name ~= "cultist_ritualist" and mod_settings.focus_target_ignore_unaggroed and target_attacking_unit_id == -1 then
         return false
     end
-
-    if not mod:can_focus_target_overwrite(target_unit, target_tag) then
+    if not mod:can_focus_target_overwrite(target_unit, target_tag_ids, smart_tag_system) then
         return false
     end
 
@@ -204,15 +210,20 @@ local function is_ritual_started(daemonhost_id, game_session)
     return type(stage) == "number" and stage > 1
 end
 
-local function is_cyber_mastiff_tag_target_valid(target_unit, target_tag, target_breed_name, target_breed_data, target_attacking_unit_id, game_session, removed_units, distance, companion_position, target_position)
-    -- do not target unit tagged by focus target
-    local target_tag_name = target_tag and target_tag._template.name
-    if target_tag_name == TAG_NAMES.VETERAN_TAG then
-        if removed_units[target_unit] then
-            return false
+local function is_cyber_mastiff_tag_target_valid(target_tag_ids, target_breed_name, target_breed_data, target_attacking_unit_id, game_session, distance, companion_position, target_position, smart_tag_system)
+    local target_has_companion_tag = false
+    if target_tag_ids then
+        for i = 1, #target_tag_ids do
+            local target_tag_id = target_tag_ids[i]
+            local target_tag = smart_tag_system:tag_by_id(target_tag_id)
+            if target_tag and target_tag._template.name == TAG_NAMES.COMPANION_TAG then
+                target_has_companion_tag = true
+                break
+            end
         end
-        -- do not target pounceble unit marked by other dog
-    elseif target_tag_name == TAG_NAMES.COMPANION_TAG then
+    end
+
+    if target_has_companion_tag then
         local pounce_setting = target_breed_data.companion_pounce_setting
         local pounce_action = pounce_setting and pounce_setting.companion_pounce_action
         if pounce_action == "human" then
@@ -315,15 +326,7 @@ function mod:has_enough_capacitance(target_unit)
     return has_enough_capacitance(breed_settings, breed_data, max_ability_charges, remaining_capacitance)
 end
 
-local function is_servo_skull_tag_target_valid(target_unit, target_tag, target_breed_name, target_breed_data, target_attacking_unit_id, game_session, removed_units, companion_position, target_position, max_ability_charges, remaining_capacitance)
-    -- do not target unit tagged by focus target
-    local target_tag_name = target_tag and target_tag._template.name
-    if target_tag_name == TAG_NAMES.VETERAN_TAG then
-        if removed_units[target_unit] then
-            return false
-        end
-    end
-
+local function is_servo_skull_tag_target_valid(target_breed_name, target_breed_data, target_attacking_unit_id, game_session, companion_position, target_position, max_ability_charges, remaining_capacitance)
     -- check if target is aggroed or if ritual is started
     if target_breed_name == "chaos_mutator_ritualist" then
         if not is_ritual_started(target_attacking_unit_id, game_session) then
@@ -451,8 +454,8 @@ local function is_target_visible(ray_origin, up, target_unit_center_pos, half_he
     return not hit_center
 end
 
-local function is_cyber_mastiff_target_visible(ray_origin, up, target_unit_center_pos, half_height, target_unit, fixed_frame, target_tag, target_unit_marked_by_execution_order)
-    if mod_settings.companion_mark_tagged_always_visible and (target_tag or target_unit_marked_by_execution_order) then
+local function is_cyber_mastiff_target_visible(ray_origin, up, target_unit_center_pos, half_height, target_unit, fixed_frame, target_tag_ids, target_unit_marked_by_execution_order)
+    if mod_settings.companion_mark_tagged_always_visible and (target_tag_ids and #target_tag_ids > 0 or target_unit_marked_by_execution_order) then
         return true
     end
 
@@ -519,7 +522,7 @@ local function is_target_pingable(eye_position, forward, flat_forward, target_un
     local eye_distance = Vector3_distance(eye_position, target_position)
     local radius = math_max(AIM_CHECK_MIN_RADIUS, eye_distance * AIM_CHECK_RADIUS_PER_METER)
     local to_position = eye_position + forward * (eye_distance + radius)
-    local hits = PhysicsWorld_linear_sphere_sweep(physics_world, eye_position, to_position, radius, AIM_CHECK_MAX_HITS, "types", "both", "collision_filter", AIM_CHECK_FILTER, "report_initial_overlap", true)
+    local hits = PhysicsWorld_linear_sphere_sweep(physics_world, eye_position, to_position, radius, AIM_CHECK_MAX_HITS, "types", "both", "collision_filter", AIM_CHECK_FILTER, "report_initial_overlap")
 
     for i = 1, hits and #hits or 0 do
         if Actor_unit(hits[i].actor) == target_unit then
@@ -599,7 +602,7 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
     -- local hits, num_hits    = PhysicsWorld_raycast(physics_world, eye_position, forward, max_range, "all", "collision_filter", COLLISION_FILTER)
     local radius            = math_max(AIM_CHECK_MIN_RADIUS, max_range * AIM_CHECK_RADIUS_PER_METER)
     local to_position       = eye_position + forward * (max_range + radius)
-    local hits              = PhysicsWorld_linear_sphere_sweep(physics_world, eye_position, to_position, radius, 256, "types", "dynamics", "collision_filter", AIM_CHECK_FILTER, "report_initial_overlap", true)
+    local hits              = PhysicsWorld_linear_sphere_sweep(physics_world, eye_position, to_position, radius, 256, "types", "dynamics", "collision_filter", AIM_CHECK_FILTER, "report_initial_overlap")
     local num_hits          = hits and #hits or 0
     if not hits or num_hits <= 0 then
         return
@@ -612,7 +615,6 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
     -- cache params
     local fixed_frame = smart_targeting_extension._latest_fixed_frame
     local canceled_units = tag_context and tag_context.canceled_units or EMPTY_TABLE
-    local removed_units = tag_context and tag_context.removed_units or EMPTY_TABLE
     local execution_order_units = mark_context.execution_order_units or EMPTY_TABLE
     local breed_priorities = class_settings and class_settings.breed_priorities or EMPTY_TABLE
     local companion_position, max_ability_charges, remaining_capacitance
@@ -637,7 +639,6 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
     local player_position = Unit_world_position(player_unit, 1)
     -- init best unit for switch logic
     local best_unit = nil
-    local best_unit_tag = nil
     local best_unit_priority = -math.huge
     local best_unit_breed_name = nil
     local best_unit_is_attacking_player = false
@@ -655,7 +656,7 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
         best_unit_priority, best_unit_is_dormant_daemonhost = get_breed_priority(best_unit_breed_name, best_unit_breed_data, breed_priorities, best_unit_attacking_unit_id)
         best_unit_marked_by_execution_order = execution_order_units[best_unit]
         best_unit_is_attacking_player = best_unit_attacking_unit_id == player_unit_id
-        best_unit_is_sticky_targeting = is_sticky_targeting(tag_name, tag_context, best_unit_breed_name, best_unit_breed_data)
+        best_unit_is_sticky_targeting = is_sticky_targeting(tag_name, tag_context, best_unit_breed_name, best_unit_breed_data) == true
     end
 
     for i = 1, num_hits do
@@ -727,28 +728,28 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
             goto continue
         end
 
-        local hit_unit_tag = smart_tag_system:unit_tag(hit_unit)
+        local hit_unit_tag_ids = smart_tag_system:unit_tag_ids(hit_unit)
         local hit_unit_center_pos = Actor_world_bounds(hit_actor)
         if tag_name == TAG_NAMES.ENEMY_TAG then
-            if hit_unit_tag then
+            if hit_unit_tag_ids and #hit_unit_tag_ids > 0 then
                 goto continue
             end
         elseif tag_name == TAG_NAMES.VETERAN_TAG then
             if hit_unit_is_dormant_daemonhost then
-                if hit_unit_tag then
+                if hit_unit_tag_ids and #hit_unit_tag_ids > 0 then
                     goto continue
                 end
             else
-                if not is_focus_target_tag_target_valid(hit_unit, hit_unit_tag, hit_unit_breed_name, hit_unit_attacking_unit_id, removed_units) then
+                if not is_focus_target_tag_target_valid(hit_unit, hit_unit_tag_ids, hit_unit_breed_name, hit_unit_attacking_unit_id, smart_tag_system) then
                     goto continue
                 end
             end
         elseif tag_name == TAG_NAMES.COMPANION_TAG then
-            if not is_cyber_mastiff_tag_target_valid(hit_unit, hit_unit_tag, hit_unit_breed_name, hit_unit_breed_data, hit_unit_attacking_unit_id, game_session, removed_units, distance, companion_position, hit_unit_center_pos) then
+            if not is_cyber_mastiff_tag_target_valid(hit_unit_tag_ids, hit_unit_breed_name, hit_unit_breed_data, hit_unit_attacking_unit_id, game_session, distance, companion_position, hit_unit_center_pos, smart_tag_system) then
                 goto continue
             end
         elseif tag_name == TAG_NAMES.SERVO_SKULL_TAG then
-            if not is_servo_skull_tag_target_valid(hit_unit, hit_unit_tag, hit_unit_breed_name, hit_unit_breed_data, hit_unit_attacking_unit_id, game_session, removed_units, companion_position, hit_unit_center_pos, max_ability_charges, remaining_capacitance) then
+            if not is_servo_skull_tag_target_valid(hit_unit_breed_name, hit_unit_breed_data, hit_unit_attacking_unit_id, game_session, companion_position, hit_unit_center_pos, max_ability_charges, remaining_capacitance) then
                 goto continue
             end
         end
@@ -758,7 +759,7 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
             visible = is_servo_skull_target_visible(companion_position, hit_unit, fixed_frame)
         elseif tag_name == TAG_NAMES.COMPANION_TAG then
             local half_height = Breed_height(hit_unit, hit_unit_breed_data) * 0.5
-            visible = is_cyber_mastiff_target_visible(eye_position, up, hit_unit_center_pos, half_height, hit_unit, fixed_frame, hit_unit_tag, hit_unit_marked_by_execution_order)
+            visible = is_cyber_mastiff_target_visible(eye_position, up, hit_unit_center_pos, half_height, hit_unit, fixed_frame, hit_unit_tag_ids, hit_unit_marked_by_execution_order)
         else
             local half_height = Breed_height(hit_unit, hit_unit_breed_data) * 0.5
             visible = is_target_visible(eye_position, up, hit_unit_center_pos, half_height, hit_unit, fixed_frame)
@@ -773,7 +774,6 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
         end
 
         best_unit = hit_unit
-        best_unit_tag = hit_unit_tag
         best_unit_priority = hit_unit_priority
         best_unit_breed_name = hit_unit_breed_name
         best_unit_is_attacking_player = hit_unit_is_attacking_player
@@ -785,7 +785,7 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
     end
 
     if best_unit ~= marked_unit then
-        return best_unit, best_unit_tag, best_unit_is_dormant_daemonhost
+        return best_unit, best_unit_is_dormant_daemonhost
     end
 end
 
@@ -1024,10 +1024,7 @@ function mod:find_focus_target_switch_melee_target_unit(max_range)
         ::continue::
     end
 
-    if best_unit then
-        local best_unit_tag = smart_tag_system:unit_tag(best_unit)
-        return best_unit, best_unit_tag
-    end
+    return best_unit
 end
 
 local checked_units = {}
@@ -1075,7 +1072,7 @@ function mod:find_focus_target_switch_range_target_unit(max_range)
         local hit_unit_center_pos = Actor_world_bounds(hit_actor)
         local half_height = Breed_height(hit_unit, breed_data) * 0.5
         if is_target_visible(ray_origin, up, hit_unit_center_pos, half_height, hit_unit, fixed_frame) then
-            return hit_unit, smart_tag_system:unit_tag(hit_unit)
+            return hit_unit
         else
             checked_units[hit_unit] = true
         end
