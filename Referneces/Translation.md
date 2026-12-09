@@ -1784,7 +1784,6 @@
 - Auto-Chastised - 自動懲戒（暫用，待官方正式翻譯）
 - Blazing Inferno - 熾烈煉獄（暫用，待官方正式翻譯）
 - Path of the Preceptor - 訓導者之道（暫用，待官方正式翻譯）
-- Sainted Reliquae - 聖化聖物匣（暫用，待官方正式翻譯）
 - Unshakeable Faith - 不屈信仰（暫用，待官方正式翻譯）
 - Ammo grants Ranged Damage - 彈藥提升遠程傷害（暫用，待官方正式翻譯）
 - Blocking grants Toughness - 格擋獲得韌性（暫用，待官方正式翻譯）
