@@ -284,10 +284,10 @@
 
 ### [Numeric UI](https://www.nexusmods.com/warhammer40kdarktide/mods/14)
     UI改善
-- MOD 網站最後更新日期：Last updated 05 October 2026, 6:36PM（Nexus 頁面原文；UTC：2026-10-05T18:36:13Z；Asia/Taipei：2026-10-06 02:36:13）
-- MOD 版本：26.10.05
-- MOD 檔案名稱：NumericUI 14 26.10.05 2026-10-05T18-36Z ndQ1mdFpc.zip
-- 手動維護最後下載日期：2026-10-06
+- MOD 網站最後更新日期：Last updated 08 December 2026, 08:38AM
+- MOD 版本：26.12.08
+- MOD 檔案名稱：NumericUI 14 26.12.08 2026-12-08T00-38Z VWLqrWjWp
+- 手動維護最後下載日期：2026-12-10
 
 ### [Spidey Sense](https://www.nexusmods.com/warhammer40kdarktide/mods/268)
     蜘蛛感應 - 畫面顯示特定敵人位置
