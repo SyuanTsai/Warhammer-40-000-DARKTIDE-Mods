@@ -11,6 +11,8 @@ from scripts.mod_update_watch.issues import AMBIGUOUS_MAIN, FILE_MARKER, MISSING
 from scripts.mod_update_watch.registry import _read_hash, positive_id
 from scripts.skill_pin import load_skill_pin
 from .github import BOT
+from .records import removed_readme_entry
+from .tree import TreeError
 
 MOD_MARKER = re.compile(r"<!-- mod-update-watch:nexus_id=([0-9]+) -->")
 
@@ -166,9 +168,16 @@ def discover(root, github, mods, *, nexus_filter=None, dry_run=False, current=No
             continue
         existing = False
         if not regenerate:
-            if route == "update" and lookup_update:
+            name = mod.name if route == "update" and lookup_update else None
+            if route == "new" and lookup_update:
                 try:
-                    _, existing = lookup_update(nexus_id, receipt.file_id, mod.name, receipt.version)
+                    name = removed_readme_entry(root, nexus_id)
+                except TreeError:
+                    # Let process report the existing C1 diagnostic.
+                    pass
+            if name is not None:
+                try:
+                    _, existing = lookup_update(nexus_id, receipt.file_id, name, receipt.version)
                 except ValueError as error:
                     notes.append(f"Issue #{number}：{error}")
                     continue

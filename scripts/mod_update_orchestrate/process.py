@@ -16,7 +16,7 @@ from scripts.localization_lint import LocalizationSyntaxError, lint_changes
 from scripts.localization_lint.runtime import LocalizationValidationError, _protected, load_localization
 from scripts.mod_update_watch.drive import DriveError, validate_id
 from scripts.mod_update_watch.registry import (
-    README_MOD, README_REMOVED, TAIPEI, TrackedMod, _load_overrides, _normalized_name, _read_hash, load_registry,
+    README_MOD, TAIPEI, TrackedMod, _load_overrides, _normalized_name, _read_hash, load_registry,
 )
 from scripts.mod_update_watch.safe_extract import ArchiveError, DEFAULT_LIMITS, WINDOWS_DEVICE, extract
 
@@ -32,7 +32,7 @@ from .merge import change_summary, merge_tree, private_changes
 from .pr import (
     branch_for, current_pr, publish, require_reviewed_input, resolve_update, stage_raw, sync_term_review, upstream_commit,
 )
-from .records import (PENDING, insert_readme, mark_private_readme, readme_sections, removed_entry,
+from .records import (PENDING, insert_readme, mark_private_readme, readme_sections, removed_entry, removed_readme_entry,
                       update_hash, update_readme, updates, validate_removed_readme)
 from .report import (
     blocked_units, cell, plain, pr_body, prepare_term_reviews, skipped_git_note, sync_term_review_translations,
@@ -94,6 +94,13 @@ def removed_block(condition, detail):
 
 def removed_baseline(git, base_oid, directory):
     """Resolve exactly one deletion reachable from this frozen base."""
+    try:
+        if git("rev-parse", "--is-shallow-repository") == "true":
+            git("fetch", "--no-tags", "--unshallow", "origin", "refs/heads/main")
+            if git("rev-parse", "--is-shallow-repository") != "false":
+                raise ValueError("repository is still shallow")
+    except (ValueError, subprocess.SubprocessError) as error:
+        raise removed_block("C3", "刪除歷史不可得") from error
     path = (MODS / directory).as_posix()
     if git("--literal-pathspecs", "ls-tree", "-z", base_oid, "--", path):
         raise removed_block("C3", "base 仍有同名目錄")
@@ -527,7 +534,7 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
             finally:
                 restore(git, base_oid, paths)
         emit(f"{title}\n\nApply、Receipt、Gate 通過。\n\n{body}")
-        if route != "new" and review is None and not formal:
+        if route != "new" and not removed_route and review is None and not formal:
             restore(git, base_oid, paths)
         return None
     if latest(git) != base_oid:
@@ -537,7 +544,7 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
             restore(git, base_oid, paths)
             raise ValueError("terminology correction active receipt changed before publication")
         emit("Issue 目標或收件標記已變更，略過")
-        if route != "new":
+        if route != "new" and not removed_route:
             restore(git, base_oid, paths)
         return None
     if localized_source_keys_by_path is not None and loc.localized_source_lint_keys:
@@ -614,26 +621,21 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
         rename_route = None
         removed_name = None
         try:
-            readme_path = root / "README.md"
-            if readme_path.exists():
-                text = readme_path.read_text(encoding="utf-8-sig")
-                after_removed, found, found_removed = False, False, False
-                for line in text.splitlines():
-                    after_removed |= bool(README_REMOVED.match(line))
-                    if (entry := README_MOD.match(line)) and int(entry[2]) == nexus_id:
-                        found = True
-                        found_removed |= after_removed
-                if found_removed or route == "new" and found:
-                    name = removed_entry(text, nexus_id)
-                    if route == "new":
-                        removed_name = name
-            mod = None if removed_name else registry_mod(root, nexus_id)
+            try:
+                mod = registry_mod(root, nexus_id)
+            except NeedsHuman:
+                # Preserve the C1 diagnostic when a duplicate also breaks registry mapping.
+                removed_readme_entry(root, nexus_id)
+                raise
             if (mod is None) != (route == "new"):
                 if terminology:
                     raise ValueError(f"terminology correction requires a MOD registry entry for the update route "
                                      f"(Nexus {nexus_id})")
                 emit("MOD 登錄已變更，略過並等候重新探索")
                 return
+            name = removed_readme_entry(root, nexus_id)
+            if route == "new":
+                removed_name = name
             if already_recorded(root, mod, receipt):
                 if terminology:
                     raise ValueError(f"terminology correction blocked because the target archive is already recorded "
@@ -754,6 +756,7 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                                     route="update" if removed_route else route,
                                     mod_staged=True, emit=emit, branch=branch,
                                     **({"rename_from": paths[3]} if rename_route else {}),
+                                    **({"keep_checkout": True} if removed_route else {}),
                                     **({"review": review} if review is not None else {}), **publication)
                 github.resolve(number, resolved, {"technical-localization"})
                 result = f"結果：已建 PR #{pr_number}（{github.pull_url(pr_number)}）"

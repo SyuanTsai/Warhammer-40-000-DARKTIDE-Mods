@@ -319,7 +319,7 @@ def _review_target(pull, branch, marker):
 
 def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_oid,
             paths, *, route="update", mod_staged=False, emit=print, branch=None,
-            review=None, terminology_evidence=None, rename_from=None):
+            review=None, terminology_evidence=None, rename_from=None, keep_checkout=False):
     require_reviewed_input(previous, review=review, terminology_request=terminology_evidence)
     marker = pr_marker(body)
     if (not marker or marker[1] != str(nexus_id) or marker[3]
@@ -334,6 +334,8 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
     expected = remote_head(git, branch)
     formal = terminology_evidence is not None
     reviewed = review is not None or formal
+    if keep_checkout and (route != "update" or reviewed):
+        raise ValueError("checkout preservation requires an ordinary update")
     trailers = []
     if review is not None:
         review_digest, encoded = review_record(review)
@@ -401,6 +403,9 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
         if not set(paths[1:]) <= set(changes.split("\0")):
             raise ValueError("Gate 要求第二個提交包含 README 與新增 .hash")
         head = commit_tree(git, base_oid, f"chore(mod): translate and register Nexus MOD {nexus_id}")
+    elif keep_checkout:
+        # The removed-route caller cleans its staged paths against this unchanged HEAD.
+        head = commit_tree(git, base_oid, f"chore(mod): update Nexus MOD {nexus_id}")
     else:
         subject = f"chore(mod): update Nexus MOD {nexus_id}"
         trailer_text = "\n".join(trailers)
@@ -414,7 +419,7 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
     verified_marker = (f"<!-- mod-update-orchestrate:pr nexus_id={nexus_id} file_id={marker[2]}"
                        f" verified_head={head} route={route} -->")
     body = body.replace(marker[0], verified_marker, 1)
-    push(git, branch, expected, head if route == "new" or reviewed else "HEAD")
+    push(git, branch, expected, head if route == "new" or reviewed or keep_checkout else "HEAD")
     if reviewed and previous:
         live = _verify_pull_head(git, github, branch, github.pull(previous["number"]), head, expected)
         if (live.get("number") != previous["number"] or live.get("body") != previous.get("body")
