@@ -1,5 +1,6 @@
 """維持既有 README 與 .hash 紀錄格式。"""
 
+import json
 import re
 from html import escape, unescape
 
@@ -53,6 +54,28 @@ def removed_readme_entry(root, nexus_id):
     except (OSError, UnicodeError):
         return None
     return removed_entry(text, nexus_id, if_listed=True)
+
+
+def has_removed_route_receipt(body):
+    """Identify a PR published with the removed-update baseline receipt."""
+    lines = [line.removeprefix("removedRoute: ") for line in body.splitlines()
+             if line.startswith("removedRoute: ")]
+    if len(lines) != 1:
+        return False
+    try:
+        receipt = json.loads(lines[0])
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(receipt, dict) or receipt.get("readmeSection") != "移除的MOD":
+        return False
+    for field in ("deletionCommit", "baselineCommit"):
+        oid = receipt.get(field)
+        if not isinstance(oid, str) or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", oid):
+            return False
+    files = receipt.get("baselineFiles")
+    return (isinstance(files, dict) and bool(files)
+            and all(path and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+                    for path, digest in files.items()))
 
 
 def validate_removed_readme(before, after, nexus_id):

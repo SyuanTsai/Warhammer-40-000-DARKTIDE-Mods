@@ -10,6 +10,7 @@ from scripts.mod_update_watch.registry import positive_id
 
 from .discover import latest_receipt, matches_issue, receipt_key, target, unresolved_external_label
 from .gate import validate_paths, validate_upstream
+from .records import has_removed_route_receipt
 from .report import term_review_from_pr
 from .reviewed import TerminologyEvidence, byte_record, review_record
 from .tree import is_localization
@@ -164,7 +165,9 @@ def remote_head(git, branch):
 
 
 def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_run=False, emit=print,
-                mod=None):
+                mod=None, removed_name=None):
+    if route == "new" and removed_name is not None:
+        route = "update"
     issue = github.issue(number)
     if route == "hotfix":
         comments = github.comments(number)
@@ -177,10 +180,11 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
         emit(f"Issue #{number} 已關閉或目標已變更，略過合併檢查。")
         return
     branch = branch_for(nexus_id)
-    if route == "update" and mod is not None:
+    if route == "update" and (mod is not None or removed_name is not None):
         receipt = latest_receipt(github.comments(number), nexus_id)
         version = receipt.version if receipt and matches_issue(issue, receipt, route) else None
-        branch, previous = resolve_update(github.pulls, nexus_id, file_id, mod.name, version)
+        name = removed_name if removed_name is not None else mod.name
+        branch, previous = resolve_update(github.pulls, nexus_id, file_id, name, version)
         pulls = [previous] if previous else []
     else:
         pulls = github.pulls(branch)
@@ -207,12 +211,15 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
         reason = "人工核准譯文須人工合併"
     elif marker[4] == "new" or route == "new":
         reason = "PR 標記為 route=new"
+    elif removed_name is not None and (marker[4] != "update" or not branch.startswith("Update/")
+                                       or not has_removed_route_receipt(body)):
+        reason = "PR 缺少有效的 removedRoute 收據或版本分支"
     elif (marker[4] == "hotfix") != (route == "hotfix"):
         reason = "PR 路線與收件類型不符"
     elif head.get("sha") != verified_head or remote_head(git, branch) != verified_head:
         reason = "PR head 或遠端固定分支 head 與 verified_head 不符"
     else:
-        if route == "update" and mod is None:
+        if route == "update" and mod is None and removed_name is None:
             _check_unique_legacy(github.pulls, pull, nexus_id, file_id)
         if not github.discussions_resolved(pull):
             if not dry_run:

@@ -23,6 +23,8 @@ from .github import GitHub
 from .pr import branch_for, current_pr, merge_check, resolve_update, run_git
 from .private_fix import private_fix
 from .process import process, registry_mod
+from .records import removed_readme_entry
+from .tree import TreeError
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -160,6 +162,14 @@ def main(argv=None, *, root=ROOT, github_transport=None, drive_transport=None):
             if mode == "auto":
                 options = ({"mod": registry_mod(root, args.nexus_id)} if args.route == "update"
                            else {"route": args.route})
+                if args.route == "new":
+                    try:
+                        name = removed_readme_entry(root, args.nexus_id)
+                    except TreeError as error:
+                        emit(f"Issue #{args.issue}：{error}")
+                        return 0
+                    if name is not None:
+                        options["removed_name"] = name
                 merge_check(git, github, args.issue, args.nexus_id, identity,
                             dry_run=args.dry_run, emit=emit, **options)
             else:

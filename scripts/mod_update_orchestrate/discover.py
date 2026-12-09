@@ -11,7 +11,7 @@ from scripts.mod_update_watch.issues import AMBIGUOUS_MAIN, FILE_MARKER, MISSING
 from scripts.mod_update_watch.registry import _read_hash, positive_id
 from scripts.skill_pin import load_skill_pin
 from .github import BOT
-from .records import removed_readme_entry
+from .records import has_removed_route_receipt, removed_readme_entry
 from .tree import TreeError
 
 MOD_MARKER = re.compile(r"<!-- mod-update-watch:nexus_id=([0-9]+) -->")
@@ -167,24 +167,28 @@ def discover(root, github, mods, *, nexus_filter=None, dry_run=False, current=No
         if nexus_id in seen or already_recorded(root, mod, receipt, match_version=False):
             continue
         existing = False
+        removed_pr = False
         if not regenerate:
             name = mod.name if route == "update" and lookup_update else None
             if route == "new" and lookup_update:
                 try:
                     name = removed_readme_entry(root, nexus_id)
-                except TreeError:
-                    # Let process report the existing C1 diagnostic.
-                    pass
+                except TreeError as error:
+                    if mode == "auto":
+                        notes.append(f"Issue #{number}：{error}")
+                        continue
             if name is not None:
                 try:
-                    _, existing = lookup_update(nexus_id, receipt.file_id, name, receipt.version)
+                    branch, existing = lookup_update(nexus_id, receipt.file_id, name, receipt.version)
+                    if route == "new" and existing and branch.startswith("Update/"):
+                        removed_pr = has_removed_route_receipt(existing.get("body") or "")
                 except ValueError as error:
                     notes.append(f"Issue #{number}：{error}")
                     continue
             elif current:
                 existing = current(nexus_id, receipt_key(receipt))
         if existing:
-            if mode != "auto" or route == "new":
+            if mode != "auto" or (route == "new" and not removed_pr):
                 continue
             action = "merge-check"
         elif skip_updates:
