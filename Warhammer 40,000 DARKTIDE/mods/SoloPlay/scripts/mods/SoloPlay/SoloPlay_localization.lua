@@ -211,7 +211,7 @@ local localization = {
 	mission_seed_command_desc = {
 		en = "Show mission seed",
 		["zh-cn"] = "获取任务种子",
-		["zh-tw"] = "取得任務種子",
+		["zh-tw"] = "顯示任務種子",
 	},
 	mission_seed_unavailable = {
 		en = "Mission seed is currently unavailable.",
