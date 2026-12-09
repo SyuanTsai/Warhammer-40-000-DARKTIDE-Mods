@@ -86,6 +86,7 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(drive.calls, [DRIVE_ID])
         self.assertEqual((manifest["nexus_id"], manifest["issue"], manifest["file_id"], manifest["md5"]),
                          (517, 487, 10455, GOOD_MD5))
+        self.assertEqual(manifest["archive_size_bytes"], len(GOOD))
         paths = [item["path"] for item in manifest["files"]]
         self.assertEqual(paths, ["ClearSmoke/ClearSmoke.mod",
                                  "ClearSmoke/scripts/mods/ClearSmoke/ClearSmoke_localization.lua"])

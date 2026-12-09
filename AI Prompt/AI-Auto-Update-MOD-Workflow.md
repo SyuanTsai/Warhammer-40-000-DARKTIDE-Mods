@@ -385,7 +385,7 @@ gh workflow run mod-drive-intake.yml --ref SYP-832-extract -f extract_nexus_id=<
 - 解壓沿用 `safe_extract`，路徑穿越、連結、裝置檔和超限封存一律拒絕。
 - Artifact `extract-<Nexus ID>-<run ID>`：
   - `files/`：解壓後的 MOD 目錄。
-  - `manifest.json`：nexus_id、Issue、file_id、drive_file_id、md5、版本、檔名，以及每個檔的路徑、大小和 sha256。
+  - `manifest.json`：nexus_id、Issue、file_id、drive_file_id、md5、archive_size_bytes（原始壓縮檔位元組數，同 `.hash` 的 size_bytes）、版本、檔名，以及每個檔的路徑、大小和 sha256。
 - 這個 job 不留言、不搬移 Drive 檔，也不開 PR。權限只有 `contents: read`、`issues: read` 和唯讀 Drive scope。
 - 取回 artifact 的一方：
   - 放在獨立的新資料夾，只當資料讀，不執行任何 MOD 程式。
