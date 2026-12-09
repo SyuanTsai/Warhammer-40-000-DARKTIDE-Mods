@@ -278,6 +278,49 @@ class LocalizationBlockingTests(unittest.TestCase):
                 self.loc.generate({"Example_localization.lua": b"return {}"})
         self.assertNotIsInstance(caught.exception, LocalizationBlocked)
 
+    # Scenario: The NEW tree has sibling Lua files, a locale sidecar, a non-Lua file and a nested Lua file.
+    # Purpose: Stage exactly the Lua files of the localization directory as inputs; never other paths.
+    def test_UnitT15_generate_stages_localization_directory_lua_files(self):
+        tree = {
+            "scripts/mods/Example/Example_localization.lua": b"return {}",
+            "scripts/mods/Example/Example_lookup.lua": b"return 1",
+            "scripts/mods/Example/Example_localization_zh-tw.lua": b"return 2",
+            "scripts/mods/Example/notes.txt": b"x",
+            "scripts/mods/Example/nested/deep.lua": b"return 3",
+            "scripts/Other.lua": b"return 4",
+            "Example.mod": b"return 5",
+        }
+        with patch.object(self.loc, "powershell", return_value={"status": "failed"}):
+            with self.assertRaises(LocalizationError):
+                self.loc.generate(tree)
+        staged = sorted(path.relative_to(self.loc.stage).as_posix() for path in self.loc.stage.rglob("*") if path.is_file())
+        self.assertEqual(staged, ["scripts/mods/Example/Example_localization.lua",
+                                  "scripts/mods/Example/Example_localization_zh-tw.lua",
+                                  "scripts/mods/Example/Example_lookup.lua",
+                                  "scripts/mods/Example/nested/deep.lua"])
+        self.assertEqual((self.loc.stage / "scripts/mods/Example/Example_lookup.lua").read_bytes(), b"return 1")
+        self.assertEqual((self.loc.stage / "scripts/mods/Example/nested/deep.lua").read_bytes(), b"return 3")
+
+    # Scenario: Lua files live in sibling directories, above, or in a same-named prefix directory of the localization directory.
+    # Purpose: Nested staging stays strictly below the localization directory; no other path is staged.
+    def test_UnitT16_generate_stages_only_lua_below_localization_directory(self):
+        tree = {
+            "scripts/mods/Example/Example_localization.lua": b"return {}",
+            "scripts/mods/Example/utils/gradient_text.lua": b"return 1",
+            "scripts/mods/Example/utils/deeper/leaf.lua": b"return 2",
+            "scripts/mods/Example/utils/notes.txt": b"x",
+            "scripts/mods/ExampleOther/helper.lua": b"return 3",
+            "scripts/mods/Other/helper.lua": b"return 4",
+            "scripts/top.lua": b"return 5",
+        }
+        with patch.object(self.loc, "powershell", return_value={"status": "failed"}):
+            with self.assertRaises(LocalizationError):
+                self.loc.generate(tree)
+        staged = sorted(path.relative_to(self.loc.stage).as_posix() for path in self.loc.stage.rglob("*") if path.is_file())
+        self.assertEqual(staged, ["scripts/mods/Example/Example_localization.lua",
+                                  "scripts/mods/Example/utils/deeper/leaf.lua",
+                                  "scripts/mods/Example/utils/gradient_text.lua"])
+
     # Scenario: Contract technical and excluded outcomes conflict with legacy status.
     # Purpose: Raise LocalizationBlocked only for the contract-defined blocked outcome.
     def test_UnitT30_generate_uses_contract_outcome_precedence(self):
