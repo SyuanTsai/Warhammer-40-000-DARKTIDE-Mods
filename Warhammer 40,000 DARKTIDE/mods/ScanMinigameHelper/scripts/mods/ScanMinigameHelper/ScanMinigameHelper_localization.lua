@@ -5,7 +5,7 @@ return {
 	},
 	mod_description = {
 		en = "Marks every object you need to scan as soon as the scan objective starts, with optional automatic scanning.",
-		["zh-tw"] = "掃描目標一開始就標記所有需要掃描的物件，並可選擇自動掃描。",
+		["zh-tw"] = "掃描任務一開始就標記所有需要掃描的物件，並可選擇自動掃描。",
 	},
 	message_auto_on = {
 		en = "Scan Minigame Helper: automatic mode ON",
@@ -41,7 +41,7 @@ return {
 	},
 	scan_when_objective = {
 		en = "During the whole scan objective",
-		["zh-tw"] = "整個掃描目標期間",
+		["zh-tw"] = "整個掃描任務期間",
 	},
 	scan_when_equipped = {
 		en = "Only while holding the Auspex",
