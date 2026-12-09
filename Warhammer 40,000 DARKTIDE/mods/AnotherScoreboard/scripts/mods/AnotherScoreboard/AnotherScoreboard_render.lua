@@ -49,6 +49,9 @@ local _base_colors = C
 local _highlight_best = true
 local _highlight_worst = true
 local _clock_text
+-- Scoreboard view only: share mode names by player position, and the mission's difficulty and outcome.
+local _name_overrides
+local _mission_info
 
 local PLAYER_COLORS = Themes.player_colors
 
@@ -499,13 +502,14 @@ local function _add_player_header_passes(passes, players, ids, layout, ox, heade
                 math_max(simple and _dim.icon_font - 2 or _dim.icon_font, 10), "center", "center", name_color)
         end
 
-        local player_name = _player_name(players[pi], aid, pi, name_len)
+        local name_override = _name_overrides and _name_overrides[pi]
+        local player_name = name_override or _player_name(players[pi], aid, pi, name_len)
         local name_font_size = _fit_label_font_size(host, ui_renderer, player_name, "proxima_nova_bold",
             math_max(_dim.name_font, 9), col_w - _scaled(8), name_h)
         local name_id = "player_" .. pi
         local name_pass = _txt(name_id, player_name, col_x, name_y, BASE_Z + 8,
             col_w, name_h, "proxima_nova_bold", name_font_size, "center", "center", simple and name_color or C.normal)
-        if mod.has_rainbow_name(players[pi]) then
+        if not name_override and mod.has_rainbow_name(players[pi]) then
             -- One string per step, built once; the widget draw calls change_function every frame
             -- with dt and the text pass reads the value each draw (ui_widget.lua:449-452, ui_passes.lua:742-762).
             local frames = {}
@@ -575,9 +579,31 @@ local function _add_player_header_passes(passes, players, ids, layout, ox, heade
         end
     end
 
+    -- A finished mission's difficulty and outcome take the corner above the row labels in its place.
+    if _mission_info then
+        local content_y = header_y + bar_h
+        local line_h = math_floor((header_h - bar_h) * 0.5)
+        local inset = simple and 0 or _scaled(6)
+        local text_w = label_w - inset - _scaled(4)
+        local x = ox + gap + inset
+        local outcome = _mission_info.outcome
+        local outcome_text = (outcome == "won" or outcome == "lost") and mod:localize("scoreboard_outcome_" .. outcome)
+        local difficulty_y = outcome_text and content_y or content_y + math_floor(line_h * 0.5)
+        local difficulty_size = _fit_label_font_size(host, ui_renderer, _mission_info.difficulty, "proxima_nova_bold",
+            math_max(_dim.name_font, 9), text_w, line_h)
+        passes[#passes + 1] = _txt("mission_difficulty", _mission_info.difficulty, x, difficulty_y, BASE_Z + 8,
+            text_w, line_h, "proxima_nova_bold", difficulty_size, "left", "center", C.label_sub)
+
+        if outcome_text then
+            local outcome_size = _fit_label_font_size(host, ui_renderer, outcome_text, "proxima_nova_bold",
+                math_max(_dim.name_font - 1, 9), text_w, line_h)
+            passes[#passes + 1] = _txt("mission_outcome", outcome_text, x, content_y + line_h, BASE_Z + 8,
+                text_w, line_h, "proxima_nova_bold", outcome_size, "left", "center",
+                outcome == "won" and C.history.won or C.history.lost)
+        end
     -- The local time in the empty corner above the row labels; refresh_clock keeps it current. On the
     -- Tab overlay it becomes a widget of its own, so a new second redraws one text, not the panel.
-    if _clock_text then
+    elseif _clock_text then
         local content_y = header_y + bar_h
         local content_h = header_h - bar_h
         local inset = simple and 0 or _scaled(6)
@@ -655,6 +681,8 @@ local function _combined_panel_passes(players, ids, sections, layout, ox, oy, se
     _highlight_best = not settings or settings.highlight_best ~= false
     _highlight_worst = not settings or settings.highlight_worst ~= false
     _clock_text = settings and settings.clock_text
+    _name_overrides = settings and settings.player_names
+    _mission_info = settings and settings.mission_info
 
     if C.simple then
         return _simple_panel_passes(passes, players, ids, sections, layout, ox, oy, label_w, col_w, gap, header_h,
@@ -742,14 +770,24 @@ _txt = function(vid, text, x, y, z, w, h, font, size, halign, valign, color)
     return { value_id = vid, style_id = vid, value = text, pass_type = "text", style = s }
 end
 
-local function _title_passes(x, y, w, h, value_id, title_text, font_size)
+-- Share of the title box the title keeps when a subtitle (the mission's modifiers) is shown under it.
+local TITLE_SHARE_WITH_SUBTITLE = 0.62
+
+-- subtitle: { text, font_size } drawn small under the title, or nil.
+local function _title_passes(x, y, w, h, value_id, title_text, font_size, subtitle)
     if C.simple then
         -- 1.x: the title on its own with an accent line below it.
         local margin = _scaled(90)
-        local title_pass = _txt(value_id, title_text, x, y, BASE_Z + 10, w, h,
+        local title_h = subtitle and math_floor(h * TITLE_SHARE_WITH_SUBTITLE) or h
+        local title_pass = _txt(value_id, title_text, x, y, BASE_Z + 10, w, title_h,
             "itc_novarese_bold", font_size, "center", "center", C.title)
         title_pass.style_id = "title"
-        return { title_pass, _rect(x + margin, y + h + 1, BASE_Z + 8, w - margin * 2, 2, C.title_line) }
+        local passes = { title_pass, _rect(x + margin, y + h + 1, BASE_Z + 8, w - margin * 2, 2, C.title_line) }
+        if subtitle then
+            passes[#passes + 1] = _txt("subtitle", subtitle[1], x, y + title_h, BASE_Z + 10, w, h - title_h,
+                "proxima_nova_bold", subtitle[2], "center", "center", C.label_sub)
+        end
+        return passes
     end
 
     local passes = {}
@@ -760,10 +798,17 @@ local function _title_passes(x, y, w, h, value_id, title_text, font_size)
     passes[#passes + 1] = _rect(x, y, BASE_Z + 8, w, bar_h, C.accent)
     _fade_line(passes, x + _scaled(40), y + h - bar_h - _scaled(3), BASE_Z + 8, w - _scaled(80), 1, C.accent_soft, 10)
 
-    local title_pass = _txt(value_id, title_text, x + _scaled(12), y + bar_h, BASE_Z + 10, w - _scaled(24), h - bar_h * 2,
+    local inner_h = h - bar_h * 2
+    local title_h = subtitle and math_floor(inner_h * TITLE_SHARE_WITH_SUBTITLE) or inner_h
+    local title_pass = _txt(value_id, title_text, x + _scaled(12), y + bar_h, BASE_Z + 10, w - _scaled(24), title_h,
         "itc_novarese_bold", font_size, "center", "center", C.title)
     title_pass.style_id = "title"
     table.insert(passes, 1, title_pass)
+    if subtitle then
+        passes[#passes + 1] = _txt("subtitle", subtitle[1], x + _scaled(12), y + bar_h + title_h, BASE_Z + 10,
+            w - _scaled(24), inner_h - title_h - _scaled(3), "proxima_nova_bold", subtitle[2], "center", "center",
+            C.label_sub)
+    end
 
     return passes
 end
@@ -949,9 +994,19 @@ function Render.build_widgets(host, scenegraph_id, players, sections, settings)
 
     local ids = _player_ids(players)
     local panel_x = (VIEW_W - _dim.panel_w) * 0.5
-    local title_text, title_font_size = _title_metrics(host, nil, settings)
+    local title_text, title_font_size, title_max_font_size, title_max_width = _title_metrics(host, nil, settings)
+    local modifiers = settings and settings.mission_info and settings.mission_info.modifiers
+    local subtitle
+    if modifiers and #modifiers > 0 then
+        local text = table.concat(modifiers, ", ")
+        local title_h = math_floor(_dim.title_h * TITLE_SHARE_WITH_SUBTITLE)
+        title_font_size = _fit_label_font_size(host, nil, title_text, "itc_novarese_bold", title_max_font_size,
+            title_max_width, title_h)
+        subtitle = { text, _fit_label_font_size(host, nil, (text:gsub("{#[^}]*}", "")), "proxima_nova_bold",
+            math_max(_dim.name_font - 2, 9), title_max_width, _dim.title_h - title_h) }
+    end
     local title_def = UIWidget.create_definition(_title_passes(0, 0, _dim.panel_w, _dim.title_h, "title",
-        title_text, title_font_size), scenegraph_id, nil, { _dim.panel_w, _dim.title_h })
+        title_text, title_font_size, subtitle), scenegraph_id, nil, { _dim.panel_w, _dim.title_h })
     result.columns[#result.columns + 1] = { widget = title_def, offset = { panel_x, 0, 0 } }
 
     local def = UIWidget.create_definition(_combined_panel_passes(players, ids, sections, layout, 0, 0,

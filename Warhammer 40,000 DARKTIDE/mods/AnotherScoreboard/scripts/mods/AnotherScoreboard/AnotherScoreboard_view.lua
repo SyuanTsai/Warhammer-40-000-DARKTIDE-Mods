@@ -12,6 +12,8 @@ local UIWidget = mod:original_require("scripts/managers/ui/ui_widget")
 local LoadoutRender = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_loadout_render")
 local LoadoutIcons = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_loadout_icons")
 local TalentTree = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_talent_tree")
+local BuildCopy = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_build_copy")
+local ScreenCopy = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_screen_copy")
 
 local BASE_Z = 100
 local VIEW_W = 900
@@ -22,6 +24,8 @@ local Y_KEY = Keyboard.button_index("y")
 local Q_KEY = Keyboard.button_index("q")
 local U_KEY = Keyboard.button_index("u")
 local T_KEY = Keyboard.button_index("t")
+local C_KEY = Keyboard.button_index("c")
+local N_KEY = Keyboard.button_index("n")
 local DETAIL_TOGGLES = {
     { field = "_show_all_enemy_rows", detail = "enemy", action = "hotkey_menu_special_1" },
     { field = "_show_all_dot_rows", detail = "dot", action = "group_finder_refresh_groups" },
@@ -66,6 +70,8 @@ ASView.init = function(self, settings, context)
     self._show_loadout = false
     self._loadout_player = 1
     self._loadout_tree = false
+    -- Share mode (N) lasts until the view closes, so it is never left on by accident.
+    self._share_mode = false
     self._scoreboard_fit_offset = 0
 
     ASView.super.init(self, self._definitions, settings, context)
@@ -160,9 +166,16 @@ local function _register_widgets(self, entries, prefix, index_offset)
 end
 
 ASView._build_hint = function(self, built, hint_text)
-    if not self._show_loadout and (self._context.end_view or self._context.scoreboard_history) then
-        local hint_id = self._context.scoreboard_history and "loadout_hint_open_history" or "loadout_hint_open"
-        hint_text = (hint_text and hint_text .. "  |  " or "") .. mod:localize(hint_id)
+    if self._context.end_view or self._context.scoreboard_history then
+        if not self._show_loadout then
+            local hint_id = self._context.scoreboard_history and "loadout_hint_open_history" or "loadout_hint_open"
+            hint_text = (hint_text and hint_text .. "  |  " or "") .. mod:localize(hint_id)
+        end
+        local share_hint = mod:localize(self._share_mode and "scoreboard_hint_share_off" or "scoreboard_hint_share_on")
+        if not self._show_loadout then
+            share_hint = share_hint .. "  |  " .. mod:localize("scoreboard_hint_copy_picture")
+        end
+        hint_text = (hint_text and hint_text ~= "" and hint_text .. "  |  " or "") .. share_hint
     end
     if not hint_text or hint_text == "" then
         return
@@ -201,6 +214,7 @@ ASView._build = function(self)
     players = mod.order_scoreboard_players(players)
     local end_view = context.end_view
     local title_text = mod.get_scoreboard_title_text(context.snapshot)
+    self._share_names = self._share_mode and mod.share_player_names(players) or nil
 
     if self._show_loadout then
         -- Keep every player's weapon icons loaded while the view is open, so switching players or
@@ -257,9 +271,17 @@ ASView._build = function(self)
         root_y = 50 - (end_view and settings.end_scoreboard_vertical_offset or settings.vertical_offset)
     end
     sections = mod.external_stats.filter(sections, self._external_collapsed)
+    if history or end_view then
+        render_settings.mission_info = mod.scoreboard_mission_info(context.snapshot)
+    end
+    if self._share_names then
+        render_settings.player_names = self._share_names
+        render_settings.social_icons = false
+    end
     local built = Render.build_widgets(self, "content_area", players, sections, render_settings)
 
     if not built then return end
+    self._scoreboard_panel = built.panel
 
     self._scoreboard_fit_offset = Render.view_vertical_fit_offset(built.content_height, root_y)
     self._column_widgets = _register_widgets(self, built.columns, "as_", -1)
@@ -301,6 +323,27 @@ ASView._cleanup = function(self)
     self._section_widgets = nil
     unregister_widgets(self, { self._history_hint_widget })
     self._history_hint_widget = nil
+    self._scoreboard_panel = nil
+end
+
+-- C: the title and the panel as drawn (not the hint below), in the UI's pixel space, to the clipboard.
+local COPY_MARGIN = 4
+
+ASView._copy_picture = function(self)
+    local panel = self._scoreboard_panel
+    local origin = panel and self._ui_scenegraph and self:_scenegraph_world_position("content_area")
+    if not origin then
+        return
+    end
+    local scale = self._render_scale or 1
+    local ok, copied, reason = pcall(ScreenCopy.copy, (origin[1] + panel.x - COPY_MARGIN) * scale,
+        (origin[2] - COPY_MARGIN) * scale, (panel.w + 2 * COPY_MARGIN) * scale,
+        (panel.y + panel.h + 2 * COPY_MARGIN) * scale, RESOLUTION_LOOKUP.width, RESOLUTION_LOOKUP.height)
+    if not ok then
+        mod:info("Scoreboard picture copy failed: %s", tostring(copied))
+        reason = "failed"
+    end
+    mod:notify("%s", mod:localize(ok and copied and "scoreboard_picture_copied" or "scoreboard_picture_" .. reason))
 end
 
 ASView._toggle_external_group = function(self, key, closed)
@@ -329,6 +372,13 @@ ASView.update = function(self, dt, t, input_service)
         return false, true
     end
 
+    if (scoreboard_history or end_view) and Keyboard.pressed(N_KEY) then
+        self._share_mode = not self._share_mode
+        self:_build()
+        ASView.super.update(self, dt, t, input_service)
+        return false, true
+    end
+
     if self._show_loadout then
         local rebuild = false
         if self._pending_loadout_player then
@@ -346,6 +396,12 @@ ASView.update = function(self, dt, t, input_service)
             self._pending_loadout_tree_toggle = nil
             self._loadout_tree = not self._loadout_tree
             rebuild = true
+        end
+        if Keyboard.pressed(C_KEY) then
+            local player = mod.order_scoreboard_players(self:_get_players())[self._loadout_player]
+            if player then
+                BuildCopy.copy(player.loadout_snapshot, type(player.name) == "function" and player:name() or player.name)
+            end
         end
         local scroll_axis = input_service:get("scroll_axis")
         local scroll = scroll_axis and scroll_axis[2] or 0
@@ -392,6 +448,10 @@ ASView.update = function(self, dt, t, input_service)
     if self._temporarily_hidden then
         _apply_scoreboard_position(self)
         return ASView.super.update(self, dt, t, input_service)
+    end
+
+    if (scoreboard_history or end_view) and Keyboard.pressed(C_KEY) then
+        self:_copy_picture()
     end
 
     self._external_refresh_timer = (self._external_refresh_timer or 0) - dt

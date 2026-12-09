@@ -152,6 +152,7 @@ local AGGRO_BOSS_CONFIRM_SAMPLES = 4
 local AGGRO_TAUNT_CONFIRM_SAMPLES = 2
 local AGGRO_DEATH_FALLBACK_SAMPLES = 4
 local COMBAT_ABILITY_CHARGES_FIELD = "combat_ability_num_charges"
+local RESOURCE_ABILITY_SLOTS = { "combat_ability", "grenade_ability" }
 local _coherency_sample_timer = 0
 local _aggro_sample_timer = 0
 local interaction_results = InteractionSettings.results
@@ -882,6 +883,64 @@ function mod.order_scoreboard_players(players)
     return reordered
 end
 
+local ARCHETYPE_BY_ID = {}
+for i = 1, #ARCHETYPE_CATALOG do
+    ARCHETYPE_BY_ID[ARCHETYPE_CATALOG[i].id] = ARCHETYPE_CATALOG[i]
+end
+
+-- The class of a live player (profile) or a saved one (loadout snapshot, then the class icon).
+local function _share_class_id(player)
+    if type(player.profile) == "function" then
+        local profile = player:profile()
+        local archetype = profile and profile.archetype
+        if archetype and archetype.name then
+            return archetype.name
+        end
+    end
+
+    local snapshot = player.loadout_snapshot
+    if type(snapshot) == "table" and type(snapshot.archetype) == "string" then
+        return snapshot.archetype
+    end
+
+    local icon = player.string_symbol
+    for archetype_name, archetype_icon in pairs(UISettings.archetype_font_icon) do
+        if icon and icon == archetype_icon then
+            return archetype_name
+        end
+    end
+end
+
+local function _class_display_name(archetype_id)
+    local entry = ARCHETYPE_BY_ID[archetype_id]
+    if not entry then
+        return mod:localize("share_unknown_class")
+    end
+
+    local ok, localized = pcall(Localize, entry.localization_key)
+    return ok and type(localized) == "string" and localized ~= "" and localized or entry.fallback_name
+end
+
+-- Share mode: names by position in players, with the local player's left nil (shown as usual) and
+-- every other player shown by class; a repeated class is numbered ("Zealot", "Zealot 2").
+function mod.share_player_names(players)
+    local player_manager = Managers.player
+    local local_player = player_manager and player_manager:local_player_safe(1)
+    local local_id = local_player and _account_id(local_player)
+    local names, counts = {}, {}
+
+    for i = 1, #players do
+        local player = players[i]
+        if player ~= local_player and (not local_id or _account_id(player) ~= local_id) then
+            local class_name = _class_display_name(_share_class_id(player))
+            counts[class_name] = (counts[class_name] or 0) + 1
+            names[i] = counts[class_name] > 1 and string.format("%s %d", class_name, counts[class_name]) or class_name
+        end
+    end
+
+    return names
+end
+
 local function _gameplay_time()
     local time_manager = Managers.time
 
@@ -1041,8 +1100,60 @@ local function _read_combat_ability_charges(unit)
     end
 
     local charges = GameSession.game_object_field(game_session, game_object_id, COMBAT_ABILITY_CHARGES_FIELD)
+    -- The combat_ability component's resource, in both the local unit's server data state and a
+    -- husk's hud data state (player_unit_data_component_config.lua, player_husk_hud_data_component_config.lua).
+    local resource = GameSession.game_object_field(game_session, game_object_id, "combat_ability_resource")
 
-    return type(charges) == "number" and charges or nil, game_object_id
+    return type(charges) == "number" and charges or nil, game_object_id, type(resource) == "number" and resource or nil
+end
+
+-- Abilities that cost a resource instead of charges (the Dauntless Acts of Faith: faith) never
+-- lower num_charges. Either Dauntless slot takes any Act of Faith, and both draw from the combat
+-- pool (resource_pool_override, dauntless_abilities.lua), so both slots count. The equipped
+-- abilities with a cost from that pool (the empty slot's placeholder costs 0), or nil when the
+-- combat ability uses charges.
+function mod._resource_abilities(unit)
+    local extension = unit and ScriptUnit.has_extension(unit, "ability_system")
+    local abilities = extension and extension._equipped_abilities
+    local combat = abilities and abilities.combat_ability
+    if not combat or combat.usage_cost_type ~= "resource" then
+        return nil
+    end
+
+    local result
+    for _, slot in ipairs(RESOURCE_ABILITY_SLOTS) do
+        local ability = abilities[slot]
+        local cost = ability and ability.usage_cost_type == "resource"
+            and (slot == "combat_ability" or ability.resource_pool_override == "combat_ability")
+            and ability.resource_cost_per_use
+        if type(cost) == "number" and cost > 0 then
+            result = result or {}
+            result[#result + 1] = ability
+        end
+    end
+
+    return result
+end
+
+-- A drop of the combat pool (in resource units) is a use of the cheapest equipped ability that
+-- costs at least about the drop, or of the dearest when none does, if the drop is at least half
+-- its cost. Talents only lower costs, by the same share on both slots (the auto-chastise keystone:
+-- at most 12 %, 20 % with one slot empty; dauntless_buff_templates.lua, talent_settings_dauntless.lua),
+-- and regeneration moves the pool far less between two samples.
+function mod._resource_ability_used(drop, abilities)
+    local cheapest_fit, dearest
+    for _, ability in ipairs(abilities or {}) do
+        local cost = ability.resource_cost_per_use
+        if drop <= cost * 1.1 and (not cheapest_fit or cost < cheapest_fit.resource_cost_per_use) then
+            cheapest_fit = ability
+        end
+        if not dearest or cost > dearest.resource_cost_per_use then
+            dearest = ability
+        end
+    end
+
+    local chosen = cheapest_fit or dearest
+    return chosen and drop >= chosen.resource_cost_per_use * 0.5 and chosen or nil
 end
 
 local function _sample_combat_ability_uses(players)
@@ -1054,17 +1165,26 @@ local function _sample_combat_ability_uses(players)
         local aid = _account_id(player)
         if aid then
             local unit = player.player_unit
-            local charges, game_object_id = _read_combat_ability_charges(unit)
+            local charges, game_object_id, resource = _read_combat_ability_charges(unit)
             local previous = _combat_ability_charges[aid]
 
             if charges ~= nil then
-                if previous
-                        and previous.unit == unit
-                        and previous.game_object_id == game_object_id
-                        and charges < previous.charges then
+                local same = previous and previous.unit == unit and previous.game_object_id == game_object_id
+                local used = same and charges < previous.charges
+                local resource_ability
+                if same and not used and resource and previous.resource and resource < previous.resource then
+                    local precision = NetworkConstants and NetworkConstants.ability_resource_precision or 1000000
+                    resource_ability = mod._resource_ability_used((previous.resource - resource) / precision,
+                        mod._resource_abilities(unit))
+                    used = resource_ability ~= nil
+                end
+                if used then
                     _Stats.record("combat_ability_uses", aid, 1)
                     _runtime_stat_revision = _runtime_stat_revision + 1
-                    mod._forced_assist.on_ability_used(player, aid, _gameplay_time())
+                    -- Of the Acts of Faith, only the prayer opens Blessings of the Saint's revive window.
+                    if not resource_ability or resource_ability.name == "dauntless_prayer" then
+                        mod._forced_assist.on_ability_used(player, aid, _gameplay_time())
+                    end
                 end
 
                 if not previous then
@@ -1074,6 +1194,7 @@ local function _sample_combat_ability_uses(players)
                 previous.unit = unit
                 previous.game_object_id = game_object_id
                 previous.charges = charges
+                previous.resource = resource
             else
                 _combat_ability_charges[aid] = nil
             end
@@ -2505,6 +2626,50 @@ local function _try_restore_current_active_run()
     return _try_restore_active_run(_mission_metadata)
 end
 
+-- The mission fields a history file keeps, from the mission being played or just ended.
+local function _history_mission()
+    local game_mode = Managers.state and Managers.state.game_mode
+
+    return {
+        mission_name = _mission_metadata.mission_name,
+        map_id = _mission_metadata.mission_name,
+        category = _mission_metadata.category,
+        circumstance_name = _mission_metadata.circumstance_name,
+        challenge = _mission_metadata.challenge,
+        resistance = _mission_metadata.resistance,
+        outcome = _mission_metadata.outcome,
+        havoc_rank = _history_havoc_rank() or _mission_metadata.havoc_rank,
+        havoc_data = _mission_metadata.havoc_data,
+        is_expedition = _mission_metadata.is_expedition,
+        game_mode_name = game_mode and game_mode:game_mode_name() or _mission_metadata.game_mode_name,
+    }
+end
+
+-- Difficulty text, outcome ("won", "lost" or nil) and modifier lines of a saved scoreboard, or of the
+-- mission that just ended when snapshot is nil (end screen); nil without a known mission.
+function mod.scoreboard_mission_info(snapshot)
+    if not _History then
+        return nil
+    end
+
+    local mission = snapshot and snapshot.mission
+    if not snapshot and (_mission_metadata.mission_name or _mission_metadata.map_id) then
+        mission = _history_mission()
+    end
+
+    local difficulty = type(mission) == "table" and _History.game_type_display(mission)
+        or snapshot and (snapshot.game_type_display or snapshot.difficulty_display)
+    if not difficulty then
+        return nil
+    end
+
+    return {
+        difficulty = difficulty,
+        outcome = snapshot and _History.entry_outcome(snapshot) or type(mission) == "table" and mission.outcome or nil,
+        modifiers = _History.mission_conditions_display(snapshot or { mission = mission }),
+    }
+end
+
 function mod.get_scoreboard_title_text(snapshot)
     local title = mod:localize("loc_another_scoreboard_view_display_name") or "Scoreboard"
     if not _History then
@@ -2579,24 +2744,9 @@ local function _save_history_snapshot(players)
         return
     end
 
-    local mission = {
-        mission_name = _mission_metadata.mission_name,
-        map_id = _mission_metadata.mission_name,
-        category = _mission_metadata.category,
-        circumstance_name = _mission_metadata.circumstance_name,
-        challenge = _mission_metadata.challenge,
-        resistance = _mission_metadata.resistance,
-        outcome = _mission_metadata.outcome,
-        havoc_rank = _history_havoc_rank() or _mission_metadata.havoc_rank,
-        havoc_data = _mission_metadata.havoc_data,
-        is_expedition = _mission_metadata.is_expedition,
-    }
-    local game_mode = Managers.state and Managers.state.game_mode
-    mission.game_mode_name = game_mode and game_mode:game_mode_name() or _mission_metadata.game_mode_name
-
     local saved = _History.save({
         duration = mod.get_scoreboard_duration(),
-        mission = mission,
+        mission = _history_mission(),
         players = players,
         sections = sections,
     })
@@ -2976,6 +3126,11 @@ function(func, self, result, interactor_unit, ...)
                 if interaction_type == "revive" or interaction_type == "rescue"
                         or interaction_type == "remove_net" or interaction_type == "pull_up" then
                     mod._forced_assist.on_interaction_success(self._unit)
+                end
+                -- The game's "saved" assists (knocked down, netted, ledge), which a Dauntless
+                -- passive passes on to nearby allies.
+                if interaction_type == "revive" or interaction_type == "remove_net" or interaction_type == "pull_up" then
+                    mod._forced_assist.on_save_done(aid, _gameplay_time())
                 end
 
                 if interaction_type == "revive" or interaction_type == "rescue" then

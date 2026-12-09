@@ -90,6 +90,8 @@ local DOT_PROFILES = {
     toxin_variant_2 = "dot_toxin_damage",
     toxin_variant_3 = "dot_toxin_damage",
     horde_mode_self_propagating_toxin = "dot_toxin_damage",
+    -- Dauntless holy fire (the `holy` debuff, weapon_buff_templates.lua), reported as a buff tick.
+    dauntless_holy_damage = "dot_holy_damage",
 }
 
 local DOT_DETAIL_STATS = {
@@ -97,6 +99,7 @@ local DOT_DETAIL_STATS = {
     dot_soulblaze_damage = true,
     dot_burning_damage = true,
     dot_toxin_damage = true,
+    dot_holy_damage = true,
 }
 
 local OTHER_DAMAGE_BY_ATTACK_TYPE = {
@@ -118,8 +121,20 @@ local UNTYPED_EXPLOSION_PROFILES = {
     poxwalker_explosion_close = true,
 }
 
+-- Weapon hits the game reports without a melee attack type: the 2h maul special's shockwave
+-- (its weapon_shout actions set no attack_type, maul_2h_p1_m1.lua) and the sword and shield's
+-- perfect-block counter, dealt as a buff hit (weapon_traits_bespoke_combatsword_shield_p1).
+local MELEE_PROFILES = {
+    maul_2h_p1_m1_special_shout = true,
+    dauntless_holy_stun = true,
+}
+
 local function _reported_attack_type(damage_profile, attack_type)
-    if attack_type == nil and damage_profile and UNTYPED_EXPLOSION_PROFILES[damage_profile.name] then
+    local profile_name = damage_profile and damage_profile.name
+    if profile_name and MELEE_PROFILES[profile_name] then
+        return "melee"
+    end
+    if attack_type == nil and profile_name and UNTYPED_EXPLOSION_PROFILES[profile_name] then
         return "explosion"
     end
 
@@ -371,6 +386,7 @@ local STAT_DEFS = {
     { id = "dot_soulblaze_damage", label = "row_dot_soulblaze_damage", cat = "combat",       dir = "asc",  accum = "add", parent = "dot_damage", style = "sub" },
     { id = "dot_burning_damage",   label = "row_dot_burning_damage",   cat = "combat",       dir = "asc",  accum = "add", parent = "dot_damage", style = "sub" },
     { id = "dot_toxin_damage",     label = "row_dot_toxin_damage",     cat = "combat",       dir = "asc",  accum = "add", parent = "dot_damage", style = "sub" },
+    { id = "dot_holy_damage",      label = "row_dot_holy_damage",      cat = "combat",       dir = "asc",  accum = "add", parent = "dot_damage", style = "sub" },
     { id = "companion_damage",     label = "row_companion_damage",     cat = "combat",       dir = "asc",  accum = "add", parent = "damage_details", hidden = true, style = "sub" },
     { id = "damage_to_bosses",     label = "row_damage_to_bosses",     cat = "combat",       dir = "asc",  accum = "add", parent = "damage_details", style = "sub" },
 

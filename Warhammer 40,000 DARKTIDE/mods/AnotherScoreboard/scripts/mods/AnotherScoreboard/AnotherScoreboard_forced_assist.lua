@@ -1,5 +1,6 @@
 -- Observes revives and rescues that no player interaction performs: the Skitarii medicae
--- servo skull (bt_inject_syringe) and the Veteran shout talent (shout_ability). Both set
+-- servo skull (bt_inject_syringe), the Veteran shout talent (shout_ability), the Dauntless
+-- Prayer of Healing and the Dauntless passive that saves nearby allies after a save. All set
 -- assisted_state_input.force_assist on the server; clients only see their consequences.
 -- Attributed assists are passed to the recorder set by the main module.
 local pairs = pairs
@@ -13,6 +14,19 @@ local HELP_STATES = {
 }
 local SKULL_EFFECT = "companion_servo_skull_heal_effect"
 local VETERAN_REVIVE_TALENT = "veteran_combat_ability_revive_nearby_allies"
+-- Dauntless prayer with Prayer of Healing: allies within 12.5 m (a near half circle in front)
+-- knocked down at most 2 s before the prayer get force_assist when it starts
+-- (action_dauntless_prayer.lua, dauntless_buff_templates.lua _dauntless_prayer_healing_try_revive,
+-- talent_settings_dauntless.lua prayer.radius and prayer_healing.revive_window).
+local PRAYER_REVIVE_TALENT = "dauntless_ability_prayer_healing"
+local PRAYER_RADIUS = 12.5
+local PRAYER_REVIVE_WINDOW = 2
+local PRAYER_REVIVE_SLACK = 0.5
+-- Dauntless passive: completing a save (revive, net, ledge) gives force_assist to every other
+-- knocked down, ledge hanging or netted ally within 10 m (dauntless_buff_templates.lua,
+-- dauntless_passive_assist_nearby_players_on_assist_player; assist.lua on_player_assist_done).
+local PASSIVE_SAVE_TALENT = "dauntless_passive_assist_nearby_players_on_assist_player"
+local PASSIVE_SAVE_RADIUS = 10
 
 -- Timing from source: skull effect start -> 1 s delay -> 1.5 s forced assist.
 local SKULL_MATCH_RADIUS = 4
@@ -30,6 +44,7 @@ local Observer = {}
 local _episodes = {}      -- target account id -> current help-state episode
 local _skull_claims = {}  -- target account id -> { owner_aid, owner_name, t }
 local _ability_uses = {}  -- account id -> last combat ability use time
+local _save_uses = {}     -- account id -> last time that player completed a save interaction
 local _recorder
 local _pending = {}       -- target account id -> finished episode awaiting a decision
 local _players = {}
@@ -74,6 +89,7 @@ function Observer.reset()
     table.clear(_pending)
     table.clear(_skull_claims)
     table.clear(_ability_uses)
+    table.clear(_save_uses)
 end
 
 function Observer.set_players(players)
@@ -88,6 +104,13 @@ end
 function Observer.on_ability_used(_, aid, t)
     if aid and t then
         _ability_uses[aid] = t
+    end
+end
+
+-- A player completed a revive, net removal or ledge pull-up (the game's "saved" assists).
+function Observer.on_save_done(aid, t)
+    if aid and t then
+        _save_uses[aid] = t
     end
 end
 
@@ -127,21 +150,26 @@ function Observer.on_effect_started(template_name, unit)
     end
 end
 
-local function _veteran_for(episode, t)
-    local best_aid, best_gap
+-- A force_assist starts the assist at once: its progress starts right after the trigger, or,
+-- when the start was not sampled, the episode ends within SHOUT_BEFORE_COMPLETION of it.
+local function _in_trigger_window(episode, t, used_t)
     local progress_t = episode.progress_start_t
-    for aid, used_t in pairs(_ability_uses) do
-        local in_window
-        if progress_t then
-            in_window = used_t >= progress_t - SHOUT_BEFORE_PROGRESS and used_t <= progress_t + SHOUT_AFTER_PROGRESS
-        else
-            in_window = used_t >= t - SHOUT_BEFORE_COMPLETION and used_t <= t
-        end
-        if in_window then
+    if progress_t then
+        return used_t >= progress_t - SHOUT_BEFORE_PROGRESS and used_t <= progress_t + SHOUT_AFTER_PROGRESS
+    end
+    return used_t >= t - SHOUT_BEFORE_COMPLETION and used_t <= t
+end
+
+-- uses: account id -> trigger time; accepts(player, used_t) -> whether this player's trigger
+-- could have assisted the episode. The trigger closest to the episode's progress start wins.
+local function _helper_for(episode, t, uses, accepts)
+    local best_aid, best_gap
+    local reference_t = episode.progress_start_t or t
+    for aid, used_t in pairs(uses) do
+        if _in_trigger_window(episode, t, used_t) then
             local player = episode.players[aid]
-            if player and _has_talent(player, VETERAN_REVIVE_TALENT)
-                    and _distance(player.player_unit, episode.unit) <= SHOUT_RADIUS then
-                local gap = math.abs((progress_t or t) - used_t)
+            if player and accepts(player, used_t) then
+                local gap = math.abs(reference_t - used_t)
                 if not best_gap or gap < best_gap then
                     best_aid, best_gap = aid, gap
                 end
@@ -149,6 +177,25 @@ local function _veteran_for(episode, t)
         end
     end
     return best_aid
+end
+
+local function _ability_helper_for(episode, t)
+    return _helper_for(episode, t, _ability_uses, function(player, used_t)
+        local distance = _distance(player.player_unit, episode.unit)
+        if _has_talent(player, VETERAN_REVIVE_TALENT) and distance <= SHOUT_RADIUS then
+            return true
+        end
+        return _has_talent(player, PRAYER_REVIVE_TALENT) and distance <= PRAYER_RADIUS
+            and episode.start_t ~= nil
+            and episode.start_t >= used_t - PRAYER_REVIVE_WINDOW - PRAYER_REVIVE_SLACK
+    end)
+end
+
+local function _save_helper_for(episode, t, aid)
+    return _helper_for(episode, t, _save_uses, function(player)
+        return _account_id(player) ~= aid and _has_talent(player, PASSIVE_SAVE_TALENT)
+            and _distance(player.player_unit, episode.unit) <= PASSIVE_SAVE_RADIUS
+    end)
 end
 
 local function _finish_episode(aid, episode, new_state, t)
@@ -170,7 +217,10 @@ local function _finish_episode(aid, episode, new_state, t)
     if claim and t - claim.t <= SKULL_MATCH_WINDOW then
         helper_aid = claim.owner_aid
     elseif episode.state == "knocked_down" then
-        helper_aid = _veteran_for(episode, t)
+        helper_aid = _ability_helper_for(episode, t)
+    end
+    if not helper_aid and episode.state ~= "hogtied" then
+        helper_aid = _save_helper_for(episode, t, aid)
     end
 
     if not helper_aid then
@@ -205,7 +255,7 @@ function Observer.sample(unit, player, state_name, unit_data_extension, known_ai
         end
 
         if not episode or episode.state ~= state_name then
-            episode = { unit = unit, state = state_name, players = {} }
+            episode = { unit = unit, state = state_name, players = {}, start_t = t }
             _episodes[aid] = episode
         end
 
