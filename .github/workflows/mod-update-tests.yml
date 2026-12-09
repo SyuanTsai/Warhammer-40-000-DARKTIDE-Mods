@@ -20,6 +20,33 @@ permissions:
   contents: read
 
 jobs:
+  temp-syp832-pester:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [e920833fae26d15a163413b9bd4d42b48bf42126, SYP-832-classify-errmsg]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pester classify_skill tests
+        shell: pwsh
+        run: |
+          git config --global user.name ci; git config --global user.email ci@example.invalid
+          (Get-Module -ListAvailable Pester | Sort-Object Version -Descending | Select-Object -First 1).Version
+          $r = Invoke-Pester -Path scripts/localization_lint/tests/classify_skill.Tests.ps1 -PassThru -Output Detailed
+          "passed=$($r.PassedCount) failed=$($r.FailedCount)"
+          if ($r.FailedCount -gt 0) { exit 1 }
+
   temp-syp832-classify:
     if: false
     runs-on: ubuntu-latest
@@ -77,7 +104,7 @@ jobs:
           head -c 6000 "$RUNNER_TEMP/cls.json"; echo
 
   temp-syp832-luac:
-    if: github.event_name == 'workflow_dispatch'
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
