@@ -163,7 +163,8 @@ jobs:
     timeout-minutes: 180
     env:
       SKILL_BRANCH: SYP-743-markers-m1m2
-      SKILL_SHA: 3ff1be9da4ee2e9f1be7a387405359b21c245f4b
+      SKILL_SHA: d99ec5a62d60e503d376fd956eb9c026874ba03a
+      REGENERATE_FIXTURES: 'false'
     defaults:
       run:
         shell: pwsh
@@ -218,6 +219,7 @@ jobs:
           sparse-checkout: ${{ steps.game_source_pin.outputs.paths }}
           sparse-checkout-cone-mode: false
       - name: Regenerate execution fixtures
+        if: env.REGENERATE_FIXTURES == 'true'
         working-directory: .skill
         run: |
           pwsh -NoProfile -File tests/runtime/LuaLocalizationExecution.LuaJIT.ps1 -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -RegenerateFixtures *>&1 | Tee-Object (Join-Path $env:OUT 'regenerate.log') | Select-Object -Last 40
@@ -238,7 +240,7 @@ jobs:
         run: |
           pwsh -NoProfile -File tests/runtime/LuaLocalizationExecution.LuaJIT.ps1 -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -SelfTest *>&1 | Tee-Object (Join-Path $env:OUT 'selftest.log') | Select-Object -Last 20
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Full Skill Pester suite with regenerated fixtures
+      - name: Full Skill Pester suite on the checked-out fixtures
         continue-on-error: true
         timeout-minutes: 120
         working-directory: .skill
