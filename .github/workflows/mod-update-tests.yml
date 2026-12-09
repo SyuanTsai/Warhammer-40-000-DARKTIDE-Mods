@@ -143,7 +143,7 @@ jobs:
     timeout-minutes: 180
     env:
       SKILL_BRANCH: SYP-743-loadout-scanner
-      SKILL_SHA: 2dd8773e2531443c8aa5fc3dea6e98e19cab7f5a
+      SKILL_SHA: f515c00ea83a495380c318812a7a54590e1fe239
     defaults:
       run:
         shell: pwsh
