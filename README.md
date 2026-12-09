@@ -263,10 +263,10 @@
 
 ### [Quick Look Card](https://www.nexusmods.com/warhammer40kdarktide/mods/142)
     快速資訊卡 可以快速取得武器的五維
-- MOD 網站最後更新日期：Last updated 03 November 2026, 11:05AM
-- MOD 版本：1.8.7
-- MOD 檔案名稱：QuickLookCard 142 1.8.7 2026-11-03T03-05Z GAN5MAvjc
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 07 December 2026, 08:08PM
+- MOD 版本：1.8.8
+- MOD 檔案名稱：QuickLookCard 142 1.8.8 2026-12-07T12-08Z NBtE5B1he
+- 手動維護最後下載日期：2026-12-10
 
 ### [Markers Improved All-in-One](https://www.nexusmods.com/warhammer40kdarktide/mods/447)
     標記一體化 整合包
