@@ -1,0 +1,41 @@
+name: SYP-743 compile-only syntax check (temporary, branch only)
+
+on:
+  push:
+    branches: [SYP-743-syntax-check]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install LuaJIT
+        uses: ./.github/actions/setup-luajit
+        with:
+          config-path: config/test-environment.json
+      - name: Compile only (luajit -b, no execution)
+        run: |
+          set -euo pipefail
+          export LUA_PATH="$(dirname "$(command -v luajit)")/?.lua;;"
+          luajit -v
+          fail=0
+          check() {
+            sha="$1"; dir="$2"
+            git fetch -q origin "$sha" || true
+            echo "== $sha $dir"
+            git ls-tree -r --name-only "$sha" -- "$dir" | grep '\.lua$' | while IFS= read -r f; do
+              git show "$sha:$f" > /tmp/src.lua
+              if luajit -b -t raw /tmp/src.lua /tmp/out.bc; then echo "OK $f"; else echo "FAIL $f"; echo x >> /tmp/failed; fi
+            done
+          }
+          check c7a0ef23c62684389a55680c97048b2080f636c3 "Warhammer 40,000 DARKTIDE/mods/markers_aio"
+          check 0e660162235fcdb483753aeb64d84a05a8ecece0 "Warhammer 40,000 DARKTIDE/mods/LoadoutMonitor"
+          check df5f72277f53f552a0476670ae0803c8cea2f5b9 "Warhammer 40,000 DARKTIDE/mods/NumericUI"
+          if [ -f /tmp/failed ]; then echo "failures: $(wc -l < /tmp/failed)"; exit 1; fi
+          echo "all compiled"
