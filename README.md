@@ -364,10 +364,10 @@
 ### [Inspect from Party Finder](https://www.nexusmods.com/warhammer40kdarktide/mods/455)
     組隊大廳查看玩家天賦裝備
     
-- MOD 網站最後更新日期：Last updated 07 December 2025, 01:29PM
-- MOD 版本：1.0.4
-- MOD 檔案名稱：Inspect from Party FinderInspect-455-1-0-4-1765085399
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 08 December 2026, 02:12PM
+- MOD 版本：1.0.6
+- MOD 檔案名稱：Inspect from Party Finder 455 1.0.6 2026-12-08T06-12Z RZfXOZ2M6
+- 手動維護最後下載日期：2026-12-09
 
 ### [Player Outlines](https://www.nexusmods.com/warhammer40kdarktide/mods/39)
     顯示玩家框，讓你知道隊友的位置在哪。
