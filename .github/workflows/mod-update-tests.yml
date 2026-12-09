@@ -109,6 +109,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $manifest = Get-ChildItem (Join-Path $pesterRoot 'modules/Pester') -Filter Pester.psd1 -Recurse | Select-Object -First 1
           "PESTER_MANIFEST=$($manifest.FullName)" >> $env:GITHUB_ENV
+      - name: DMF reserved MOD names against the pinned DMF sources
+        if: always()
+        working-directory: .skill
+        run: |
+          pwsh -NoProfile -File tests/Invoke-DmfReservedNames.ps1 -PesterManifestPath $env:PESTER_MANIFEST -DmfRoot (Join-Path $env:GITHUB_WORKSPACE 'mods/Warhammer 40,000 DARKTIDE/mods/dmf') -ResultPath (Join-Path $env:OUT 'dmf-reserved.xml') *>&1 | Tee-Object (Join-Path $env:OUT 'dmf-reserved.log') | Select-Object -Last 30
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Markers runtime rules
         if: always()
         working-directory: .skill
