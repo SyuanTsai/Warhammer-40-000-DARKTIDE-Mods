@@ -142,26 +142,6 @@ jobs:
         run: |
           pwsh -NoProfile -File tests/Invoke-MarkersRuntime.ps1 -PesterManifestPath $env:PESTER_MANIFEST -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -GameSourceRoot (Join-Path $env:GITHUB_WORKSPACE '.game-source') -ResultPath (Join-Path $env:OUT 'markers-runtime.xml') *>&1 | Tee-Object (Join-Path $env:OUT 'markers-runtime.log') | Select-Object -Last 60
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: TEMP Markers OLD execution location diagnostic
-        if: always()
-        working-directory: .skill
-        run: |
-          $coverage = 'skills/auto-update-darktide-mod/scripts/LocalizationCoverage.psm1'
-          $text = [IO.File]::ReadAllText($coverage)
-          $a = '            throw "execution_unit_without_static_location:$key"'
-          $b = '            Write-Host ("DIAG287 key=$key blocked=$($unit.blockedReason) group=$($null -ne $group) cp=$($unit.containerPath) unitKey=$($unit.key) occ=$($unit.occurrence) binding=" + ($unit[''generatedBinding''] | ConvertTo-Json -Compress))' + "`n" + $a
-          $c = '{ throw "execution_unit_without_static_location:$key" }'
-          $d = '{ Write-Host "DIAG371 key=$key gs=$gameSourceMode gw=$($generatedWrites.Contains($key)) units=$(@($Document.units | Where-Object { (Get-ExecutionRowKey ([string]$_.containerPath) ([string]$_.key)) -ceq $key }).Count)"; throw "execution_unit_without_static_location:$key" }'
-          if (-not $text.Contains($a) -or -not $text.Contains($c)) { throw 'diagnostic patch target missing' }
-          [IO.File]::WriteAllText($coverage, $text.Replace($a, $b).Replace($c, $d))
-          $mod = 'Warhammer 40,000 DARKTIDE/mods/markers_aio'
-          $runRoot = Join-Path $env:GITHUB_WORKSPACE 'mods/runs/diag'
-          $staging = Join-Path $runRoot 'staging/localization-workset-input/markers_aio'
-          New-Item -ItemType Directory -Force -Path (Split-Path $staging), (Join-Path $runRoot 'review-artifacts') | Out-Null
-          Copy-Item -Recurse -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "mods/$mod") -Destination $staging
-          $base = (git -C (Join-Path $env:GITHUB_WORKSPACE 'mods') rev-parse HEAD).Trim()
-          $result = & ./skills/auto-update-darktide-mod/scripts/New-LocalizationWorkset.ps1 -RepositoryRoot (Join-Path $env:GITHUB_WORKSPACE 'mods') -BaseOid $base -ModRelativePath $mod -StagingModPath $staging -OutputPath (Join-Path $runRoot 'review-artifacts/localization-workset.json') -LuaJitPath $env:LUAJIT_EXE -LuaJitReceiptPath $env:LUAJIT_RECEIPT -GameSourceRoot (Join-Path $env:GITHUB_WORKSPACE '.game-source') -PassThru *>&1 | Out-String
-          $result -split "`n" | Where-Object { $_ -match 'DIAG|execution_' } | Select-Object -First 40
       - name: Loadout Phase A RuntimeWorkset (shared driver regression)
         if: always()
         working-directory: .skill
