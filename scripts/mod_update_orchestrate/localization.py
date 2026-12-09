@@ -288,6 +288,18 @@ class Localization:
             "-ModRelativePath", self.mod_path, "-StagingModPath", self.stage,
             "-OutputPath", self.workset, "-SourceId", self.source_id, "-TranslationMode", "update",
         )
+        # TEMPORARY (SYP-743 integration check): canonical unit-list digests. Revert before main.
+        try:
+            _units = read_json(self.workset).get("units") or []
+            _rows = sorted((str(u.get("unitId")), hashlib.sha256(json.dumps(u, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest(),
+                            json.dumps([u.get("unitId"), u.get("changeType"), u.get("action"), u.get("blockedReason")], ensure_ascii=False)) for u in _units)
+            _ids = hashlib.sha256("\n".join(r[2] for r in _rows).encode("utf-8")).hexdigest()
+            _full = hashlib.sha256("\n".join(r[1] for r in _rows).encode("utf-8")).hexdigest()
+            _log(f"SYP743-UNITS count={len(_rows)} ids={_ids} full={_full}")
+            for _row in _rows:
+                _log(f"SYP743-UNIT {_row[1][:16]} {_row[2]}")
+        except Exception as error:  # noqa: BLE001
+            _log(f"SYP743-UNITS unavailable {error!r}")
         if is_blocked_workset_result(result):
             raise LocalizationBlocked(classify_workset_result(result))
         if not is_ready_workset_result(result):
@@ -376,6 +388,7 @@ class Localization:
             workset_snapshot, workset_sha256, workset_path, checked,
         )
         merged_bytes = merged.read_bytes()
+        _log(f"SYP743-MERGED {hashlib.sha256(merged_bytes).hexdigest()}")  # TEMPORARY (SYP-743)
         self.localized_source_lint_keys = localized_source_lint_keys
         return merged_bytes, unquoted_keys
 
