@@ -201,13 +201,13 @@
 - MOD 檔案名稱：Tree_Helper-369-1-0-0-1727816343
 - 手動維護最後下載日期：2025-02-09
 
-### [Scan Helper](https://www.nexusmods.com/warhammer40kdarktide/mods/657)
+### [Scan Minigame Helper](https://www.nexusmods.com/warhammer40kdarktide/mods/657)
     掃描助手
     [Old Scan Helper](https://www.nexusmods.com/warhammer40kdarktide/mods/352)
-- MOD 網站最後更新日期：Last updated 23 July 2026, 6:00PM
-- MOD 版本：1
-- MOD 檔案名稱：ScanHelper 657 1 2026-07-23T18-00Z 4SVrcSAmj.zip
-- 手動維護最後下載日期：2026-08-25
+- MOD 網站最後更新日期：Last updated 08 December 2026, 06:41PM
+- MOD 版本：2.0.0
+- MOD 檔案名稱：Scan Minigame Helper 657 2.0.0 2026-12-08T10-41Z pRus3Rleb
+- 手動維護最後下載日期：2026-12-09
 
 ### [Show Crit Chance](https://www.nexusmods.com/warhammer40kdarktide/mods/279)
     顯示爆擊率 - 顯示當前爆擊率
