@@ -71,6 +71,47 @@ return {
 						type = "checkbox",
 						default_value = true,
 					},
+					{
+						setting_id = "blitz_charges_text",
+						type = "checkbox",
+						default_value = true,
+					},
+					{
+						setting_id = "blitz_hud_icon",
+						type = "checkbox",
+						default_value = false,
+					},
+					{
+						-- no alpha: the percent after the ammo count is coloured with RGB-only text markup
+						setting_id = "peril_color_settings",
+						type = "group",
+						sub_widgets = {
+							{
+								setting_id = "peril_color_low",
+								type = "color",
+								default_value = { 255, 169, 191, 153 }, -- ARGB, terminal_text_body
+								has_alpha = false,
+							},
+							{
+								setting_id = "peril_color_moderate",
+								type = "color",
+								default_value = { 255, 251, 195, 86 }, -- ARGB, ui_hud_warp_charge_low
+								has_alpha = false,
+							},
+							{
+								setting_id = "peril_color_high",
+								type = "color",
+								default_value = { 255, 245, 121, 21 }, -- ARGB, ui_hud_warp_charge_medium
+								has_alpha = false,
+							},
+							{
+								setting_id = "peril_color_critical",
+								type = "color",
+								default_value = { 255, 246, 69, 69 }, -- ARGB, ui_hud_warp_charge_high
+								has_alpha = false,
+							},
+						},
+					},
 				},
 			},
 			{
@@ -269,6 +310,11 @@ return {
 						},
 					},
 					{
+						setting_id = "show_ability_active_timer",
+						type = "checkbox",
+						default_value = true,
+					},
+					{
 						setting_id = "disable_ability_background_progress",
 						type = "checkbox",
 						default_value = true,
@@ -303,6 +349,11 @@ return {
 						},
 					},
 					{
+						setting_id = "show_blitz_active_timer",
+						type = "checkbox",
+						default_value = false,
+					},
+					{
 						setting_id = "disable_blitz_background_progress",
 						type = "checkbox",
 						default_value = false,
@@ -324,7 +375,7 @@ return {
 						setting_id = "blitz_cooldown_x_offset",
 						type = "numeric",
 						default_value = -80,
-						range = { -500, 500 },
+						range = { -2000, 2000 },
 						step_size_value = 1,
 						change = function(new_value)
 							mod:set("blitz_cooldown_x_offset", new_value)
@@ -337,7 +388,7 @@ return {
 						setting_id = "blitz_cooldown_y_offset",
 						type = "numeric",
 						default_value = 0,
-						range = { -500, 500 },
+						range = { -2000, 2000 },
 						step_size_value = 1,
 						change = function(new_value)
 							mod:set("blitz_cooldown_y_offset", new_value)
@@ -345,6 +396,100 @@ return {
 						get = function()
 							return mod:get("blitz_cooldown_y_offset") or 0
 						end,
+					},
+					{
+						setting_id = "blitz_active_text_color",
+						type = "color",
+						default_value = { 255, 246, 69, 69 }, -- ARGB, the game's HUD text colour
+						has_alpha = true,
+					},
+					{
+						setting_id = "blitz_cooldown_text_color",
+						type = "color",
+						default_value = { 255, 216, 237, 190 }, -- ARGB, the game's HUD text colour
+						has_alpha = true,
+					},
+				},
+			},
+			{
+				setting_id = "stimm_items",
+				type = "group",
+				sub_widgets = {
+					{
+						setting_id = "stimm_cooldown_format",
+						type = "dropdown",
+						default_value = "none",
+						options = {
+							{ text = "timer", value = "time" },
+							{ text = "percent", value = "percent" },
+							{ text = "none", value = "none" },
+						},
+					},
+					{
+						setting_id = "show_stimm_active_timer",
+						type = "checkbox",
+						default_value = false,
+					},
+					{
+						setting_id = "disable_stimm_background_progress",
+						type = "checkbox",
+						default_value = false,
+					},
+					{
+						setting_id = "stimm_cooldown_font_size",
+						type = "numeric",
+						default_value = 30,
+						range = { 20, 50 },
+						step_size_value = 1,
+					},
+					{
+						setting_id = "stimm_cooldown_x_offset",
+						type = "numeric",
+						default_value = -80,
+						range = { -2000, 2000 },
+						step_size_value = 1,
+					},
+					{
+						setting_id = "stimm_cooldown_y_offset",
+						type = "numeric",
+						default_value = 0,
+						range = { -2000, 2000 },
+						step_size_value = 1,
+					},
+					{
+						setting_id = "stimm_active_text_color",
+						type = "color",
+						default_value = { 255, 216, 237, 190 }, -- ARGB, the game's HUD text colour
+						has_alpha = true,
+					},
+					{
+						setting_id = "stimm_cooldown_text_color",
+						type = "color",
+						default_value = { 255, 216, 237, 190 }, -- ARGB, the game's HUD text colour
+						has_alpha = true,
+					},
+					{
+						setting_id = "stimm_icon_state_colors",
+						type = "checkbox",
+						default_value = false,
+					},
+					{
+						setting_id = "stimm_ready_icon_color",
+						type = "color",
+						default_value = { 255, 169, 191, 153 }, -- ARGB, the game's icon colour
+						has_alpha = false,
+					},
+					{
+						setting_id = "stimm_active_icon_color",
+						type = "color",
+						default_value = { 255, 226, 216, 0 },
+						has_alpha = false,
+					},
+					{
+						setting_id = "stimm_cooldown_icon_color",
+						type = "color",
+						default_value = { 255, 246, 69, 69 },
+						has_alpha = false,
 					},
 				},
 			},
@@ -404,6 +549,55 @@ return {
 						setting_id = "show_medical_crate_radius",
 						type = "checkbox",
 						default_value = true,
+					},
+					{
+						setting_id = "show_ammo_pickup_notifications",
+						type = "dropdown",
+						default_value = "off",
+						options = {
+							{ text = "ammo_pickup_notifications_all", value = "all" },
+							{ text = "ammo_pickup_notifications_teammates", value = "teammates" },
+							{ text = "ammo_pickup_notifications_off", value = "off" },
+						},
+					},
+				},
+			},
+			{
+				setting_id = "improved_deployables_items",
+				type = "group",
+				sub_widgets = {
+					{
+						setting_id = "highlight_improved_deployables",
+						type = "checkbox",
+						default_value = true,
+					},
+					{
+						setting_id = "improved_deployables_annotation",
+						type = "checkbox",
+						default_value = true,
+					},
+					{
+						setting_id = "improved_deployables_recolor",
+						type = "checkbox",
+						default_value = true,
+					},
+					{
+						setting_id = "improved_deployables_team_panels",
+						type = "checkbox",
+						default_value = true,
+					},
+					{
+						-- no alpha: the icon's alpha stays the game's
+						setting_id = "improved_ammo_crate_color",
+						type = "color",
+						default_value = { 255, 144, 238, 144 }, -- ARGB, light_green
+						has_alpha = false,
+					},
+					{
+						setting_id = "improved_medical_crate_color",
+						type = "color",
+						default_value = { 255, 144, 238, 144 }, -- ARGB, light_green
+						has_alpha = false,
 					},
 				},
 			},
