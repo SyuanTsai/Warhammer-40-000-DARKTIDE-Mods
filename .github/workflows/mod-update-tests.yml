@@ -20,8 +20,42 @@ permissions:
   contents: read
 
 jobs:
-  temp-syp832-inspect:
+  temp-syp832-luac:
     if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install LuaJIT
+        uses: ./.github/actions/setup-luajit
+        with:
+          config-path: config/test-environment.json
+      - name: Compile-only syntax check (luajit -b, no execution)
+        run: |
+          set -euo pipefail
+          git fetch -q origin 6151df55be9400901022048648cb7f0acd976352 b6b07735d4977bff78fc08710dd860687b35882c
+          check() {
+            sha="$1"; dir="$2"; out="$RUNNER_TEMP/src-$sha"
+            mkdir -p "$out"
+            git archive "$sha" -- "Warhammer 40,000 DARKTIDE/mods/$dir" | tar -x -C "$out"
+            echo "== PR head $sha mods/$dir"
+            while IFS= read -r -d '' f; do
+              luajit -b "$f" /dev/null
+              echo "OK $(sha256sum "$f" | cut -c1-12) ${f#$out/}"
+            done < <(find "$out" -name '*.lua' -print0 | sort -z)
+          }
+          luajit -v
+          check 6151df55be9400901022048648cb7f0acd976352 debuff_indicator
+          check b6b07735d4977bff78fc08710dd860687b35882c who_are_you
+
+  temp-syp832-inspect:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
