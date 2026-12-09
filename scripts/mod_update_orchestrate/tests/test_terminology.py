@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from scripts.test_env import resolve_luajit
 from scripts.localization_lint import LocalizationSyntaxError
 from scripts.mod_update_orchestrate.localization import LocalizationError
 from scripts.mod_update_orchestrate.main import main
@@ -51,6 +52,13 @@ def pull(body, head=PREVIOUS):
 
 def marker(head=PREVIOUS):
     return f"<!-- mod-update-orchestrate:pr nexus_id=417 file_id=9786 verified_head={head} route=update -->"
+
+
+requires_luajit = unittest.skipIf(
+    resolve_luajit() is None and os.environ.get("DARKTIDE_ALLOW_NO_LUAJIT") == "1"
+    and os.environ.get("GITHUB_ACTIONS") != "true",
+    "已明確允許缺少 LuaJIT（DARKTIDE_ALLOW_NO_LUAJIT=1）",
+)
 
 
 class TerminologyBridgeTests(unittest.TestCase):
@@ -326,6 +334,7 @@ class TerminologyBridgeTests(unittest.TestCase):
 
     # Scenario: A standalone approved request has noncanonical JSON bytes and its external file changes mid-run.
     # Purpose: Publish the original bytes and the exact receipted localization using both canonical boundaries.
+    @requires_luajit
     def test_InterT10_formal_term_only_freezes_request_and_publishes_receipted_bytes(self):
         self.save_request()
         self.request_on_generate = b"an unrelated replacement"
@@ -334,6 +343,7 @@ class TerminologyBridgeTests(unittest.TestCase):
 
     # Scenario: Frozen NEW and Receipt output use uniform CRLF while the Git OLD blob uses uniform LF.
     # Purpose: Verify exact raw evidence and authorize only the line ending conversion on real staged bytes.
+    @requires_luajit
     def test_InterT15_uniform_crlf_receipt_publishes_real_lf_blob(self):
         self.use_real_index()
         self.staged_new = NEW.replace(b"\n", b"\r\n")
@@ -351,6 +361,7 @@ class TerminologyBridgeTests(unittest.TestCase):
 
     # Scenario: An ordinary decision and a terminology request target the same update.
     # Purpose: Preserve both independent attestations, frozen approval fields, and manual publication.
+    @requires_luajit
     def test_InterT20_joint_publication_keeps_both_records(self):
         self.document["units"].append(self.ai)
         self.staged_new = NEW.replace(b"\n", b"\r\n")
@@ -508,6 +519,7 @@ class TerminologyBridgeTests(unittest.TestCase):
 
     # Scenario: The repo formatter converts CRLF to LF and also replaces one character.
     # Purpose: Reject byte changes even when both newline sequences are uniform.
+    @requires_luajit
     def test_InterT64_repository_formatting_cannot_change_a_character(self):
         self.staged_new = NEW.replace(b"\n", b"\r\n")
         self.document["new"]["sha256"] = sha(self.staged_new)
@@ -528,6 +540,7 @@ class TerminologyBridgeTests(unittest.TestCase):
 
     # Scenario: The actual staged blob has CRLF even though the repository formatter selected LF.
     # Purpose: Reject a stage mismatch without normalizing the blob or publishing the mismatched digest.
+    @requires_luajit
     def test_InterT67_git_index_digest_mismatch_stops_before_publication(self):
         self.use_real_index()
         self.corrupt_index = True
@@ -562,6 +575,7 @@ class TerminologyBridgeTests(unittest.TestCase):
 
     # Scenario: Both phases pass but lint fails or the prior PR head no longer matches the remote lease.
     # Purpose: Keep proof out of the commit and PR until the existing publication gates pass.
+    @requires_luajit
     def test_InterT80_lint_and_prior_head_still_gate_publication(self):
         self.save_request()
         self.lint.side_effect = LocalizationSyntaxError("invalid Lua")
@@ -578,6 +592,7 @@ class TerminologyBridgeTests(unittest.TestCase):
 
     # Scenario: The exact request and the ordinary review produce over 32 KiB of combined commit trailers.
     # Purpose: Keep the joint commit within Windows argument limits by sending full evidence through stdin.
+    @requires_luajit
     def test_InterT90_large_joint_record_uses_commit_stdin(self):
         self.document["units"].append(self.ai)
         self.approved_translation = "X" * 8192

@@ -7,6 +7,7 @@ from scripts.mod_update_watch.nexus import GAME_DOMAIN
 from scripts.mod_update_watch.registry import README_MOD, README_REMOVED, TAIPEI, _readme_entries, parse_uploaded
 
 from .base import digest
+from .tree import TreeError
 
 README_FIELDS = {
     "MOD 網站最後更新日期": "nexus_last_updated",
@@ -28,6 +29,49 @@ OFFICIAL_SOURCE = SOURCE_TYPE + "Nexus 正式主檔（Main file ID {file_id}，M
 OFFICIAL_TYPE = re.compile(OFFICIAL_SOURCE.format(
     file_id=r"[1-9][0-9]*", uploaded=r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z"))
 SECTION = re.compile(r"^# (?P<name>.+?)\s*$")
+
+
+def removed_entry(readme_text, nexus_id):
+    """Return the unique removed heading, without changing registry membership."""
+    removed = False
+    entries = []
+    for line in readme_text.splitlines():
+        if README_REMOVED.match(line):
+            removed = True
+        if (match := README_MOD.match(line)) and int(match[2]) == nexus_id:
+            entries.append((removed, match[1]))
+    if len(entries) != 1 or not entries[0][0]:
+        raise TreeError("BLOCKED：README 已有相同 Nexus ID（C1：須為唯一移除區條目）")
+    return entries[0][1]
+
+
+def validate_removed_readme(before, after, nexus_id):
+    """Only the four target value lines may differ, including their original EOL."""
+    old = before.decode("utf-8-sig").splitlines(keepends=True)
+    new = after.decode("utf-8-sig").splitlines(keepends=True)
+    removed_entry("".join(old), nexus_id)
+    active, allowed, seen = False, set(), set()
+    for index, line in enumerate(old):
+        if line.startswith("#"):
+            match = README_MOD.match(line.rstrip("\r\n"))
+            active = bool(match and int(match[2]) == nexus_id)
+        if active and (field := re.match(r"^- ([^：]+)：", line)) and field[1] in README_FIELDS:
+            if field[1] in seen:
+                raise TreeError("BLOCKED：README 已有相同 Nexus ID（C7：更新欄位重複）")
+            seen.add(field[1])
+            allowed.add(index)
+    valid = (before.startswith(b"\xef\xbb\xbf") == after.startswith(b"\xef\xbb\xbf")
+             and len(old) == len(new) and seen == README_FIELDS.keys())
+    if valid:
+        for index, (left, right) in enumerate(zip(old, new)):
+            if index in allowed:
+                prefix = left[:left.index("：") + 1]
+                valid &= (right.startswith(prefix) and left[len(left.rstrip("\r\n")):] ==
+                          right[len(right.rstrip("\r\n")):])
+            else:
+                valid &= left == right
+    if not valid:
+        raise TreeError("BLOCKED：README 已有相同 Nexus ID（C7：README 僅可更新原位四欄）")
 
 
 def _utc(moment):
@@ -232,6 +276,12 @@ def update_readme(path, nexus_id, values):
     raw = path.read_bytes()
     lines = raw.decode("utf-8-sig").splitlines(keepends=True)
     readme_values = _readme_values(values)
+    in_removed = False
+    try:
+        removed_entry(raw.decode("utf-8-sig"), nexus_id)
+        in_removed = True
+    except TreeError:
+        pass
 
     found = 0
     active = False
@@ -241,7 +291,7 @@ def update_readme(path, nexus_id, values):
     for index, line in enumerate(lines):
         bare = line.rstrip("\r\n")
         if line.startswith("#"):
-            if README_REMOVED.match(bare):
+            if README_REMOVED.match(bare) and not in_removed:
                 break
             match = README_MOD.match(bare)
             active = bool(match and int(match[2]) == nexus_id)
@@ -260,5 +310,6 @@ def update_readme(path, nexus_id, values):
             source_lines[index] = bare
     if found != 1 or seen != README_FIELDS.keys():
         raise ValueError("README 須有唯一的 MOD 條目及四個更新欄位")
-    _sync_readme_sources(lines, source_lines, insert_at, values)
+    if not in_removed:
+        _sync_readme_sources(lines, source_lines, insert_at, values)
     _write_readme(path, raw, lines)
