@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from threading import Lock
 
 from scripts import test_env
@@ -273,6 +273,15 @@ class Localization:
         staged.parent.mkdir(parents=True)
         self.artifacts.mkdir()
         staged.write_bytes(new_files[self.relative])
+        # Stage the other Lua files of the localization directory as read-only
+        # inputs: the Skill binds them as io_dofile side loads, and the sidecar
+        # absence check then inspects the real NEW directory. Only the
+        # localization file is ever written back.
+        directory = PurePosixPath(self.relative).parent
+        for path, data in new_files.items():
+            member = PurePosixPath(path)
+            if path != self.relative and member.parent == directory and member.suffix.casefold() == ".lua":
+                (self.stage / member).write_bytes(data)
         (self.artifacts / "new.lua").write_bytes(new_files[self.relative])
         result = self.powershell(
             "New-LocalizationWorkset", "-RepositoryRoot", self.root, "-BaseOid", self.base_oid,
