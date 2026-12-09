@@ -20,8 +20,64 @@ permissions:
   contents: read
 
 jobs:
-  temp-syp832-luac:
+  temp-syp832-classify:
     if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PR_BASE: 856c4f7901ae30b94b1425eade30989d4165fdc5
+      PR_HEAD: aa38a03de76171cf98901ca254aabdc1eb2942e6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch PR head
+        run: git fetch -q origin "$PR_HEAD"
+      - name: Install LuaJIT
+        uses: ./.github/actions/setup-luajit
+        with:
+          config-path: config/test-environment.json
+      - name: Precheck
+        id: precheck
+        env:
+          REQUEST_PATH: ${{ runner.temp }}/req.json
+        run: |
+          python3 -m scripts.localization_lint --diff "$PR_BASE" "$PR_HEAD" --skill-request-out "$REQUEST_PATH" || true
+          cat "$REQUEST_PATH" | head -c 4000; echo
+      - name: Read Skill pin
+        id: skill_pin
+        run: python3 scripts/skill_pin.py >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.skill_pin.outputs.repository }}
+          ref: ${{ steps.skill_pin.outputs.sha }}
+          path: .skill
+          persist-credentials: false
+      - name: Classify with real error message (runner-only patch of the error line)
+        env:
+          REQUEST_PATH: ${{ runner.temp }}/req.json
+          SKILL_ROOT: ${{ github.workspace }}/.skill
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/localization_lint/classify_skill.ps1"); s = p.read_text(encoding="utf-8")
+          old = '[Console]::Error.WriteLine("Skill classification failed for {0}: {1}" -f $modPath, $_.Exception.Message)'
+          new = '[Console]::Error.WriteLine(("Skill classification failed for {0}: {1}" -f $modPath, $_.Exception.Message)); [Console]::Error.WriteLine($_.ScriptStackTrace); [Console]::Error.WriteLine(($_ | Out-String))'
+          assert s.count(old) == 1; p.write_text(s.replace(old, new), encoding="utf-8")
+          PY
+          luajit_commit="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["luajit"]["commit"])' "$AI_TEST_ENV_ROOT/install-receipt.json")"
+          luajit_path="$AI_TEST_ENV_ROOT/luajit/$luajit_commit/luajit"
+          set +e
+          pwsh -NoProfile -NonInteractive -File scripts/localization_lint/classify_skill.ps1             -RequestPath "$REQUEST_PATH" -PrBase "$PR_BASE" -PrHead "$PR_HEAD"             -SkillRoot "$SKILL_ROOT" -LuaJitPath "$luajit_path"             -LuaJitReceiptPath "$AI_TEST_ENV_ROOT/install-receipt.json" > "$RUNNER_TEMP/cls.json"
+          echo "exit=$?"
+          head -c 6000 "$RUNNER_TEMP/cls.json"; echo
+
+  temp-syp832-luac:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
