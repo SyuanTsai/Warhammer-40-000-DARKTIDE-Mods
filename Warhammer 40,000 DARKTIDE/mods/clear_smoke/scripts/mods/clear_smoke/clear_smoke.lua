@@ -8,6 +8,8 @@
 
 local mod = get_mod("clear_smoke")
 
+local NetworkLookup = require("scripts/network_lookup/network_lookup")
+
 local TalentSettings = require("scripts/settings/talent/talent_settings")
 local holy_grenade_settings = TalentSettings.dauntless.abilities.holy_grenade
 
@@ -38,6 +40,55 @@ local function get_current_time()
     return Managers.time:time("main")
 end
 
+
+-- =========================================================
+-- NETWORK FOG IDENTIFICATION
+-- =========================================================
+
+local FOG_TYPE_BY_TEMPLATE = {
+    ["smoke_grenade_smoke_fog"] = "smoke",
+    ["holy_grenade_smoke_fog"] = "holy",
+}
+
+
+local function get_fog_grenade_type(extension)
+    -- First: local template identification.
+    local template_name = extension._smoke_fog_template_name
+
+    if template_name then
+        local grenade_type = FOG_TYPE_BY_TEMPLATE[template_name]
+
+        if grenade_type then
+            return grenade_type
+        end
+    end
+
+    -- Fallback: network husk identification.
+    local session = extension._game_session
+    local object_id = extension._game_object_id
+
+    if session and object_id then
+        local name_id = GameSession.game_object_field(
+            session,
+            object_id,
+            "unit_name_id"
+        )
+
+        local unit_name = name_id
+            and NetworkLookup.smoke_fog_unit[name_id]
+
+        if type(unit_name) == "string" then
+            if string.find(unit_name, "holy_grenade", 1, true) then
+                return "holy"
+
+            elseif string.find(unit_name, "smoke_grenade", 1, true) then
+                return "smoke"
+            end
+        end
+    end
+
+    return nil
+end
 
 -- =========================================================
 -- GRENADE TALENT
@@ -329,19 +380,17 @@ mod:hook("SmokeFogSystem", "update", function(func, self, context, dt, t, ...)
         local remaining_duration = extension:remaining_duration(t)
         local remaining_effect_duration = remaining_duration - SMOKE_EFFECT_DURATION
 
-        -- Identify the grenade that created this fog.
-        local fog_template_name = extension._smoke_fog_template_name
+        -- Identify grenade type, including network husks.
+        local grenade_type = get_fog_grenade_type(extension)
 
-        local remove_smoke = false
+        -- Select independent smoke removal setting.
+        local remove_setting = grenade_type == "holy"
+            and "holy_remove_smoke"
+            or "remove_smoke"
 
-        if fog_template_name == SMOKE_FOG_TEMPLATE then
-            remove_smoke = mod:get("remove_smoke")
+        local remove_smoke = mod:get(remove_setting)
 
-        elseif fog_template_name == HOLY_FOG_TEMPLATE then
-            remove_smoke = mod:get("holy_remove_smoke")
-        end
-
-        -- Independently control smoke particles.
+        -- Particle control.
         if not remove_smoke then
             if remaining_effect_duration <= 0 and not stopped_particles_map[unit] then
                 Unit.flow_event(unit, "lua_stop_spawning_particles")
@@ -349,7 +398,6 @@ mod:hook("SmokeFogSystem", "update", function(func, self, context, dt, t, ...)
             elseif remaining_effect_duration > 0 and stopped_particles_map[unit] then
                 Unit.flow_event(unit, "lua_start_spawning_particles")
             end
-
         else
             Unit.flow_event(unit, "lua_stop_spawning_particles")
         end
