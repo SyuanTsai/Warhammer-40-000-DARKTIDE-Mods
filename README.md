@@ -392,10 +392,10 @@
 
 ### [Guarantee Ability Activation](https://www.nexusmods.com/warhammer40kdarktide/mods/336)
     防止取消大絕
-- MOD 網站最後更新日期：Last updated 09 December 2026, 01:00AM
-- MOD 版本：1.5.0
-- MOD 檔案名稱：Guarantee Ability Activation 336 1.5.0 2026-12-08T17-00Z cwrBAwdfJ
-- 手動維護最後下載日期：2026-12-09
+- MOD 網站最後更新日期：Last updated 11 December 2026, 01:54AM
+- MOD 版本：1.5.1
+- MOD 檔案名稱：Guarantee Ability Activation 336 1.5.1 2026-12-10T17-54Z JvbS2vRlF
+- 手動維護最後下載日期：2026-12-11
 
 ### [Custom HUD](https://www.nexusmods.com/warhammer40kdarktide/mods/10)
     客製化UI
