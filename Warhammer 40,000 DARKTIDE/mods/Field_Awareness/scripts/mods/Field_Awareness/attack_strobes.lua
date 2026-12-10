@@ -39,7 +39,7 @@ end
 function Strobes.new(mod)
     local self = {remaining={}, lookups=setmetatable({}, {__mode='k'}),reported={}}
     local function report(key,message)
-        if self.reported[key] or not mod or type(mod.info)~='function' then return end
+        if self.reported[key] or not mod or type(mod.info)~='function' or mod:get("performance_diagnostics_enabled")~=true then return end
         self.reported[key]=true
         pcall(mod.info,mod,"[FA-STROBE] "..message)
     end

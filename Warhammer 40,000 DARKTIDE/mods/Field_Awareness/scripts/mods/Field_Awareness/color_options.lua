@@ -72,7 +72,7 @@ function M.decorate(mod,UIWidget)
      end
     end
    end
-   if mod.info then mod:info("Color menu: bound %s templates",tostring(count)) end
+   if mod.info and mod:get("performance_diagnostics_enabled")==true then mod:info("Color menu: bound %s templates",tostring(count)) end
    return result
   end)
  end
@@ -82,7 +82,7 @@ function M.decorate(mod,UIWidget)
   if not widget or not id or id=="section_colors" or widget.fa_color_compact then return widget,alignment end
   widget.fa_color_compact=true
   applied=applied+1
-  if applied<=3 and mod.info then
+  if applied<=3 and mod.info and mod:get("performance_diagnostics_enabled")==true then
    mod:info("Color menu: decorating %s (category=%s)",tostring(id),tostring(config.category))
   end
   -- DMF returns the shared blueprint size for alignment. Copy it before

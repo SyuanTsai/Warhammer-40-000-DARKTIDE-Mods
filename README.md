@@ -846,10 +846,10 @@
 
 ### [Field_Awareness](https://www.nexusmods.com/warhammer40kdarktide/mods/1359)
     顯示特定怪物的輪廓與攻擊區域(可視範圍內)
-- MOD 網站最後更新日期：Last updated 23 October 2026, 11:55PM
-- MOD 版本：1.7.0
-- MOD 檔案名稱：Field Awareness V1.7.0 Enemies Outlined And More 1359 1.7.0 2026-10-23T15-55Z QHh61HP98
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 11 December 2026, 12:31AM
+- MOD 版本：1.7.3
+- MOD 檔案名稱：Field Awareness v1.7.3 - Enemies Outlined and More 1359 1.7.3 2026-12-10T16-31Z QHh61HNZO
+- 手動維護最後下載日期：2026-12-11
 
 ### [Uptime 2 - Buff Data and Scoreboard](https://www.nexusmods.com/warhammer40kdarktide/mods/898)
     觀察天賦的運作狀況
