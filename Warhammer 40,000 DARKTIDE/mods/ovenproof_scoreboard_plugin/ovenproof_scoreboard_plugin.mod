@@ -12,7 +12,7 @@ return {
 	require = {
 		"scoreboard"
 	},
-	version = "1.14.3",
+	version = "1.15.1",
 
 	packages = {},
 }
