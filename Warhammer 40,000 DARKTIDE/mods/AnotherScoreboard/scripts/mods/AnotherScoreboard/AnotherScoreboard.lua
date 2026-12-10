@@ -592,6 +592,12 @@ local function _refresh_settings()
     _settings.boss_popup_y      = mod:get("boss_popup_y_offset") or -310
     _settings.boss_popup_bg_opacity = mod:get("boss_popup_bg_opacity") or 0
     _settings.show_live_scoreboard = mod:get("show_live_scoreboard") ~= false
+    _settings.enable_squad_loadouts = mod:get("enable_squad_loadouts") ~= false
+    _settings.enable_talent_tree = mod:get("enable_talent_tree") ~= false
+    _settings.enable_copy_build = mod:get("enable_copy_build") ~= false
+    _settings.enable_social_icons = mod:get("enable_social_icons") ~= false
+    _settings.enable_share_mode = mod:get("enable_share_mode") ~= false
+    _settings.enable_copy_picture = mod:get("enable_copy_picture") ~= false
     _refresh_live_archetype(_local_archetype_name())
     _settings.live_scoreboard_scale = (mod:get("live_scoreboard_scale") or 100) * 0.01
     _settings.live_scoreboard_x = mod:get("live_scoreboard_x_offset") or 0
@@ -1473,7 +1479,7 @@ function mod.get_history()
 end
 
 function mod.open_player_social(account_id)
-    if mod._social then
+    if _settings.enable_social_icons and mod._social then
         return mod._social.request(account_id)
     end
 
@@ -2133,6 +2139,12 @@ function mod.prepare_scoreboard_view_packages(players)
         return
     end
 
+    -- Only Squad Loadouts draws from the weapon frame and talent packages.
+    if not _settings.enable_squad_loadouts then
+        view_settings.package = { "packages/ui/views/options_view/options_view" }
+        return
+    end
+
     local archetypes = players and #players > 0 and {} or nil
     for i = 1, archetypes and #players or 0 do
         local snapshot = players[i].loadout_snapshot
@@ -2179,7 +2191,8 @@ local function _history_players()
                 account_id = aid,
                 name = player:name(),
                 archetype_icon = archetype_name and UISettings.archetype_font_icon[archetype_name],
-                loadout_snapshot = mod._loadout and mod._loadout.capture(profile),
+                loadout_snapshot = _settings.enable_squad_loadouts and mod._loadout
+                    and mod._loadout.capture(profile) or nil,
                 social_account_id = mod._social and mod._social.account_id_for_player(player) or nil,
                 rainbow_name = mod.has_rainbow_name(player) or nil,
             }
@@ -2221,7 +2234,7 @@ local function _player_snapshot(player)
         archetype_icon = archetype_name and UISettings.archetype_font_icon[archetype_name],
         slot = type(player.slot) == "function" and player:slot() or nil,
         is_human = player:is_human_controlled(),
-        loadout_snapshot = mod._loadout and mod._loadout.capture(profile),
+        loadout_snapshot = _settings.enable_squad_loadouts and mod._loadout and mod._loadout.capture(profile) or nil,
         social_account_id = mod._social and mod._social.account_id_for_player(player) or nil,
         rainbow_name = mod.has_rainbow_name(player) or nil,
     }
@@ -3152,8 +3165,9 @@ end)
 -- Forced assists (servo skull, Veteran shout) have no player interaction; see AnotherScoreboard_forced_assist.
 -- Dedicated/remote server: the skull's effect arrives as an RPC.
 mod:hook_safe("FxSystem", "rpc_start_template_effect",
-function(self, channel_id, buffer_index, template_id, optional_unit_id)
-    local template_name = template_id and NetworkLookup.effect_templates[template_id]
+function(self, channel_id, effect_template_handler_lookup_id, buffer_index, template_id, optional_unit_id)
+    -- rawget: a NetworkLookup table dumps itself to the log and raises an error on an unknown key.
+    local template_name = template_id and rawget(NetworkLookup.effect_templates, template_id)
     if template_name ~= "companion_servo_skull_heal_effect" then return end
     local unit_spawner = Managers.state and Managers.state.unit_spawner
     mod._forced_assist.on_effect_started(template_name, unit_spawner and optional_unit_id and unit_spawner:unit(optional_unit_id))
@@ -3599,6 +3613,8 @@ local SCOREBOARD_APPEARANCE_SETTINGS = {
     scoreboard_theme = true, scoreboard_text_scale = true, local_player_first = true,
     alternating_row_shading = true, highlight_best = true, highlight_worst = true, exact_damage_numbers = true,
     show_local_clock = true, local_clock_format = true, local_clock_seconds = true,
+    enable_squad_loadouts = true, enable_talent_tree = true, enable_copy_build = true,
+    enable_social_icons = true, enable_share_mode = true, enable_copy_picture = true,
 }
 local BOSS_POPUP_PREVIEW_SETTINGS = {
     scoreboard_theme = true, boss_popup_scale = true, boss_popup_duration = true, boss_popup_x_offset = true,

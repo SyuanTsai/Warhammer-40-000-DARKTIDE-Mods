@@ -257,13 +257,16 @@ function LoadoutRender.build(host, scenegraph_id, players, selected_player, show
     text(loc("readonly"), 25, 40, 520, 22, 11, text_dim)
 
     -- View switch: segmented control, toggled with T or by clicking.
-    local modes = { { key = "equipment", active = not show_tree }, { key = "tree", active = show_tree } }
+    local modes = settings.enable_talent_tree
+        and { { key = "equipment", active = not show_tree }, { key = "tree", active = show_tree } } or {}
     local seg_w, seg_h = 190, 30
     local seg_x = W - 24 - seg_w * 2
     local seg_y = 15
-    keycap(seg_x - 34, seg_y + 4, "T")
-    rect(seg_x, seg_y, seg_w * 2, seg_h, opaque(C.panel), 102)
-    outline(seg_x, seg_y, seg_w * 2, seg_h, border, 104)
+    if settings.enable_talent_tree then
+        keycap(seg_x - 34, seg_y + 4, "T")
+        rect(seg_x, seg_y, seg_w * 2, seg_h, opaque(C.panel), 102)
+        outline(seg_x, seg_y, seg_w * 2, seg_h, border, 104)
+    end
     for i, entry in ipairs(modes) do
         local x = seg_x + (i - 1) * seg_w
         local hotspot_id = "loadout_mode_" .. i
