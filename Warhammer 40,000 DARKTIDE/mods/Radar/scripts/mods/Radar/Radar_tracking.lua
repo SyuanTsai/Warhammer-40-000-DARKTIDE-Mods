@@ -14,7 +14,8 @@
 -- `_kind_enabled`, the range predicates and distance helpers, and most of the radar `mod`
 -- API. Relies on the registries from `Radar_enemy_definitions.lua`, the runtime helpers,
 -- and at call time on the feature modules installed after it (players, pickups, mission
--- objectives, expeditions and events), whose scans and resets it drives.
+-- objectives, expeditions, events, Pox Gas, liquid areas, hazard patches, hazard zones,
+-- electric floors and improved deployables), whose scans and resets it drives.
 -- module: Radar_tracking
 -- author: LucLeto
 return function(env)
@@ -418,12 +419,14 @@ return function(env)
     -- Marker kind enablement and range
     -- ----------------------------------------------------------------------------
 
-    --- Returns whether a kind follows the boss marker range setting (monstrosities, captains, Karnak twins).
+    --- Returns whether a kind follows the boss marker range setting.
+    -- Monstrosities, captains, Karnak twins and Rodin Karnak do.
     -- treturn: bool
     function _is_boss_marker_kind(kind)
         return kind == "enemy_monstrosity"
             or kind == "enemy_captain"
             or kind == "enemy_karnak_twin"
+            or kind == "enemy_rodin_karnak"
     end
 
     --- Returns whether a kind is shown at any distance and on any floor.
@@ -1203,13 +1206,11 @@ return function(env)
         return true
     end
 
-    --- Returns whether a player has tagged a target, as a smart tag target or through its tag attribution.
+    --- Returns whether a player has tagged a target, read from the tagging player its scan recorded.
+    -- A deployed crate found through the smart tag system is no tag in itself; its scan records
+    -- the tagging player like any other.
     -- treturn: bool
-    local function _target_has_explicit_tag(source, meta)
-        if source == "smart_tag_system" then
-            return true
-        end
-
+    local function _target_has_explicit_tag(meta)
         return meta ~= nil and meta.marked_by_player_slot ~= nil
     end
 
@@ -1287,13 +1288,13 @@ return function(env)
     --- Applies the "only tagged enemies" and "only tagged items" options to a target.
     -- Ability-outlined enemies pass the enemy filter too.
     -- treturn: bool
-    local function _passes_tag_visibility_filter(kind, source, meta, only_tagged_enemies, only_tagged_items)
+    local function _passes_tag_visibility_filter(kind, meta, only_tagged_enemies, only_tagged_items)
         if only_tagged_enemies and _is_enemy_kind(kind) then
-            return _target_has_explicit_tag(source, meta) or _target_has_ability_outline_mark(meta)
+            return _target_has_explicit_tag(meta) or _target_has_ability_outline_mark(meta)
         end
 
         if only_tagged_items and _is_item_kind(kind) then
-            return _target_has_explicit_tag(source, meta)
+            return _target_has_explicit_tag(meta)
         end
 
         return true
@@ -1360,6 +1361,7 @@ return function(env)
         "draw_layout",
         "draw_frame",
         "draw_geometry",
+        "draw_hazards",
         "draw_markers",
         "draw_marker_project",
         "draw_marker_visual",
@@ -1374,6 +1376,7 @@ return function(env)
         "draw_geometry_selected",
         "draw_geometry_in_shape",
         "draw_geometry_triangles",
+        "draw_hazard_triangles",
     }
     --- Timings the HUD adds up over several stretches of one draw and records once per draw.
     -- The radar frame is drawn before and after the map geometry, and each marker step runs
@@ -1381,6 +1384,7 @@ return function(env)
     local PROFILE_ACCUMULATED_NAMES = {
         "draw_frame",
         "draw_geometry",
+        "draw_hazards",
         "draw_marker_project",
         "draw_marker_visual",
         "draw_marker_brackets",
@@ -1796,7 +1800,7 @@ return function(env)
             _profile_value_text(metrics.scan_tracked)
         ))
         mod:info(string_format(
-            "[Radar] profile draw | draws/s=%.1f total_ms=%s gate_ms=%s setup_ms=%s cache_ms=%s cache_refreshes/s=%.2f layout_ms=%s frame_ms=%s geometry_ms=%s markers_ms=%s overlays_ms=%s highlights_ms=%s finish_ms=%s drawn=%s geometry_selected=%s geometry_in_shape=%s geometry_triangles=%s",
+            "[Radar] profile draw | draws/s=%.1f total_ms=%s gate_ms=%s setup_ms=%s cache_ms=%s cache_refreshes/s=%.2f layout_ms=%s frame_ms=%s geometry_ms=%s markers_ms=%s overlays_ms=%s highlights_ms=%s finish_ms=%s drawn=%s geometry_selected=%s geometry_in_shape=%s geometry_triangles=%s hazards_ms=%s hazard_triangles=%s",
             metrics.draw_total.count / window_s,
             _profile_timing_text(metrics.draw_total, 1),
             _profile_timing_text(metrics.draw_gate, 1),
@@ -1813,7 +1817,9 @@ return function(env)
             _profile_value_text(metrics.draw_markers_drawn),
             _profile_value_text(metrics.draw_geometry_selected),
             _profile_value_text(metrics.draw_geometry_in_shape),
-            _profile_value_text(metrics.draw_geometry_triangles)
+            _profile_value_text(metrics.draw_geometry_triangles),
+            _profile_timing_text(metrics.draw_hazards, 1),
+            _profile_value_text(metrics.draw_hazard_triangles)
         ))
 
         local drawn = metrics.draw_markers_drawn.total
@@ -2074,10 +2080,12 @@ return function(env)
     -- a Cyber Mastiff pins or the mastiff pinning it. An enemy whose category shows threat
     -- awareness also takes its `threat_state` from the last threat pass. The unclustered list is
     -- kept for highlights; Tech-Remnants are then clustered, the list sorted and cut to the marker
-    -- limit. Last, each target left gets the share of its opacity its category's elevation fade
+    -- limit. Each target left then gets the share of its opacity its category's elevation fade
     -- keeps, `elevation_alpha`, nil for all of it, and an enemy the threat pass has not seen yet
     -- reads its threat state at once, so a new enemy shows its frame right away and one the marker
-    -- limit cuts is never read. Without a usable Radar player the list is empty.
+    -- limit cuts is never read. Last, the targets left are handed to
+    -- `_sync_hazard_barrel_outlines`, so a barrel's blast outline is drawn only while its marker
+    -- is among them. Without a usable Radar player the list is empty.
     -- treturn: tab radar targets
     local function _collect_radar_targets()
         local radar_player = _radar_player()
@@ -2255,7 +2263,9 @@ return function(env)
         -- faces, except a teammate who is dead, waiting for rescue or captured, and a Cyber Mastiff
         -- pinning an enemy and the enemy it pins; every other target, reusing a pooled table, has
         -- its heading cleared. Likewise an enemy whose category shows threat awareness takes the
-        -- threat state the last pass read for it, if any, and every other target none.
+        -- threat state the last pass read for it, if any, and every other target none, and a
+        -- barrel takes the end of its running fuse, which makes its marker flash. `tag_exempt`
+        -- says whether a tag keeps the target at the edge and highlighted behind walls.
         -- param: unit unit handle, or the point id
         -- tab: data tracked entry
         local function append_target(unit, data)
@@ -2263,7 +2273,7 @@ return function(env)
             local kind = data and data.kind
             local source = data and data.source
             local meta = data and data.meta
-            local explicitly_tagged_target = _target_has_explicit_tag(source, meta)
+            local explicitly_tagged_target = _target_has_explicit_tag(meta)
             local ability_marked_enemy = show_ability_marked_enemies
                 and _is_enemy_kind(kind)
                 and _target_has_ability_outline_mark(meta)
@@ -2286,7 +2296,7 @@ return function(env)
                 return
             end
 
-            if not _passes_tag_visibility_filter(kind, source, meta, only_tagged_enemies, only_tagged_items) then
+            if not _passes_tag_visibility_filter(kind, meta, only_tagged_enemies, only_tagged_items) then
                 return
             end
 
@@ -2310,22 +2320,27 @@ return function(env)
             local infinite_range = _cached_infinite_radar_range(kind)
             local ignore_range = infinite_range or _cached_ignore_radar_range(kind)
 
-            if explicitly_tagged_target or ability_marked_enemy then
+            if ability_marked_enemy then
                 ignore_range = true
             end
 
             -- A mastiff on its target stays on the radar however far away, so the enemy it pins,
-            -- often one an attack order tagged and so kept at the edge, never shows the marker it
+            -- often kept at the edge by its attack order's tag or outline, never shows the marker it
             -- cleared for the mastiff without the mastiff drawn over it.
             if companion_action_active and kind == "player_companion_dog" then
                 ignore_range = true
             end
 
-            if only_tagged_enemies and _is_enemy_kind(kind) and explicitly_tagged_target then
-                ignore_range = true
-            end
+            -- A tag keeps its target at the radar's edge, and highlighted behind walls, only while
+            -- the "Tagged ... only" filter of its kind is on. A player's mark on a kind no such
+            -- filter covers, such as an Expedition point of interest, keeps it at the edge always.
+            local tag_exempt = explicitly_tagged_target
+                and ((only_tagged_enemies and _is_enemy_kind(kind)) or (only_tagged_items and _is_item_kind(kind)))
+                or false
 
-            if only_tagged_items and _is_item_kind(kind) and explicitly_tagged_target then
+            if tag_exempt then
+                ignore_range = true
+            elseif explicitly_tagged_target and not _is_enemy_kind(kind) and not _is_item_kind(kind) then
                 ignore_range = true
             end
 
@@ -2434,12 +2449,15 @@ return function(env)
             target.vertical_delta = vertical_delta
             target.vertical_state = vertical_state
             target.ignore_radar_range = ignore_range
+            target.tag_exempt = tag_exempt
             target.render_layer = render_layer
             target.selection_priority = selection_priority
             target.disabled_by_mastiff = disabled_by_mastiff
             target.heading_x = heading_x
             target.heading_y = heading_y
             target.threat_state = threat_state
+            target.hazard_fuse_end_t = (kind == "hazard_explosive_barrel" or kind == "hazard_fire_barrel")
+                and _hazard_barrel_fuse_end_t(unit) or nil
 
             targets[target_count] = target
         end
@@ -2508,6 +2526,8 @@ return function(env)
                 target.threat_state = threat_state
             end
         end
+
+        _sync_hazard_barrel_outlines(targets, was_capped and max_markers or target_total)
 
         mod._last_radar_unclustered_marker_count = unclustered_total
         mod._last_radar_candidate_marker_count = target_total
@@ -2838,7 +2858,13 @@ return function(env)
             _scan_player_tag_points()
             _scan_respawn_rewind_markers()
             _scan_safe_route_markers()
+            _scan_saints_grudge_shrines()
+            _scan_pox_gas()
+            _scan_hazard_patches()
         end
+
+        _scan_hazard_zones(droppable_scan_due)
+        _scan_electric_floors()
 
         if profile_mark then
             profile_mark = _profile_phase("droppable", profile_mark)
@@ -2847,6 +2873,7 @@ return function(env)
         _prune_units(droppable_scan_due)
 
         mod._radar_targets = _collect_radar_targets()
+        _scan_improved_deployables(mod._radar_targets, droppable_scan_due)
         mod._screen_highlight_targets = _collect_screen_highlight_targets()
         _sync_highlight_outlines()
         mod._radar_snapshot = _write_radar_snapshot()
@@ -2860,6 +2887,7 @@ return function(env)
         end
 
         _debug_log_scan()
+        _capture_liquid_areas()
     end
 
     -- ----------------------------------------------------------------------------
@@ -2896,12 +2924,19 @@ return function(env)
         mod._last_block_signature = nil
         mod._last_state_gameplay = nil
         _reset_dark_rites_marker_scan_cache()
+        _reset_saints_grudge_shrine_state()
         _reset_destroyed_idol_state()
         _reset_martyr_skull_riddle_state()
         _reset_mission_objective_marker_state()
         _reset_expedition_runtime_state()
         _reset_respawn_rewind_state()
         _reset_safe_route_state()
+        _reset_pox_gas_state()
+        _reset_liquid_area_state()
+        _reset_hazard_patch_state()
+        _reset_hazard_zone_state()
+        _reset_electric_floor_state()
+        _reset_improved_deployable_state()
         _reset_highlight_outlines()
         mod._overview_mode_active = false
         mod._overview_zoom_range = _normalize_overview_zoom_range(mod:get("overview_zoom_range"))
