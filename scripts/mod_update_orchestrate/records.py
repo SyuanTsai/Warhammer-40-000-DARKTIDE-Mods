@@ -30,6 +30,17 @@ OFFICIAL_SOURCE = SOURCE_TYPE + "Nexus 正式主檔（Main file ID {file_id}，M
 OFFICIAL_TYPE = re.compile(OFFICIAL_SOURCE.format(
     file_id=r"[1-9][0-9]*", uploaded=r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z"))
 SECTION = re.compile(r"^# (?P<name>.+?)\s*$")
+REMOVED_ENTRY_REQUIRED = "BLOCKED：README 已有相同 Nexus ID（C1：須為唯一移除區條目）"
+UPDATE_BRANCH_PREFIX = "Update/"
+
+
+def is_version_branch(branch):
+    return bool(branch and re.fullmatch(re.escape(UPDATE_BRANCH_PREFIX) + r"[\w.-]+-[\w.-]+",
+                                        branch, re.ASCII))
+
+
+def mentions_removed_route(body):
+    return any(line.startswith("removedRoute:") for line in body.splitlines())
 
 
 def removed_entry(readme_text, nexus_id, *, if_listed=False):
@@ -44,7 +55,7 @@ def removed_entry(readme_text, nexus_id, *, if_listed=False):
     if if_listed and not any(is_removed for is_removed, _ in entries):
         return None
     if len(entries) != 1 or not entries[0][0]:
-        raise TreeError("BLOCKED：README 已有相同 Nexus ID（C1：須為唯一移除區條目）")
+        raise TreeError(REMOVED_ENTRY_REQUIRED)
     return entries[0][1]
 
 

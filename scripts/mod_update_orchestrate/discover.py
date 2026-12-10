@@ -11,7 +11,7 @@ from scripts.mod_update_watch.issues import AMBIGUOUS_MAIN, FILE_MARKER, MISSING
 from scripts.mod_update_watch.registry import _read_hash, positive_id
 from scripts.skill_pin import load_skill_pin
 from .github import BOT
-from .records import has_removed_route_receipt, removed_readme_entry
+from .records import has_removed_route_receipt, is_version_branch, mentions_removed_route, removed_readme_entry
 from .tree import TreeError
 
 MOD_MARKER = re.compile(r"<!-- mod-update-watch:nexus_id=([0-9]+) -->")
@@ -169,24 +169,32 @@ def discover(root, github, mods, *, nexus_filter=None, dry_run=False, current=No
         existing = False
         removed_pr = False
         if not regenerate:
-            name = mod.name if route == "update" and lookup_update else None
-            if route == "new" and lookup_update:
+            removed_name = None
+            branch = None
+            if lookup_update:
                 try:
-                    name = removed_readme_entry(root, nexus_id)
+                    removed_name = removed_readme_entry(root, nexus_id)
                 except TreeError as error:
                     if mode == "auto":
                         notes.append(f"Issue #{number}：{error}")
                         continue
+            name = None
+            if lookup_update and route != "hotfix":
+                name = removed_name or (mod.name if route == "update" else None)
             if name is not None:
                 try:
                     branch, existing = lookup_update(nexus_id, receipt.file_id, name, receipt.version)
-                    if route == "new" and existing and branch.startswith("Update/"):
-                        removed_pr = has_removed_route_receipt(existing.get("body") or "")
                 except ValueError as error:
                     notes.append(f"Issue #{number}：{error}")
                     continue
             elif current:
                 existing = current(nexus_id, receipt_key(receipt))
+            if existing:
+                body = (existing.get("body") or "") if isinstance(existing, dict) else ""
+                version_branch = is_version_branch(branch)
+                removed_pr = bool(removed_name or mentions_removed_route(body))
+                if removed_pr and not (removed_name and version_branch and has_removed_route_receipt(body)):
+                    continue
         if existing:
             if mode != "auto" or (route == "new" and not removed_pr):
                 continue

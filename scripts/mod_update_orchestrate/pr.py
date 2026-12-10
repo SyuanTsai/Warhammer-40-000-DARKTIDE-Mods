@@ -10,7 +10,9 @@ from scripts.mod_update_watch.registry import positive_id
 
 from .discover import latest_receipt, matches_issue, receipt_key, target, unresolved_external_label
 from .gate import validate_paths, validate_upstream
-from .records import has_removed_route_receipt
+from .records import (
+    REMOVED_ENTRY_REQUIRED, UPDATE_BRANCH_PREFIX, has_removed_route_receipt, is_version_branch, mentions_removed_route,
+)
 from .report import term_review_from_pr
 from .reviewed import TerminologyEvidence, byte_record, review_record
 from .tree import TreeError, is_localization
@@ -52,7 +54,7 @@ def update_branch(name, version):
         raise ValueError("缺少登錄的 MOD 名稱")
     if not isinstance(version, str) or version.strip().casefold() in {"", "unknown", "未知", "（待補）"}:
         raise ValueError("缺少已確認的 Nexus 主檔版本")
-    return f"Update/{_ref_component(name)}-{_ref_component(version)}"
+    return f"{UPDATE_BRANCH_PREFIX}{_ref_component(name)}-{_ref_component(version)}"
 
 
 def _check_existing_update(pull, branch, nexus_id, file_id, *, identify_legacy=False):
@@ -165,38 +167,56 @@ def remote_head(git, branch):
 
 
 def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_run=False, emit=print,
-                mod=None, removed_name=None, read_removed_entry=None):
-    if route == "new" and removed_name is not None:
-        route = "update"
+                mod=None, read_removed_entry=None, lookup_mod=None):
+    removed_name = None
+    if read_removed_entry is not None:
+        try:
+            removed_name = read_removed_entry()
+        except TreeError as error:
+            emit(f"Issue #{number}：{error}")
+            return
+    if removed_name is None and route == "update" and lookup_mod is not None:
+        mod = lookup_mod()
+
     issue = github.issue(number)
+    unknown_file = False
     if route == "hotfix":
         comments = github.comments(number)
         receipt = latest_receipt(comments, nexus_id)
         matches = (receipt and matches_issue(issue, receipt, route) and receipt_key(receipt) == file_id
                    and not unresolved_external_label(issue, comments))
     else:
-        matches = target(issue) == (nexus_id, file_id)
-        if (not matches and target(issue) == (nexus_id, None)
-                and FILE_MARKER.findall(issue.get("body") or "") == ["unknown"]):
-            if removed_name is None and route == "update" and read_removed_entry is not None:
-                try:
-                    removed_name = read_removed_entry()
-                except TreeError as error:
-                    emit(f"Issue #{number}：{error}")
-                    return
-            if removed_name is not None:
-                receipt = latest_receipt(github.comments(number), nexus_id)
-                matches = (receipt and matches_issue(issue, receipt, "new")
-                           and receipt_key(receipt) == file_id)
-    if not matches:
+        issue_target = target(issue)
+        matches = issue_target == (nexus_id, file_id)
+        unknown_file = (issue_target == (nexus_id, None)
+                        and FILE_MARKER.findall(issue.get("body") or "") == ["unknown"])
+    if not (matches or unknown_file):
         emit(f"Issue #{number} 已關閉或目標已變更，略過合併檢查。")
         return
+
+    if removed_name is not None:
+        if route == "hotfix":
+            emit(f"Issue #{number}：移除區 PR 需要相符的 MAIN 收件，略過合併檢查。")
+            return
+        if unknown_file:
+            # An unknown target must establish its identity before looking up a PR.
+            receipt = latest_receipt(github.comments(number), nexus_id)
+            if not (receipt and matches_issue(issue, receipt, "new") and receipt_key(receipt) == file_id):
+                emit(f"Issue #{number}：移除區 PR 缺少相符的 MAIN 收件，略過合併檢查。")
+                return
+        route = "update"
+    elif unknown_file:
+        emit(f"Issue #{number} 已關閉或目標已變更，略過合併檢查。")
+        return
+
     branch = branch_for(nexus_id)
     if route == "update" and (mod is not None or removed_name is not None):
         receipt = latest_receipt(github.comments(number), nexus_id)
         identity_route = "new" if removed_name is not None else route
-        version = (receipt.version if receipt and matches_issue(issue, receipt, identity_route)
-                   and (removed_name is None or receipt_key(receipt) == file_id) else None)
+        version = receipt.version if receipt and matches_issue(issue, receipt, identity_route) else None
+        if removed_name is not None and (not version or receipt_key(receipt) != file_id):
+            emit(f"Issue #{number}：移除區 PR 缺少相符的 MAIN 收件，略過合併檢查。")
+            return
         name = removed_name if removed_name is not None else mod.name
         branch, previous = resolve_update(github.pulls, nexus_id, file_id, name, version)
         pulls = [previous] if previous else []
@@ -223,9 +243,11 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
         reason = "PR 標記缺少 verified_head"
     elif _has_reviewed_evidence(body) or TERMINOLOGY_MARKER in body:
         reason = "人工核准譯文須人工合併"
+    elif removed_name is None and mentions_removed_route(body):
+        reason = REMOVED_ENTRY_REQUIRED
     elif marker[4] == "new" or route == "new":
         reason = "PR 標記為 route=new"
-    elif removed_name is not None and (marker[4] != "update" or not branch.startswith("Update/")
+    elif removed_name is not None and (marker[4] != "update" or not is_version_branch(branch)
                                        or not has_removed_route_receipt(body)):
         reason = "PR 缺少有效的 removedRoute 收據或版本分支"
     elif (marker[4] == "hotfix") != (route == "hotfix"):
@@ -233,10 +255,10 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
     elif head.get("sha") != verified_head or remote_head(git, branch) != verified_head:
         reason = "PR head 或遠端固定分支 head 與 verified_head 不符"
     else:
-        if has_removed_route_receipt(body) and branch.startswith("Update/") and read_removed_entry is not None:
+        if removed_name is not None:
             try:
-                if read_removed_entry() is None:
-                    raise TreeError("BLOCKED：README 已有相同 Nexus ID（C1：須為唯一移除區條目）")
+                if read_removed_entry() != removed_name:
+                    raise TreeError(REMOVED_ENTRY_REQUIRED)
             except TreeError as error:
                 emit(f"PR #{pr_number} 略過自動合併，{error}。")
                 return

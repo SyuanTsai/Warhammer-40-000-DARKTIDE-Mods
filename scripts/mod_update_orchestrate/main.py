@@ -24,7 +24,6 @@ from .pr import branch_for, current_pr, merge_check, resolve_update, run_git
 from .private_fix import private_fix
 from .process import process, registry_mod
 from .records import removed_readme_entry
-from .tree import TreeError
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -121,7 +120,8 @@ def main(argv=None, *, root=ROOT, github_transport=None, drive_transport=None):
             matrix, notes = discover(
                 root, github, {mod.nexus_id: mod for mod in mods}, nexus_filter=args.nexus_id,
                 dry_run=args.dry_run,
-                current=lambda nexus, file: current_pr(pulls_for(branch_for(nexus)), nexus, file),
+                current=lambda nexus, file: next(
+                    (pull for pull in pulls_for(branch_for(nexus)) if current_pr([pull], nexus, file)), None),
                 lookup_update=partial(resolve_update, pulls_for),
                 mode=mode, skip_updates=args.skip_updates, regenerate=args.regenerate,
             )
@@ -160,19 +160,10 @@ def main(argv=None, *, root=ROOT, github_transport=None, drive_transport=None):
             identity = args.file_id
         if args.merge_check:
             if mode == "auto":
-                options = ({"mod": registry_mod(root, args.nexus_id)} if args.route == "update"
-                           else {"route": args.route})
-                if args.route == "new":
-                    try:
-                        name = removed_readme_entry(root, args.nexus_id)
-                    except TreeError as error:
-                        emit(f"Issue #{args.issue}：{error}")
-                        return 0
-                    if name is not None:
-                        options["removed_name"] = name
                 merge_check(git, github, args.issue, args.nexus_id, identity,
-                            dry_run=args.dry_run, emit=emit,
-                            read_removed_entry=partial(removed_readme_entry, root, args.nexus_id), **options)
+                            route=args.route, dry_run=args.dry_run, emit=emit,
+                            lookup_mod=partial(registry_mod, root, args.nexus_id),
+                            read_removed_entry=partial(removed_readme_entry, root, args.nexus_id))
             else:
                 emit("目前為 manual 審查模式，略過合併檢查。")
             return 0
