@@ -50,6 +50,8 @@ class ExecutionTests(unittest.TestCase):
         self.root = self.scratch / "repo"
         (self.root / MOD).mkdir(parents=True)
         self.github = Mock()
+        self.github.pull_review_state.return_value = ("", frozenset())
+        self.github.main_readme.return_value = "# Active\n"
         self.github.issue.return_value = ISSUE
         self.github.comments.return_value = []
         self.github.pulls.return_value = []

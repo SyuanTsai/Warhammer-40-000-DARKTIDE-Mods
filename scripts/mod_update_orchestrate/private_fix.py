@@ -16,9 +16,9 @@ from .gate import validate_private
 from .localization import Localization, LocalizationError
 from .loc_layout import preserve_layout
 from .merge import private_changes
-from .pr import UNRESOLVED_THREADS, commit_tree, push, remote_head, removed_merge_reason, should_merge, stage_raw
+from .pr import UNRESOLVED_THREADS, commit_tree, preserve_removed_review, push, remote_head, removed_merge_guard, should_merge, stage_raw
 from .process import NeedsHuman, latest
-from .records import mark_private_readme, mentions_removed_route, removed_readme_entry, update_hash
+from .records import mark_private_readme, update_hash
 from .report import api_usage, blocked_units, cell, plain, unquoted_note, workset_actions
 from .tree import MODS, TreeError, is_localization, locate_mod, read_repo_tree, read_tree
 
@@ -121,7 +121,7 @@ def block_private(github, number, message):
 
 
 def publish_private(git, github, nexus_id, before, after, title, body, mode, blocked, mod_path, hash_path,
-                    *, branch, previous, mark, localization, changed_paths, read_removed_entry):
+                    *, branch, previous, mark, localization, changed_paths, emit=print):
     expected = remote_head(git, branch)
     if previous is not None and (previous.get("head") or {}).get("sha") != expected:
         raise ValueError("私人修正 PR 分支已變更，請重新執行")
@@ -138,6 +138,7 @@ def publish_private(git, github, nexus_id, before, after, title, body, mode, blo
     head = commit_tree(git, after, f"chore(mod): record Nexus MOD {nexus_id} private fix or translation")
     body += f"\n\n<!-- {MARKER} nexus_id={nexus_id} before={before} after={after} verified_head={head} -->"
     push(git, branch, expected, head)
+    body = preserve_removed_review(github, previous, body)
     pull = github.write_pr(previous, branch, title, body, bool(blocked))
     if (pull.get("head") or {}).get("sha") != head:
         raise GitHubError("私人修正 PR head 與驗證過的 Git SHA 不符")
@@ -151,11 +152,16 @@ def publish_private(git, github, nexus_id, before, after, title, body, mode, blo
     elif had_blocked:
         github.label(number, "blocked", False)
         github.resolve(number, {"private-localization"})
-    if removed_merge_reason(read_removed_entry) or mentions_removed_route(pull.get("body") or ""):
-        github.label(number, "needs-human", True)
-    elif should_merge(mode, "update", blocked, draft) and remote_head(git, branch) == head:
+    if should_merge(mode, "update", blocked, draft) and remote_head(git, branch) == head:
         if github.discussions_resolved(pull):
-            github.merge_pr(number, head)
+            if reason := removed_merge_guard(github, nexus_id, number):
+                emit(f"PR #{number} 略過自動合併，{reason}。")
+                try:
+                    github.label(number, "needs-human", True)
+                except GitHubError as error:
+                    emit(f"PR #{number} 無法設定 needs-human 標籤（{error}）。")
+            else:
+                github.merge_pr(number, head)
         else:
             github.note(number, "auto-merge", UNRESOLVED_THREADS)
     return number
@@ -258,8 +264,7 @@ def check_mod(root, git, github, drive, processed, before, after, skill, workspa
             (root / mod_path / loc_name).write_bytes(translated)
         number = publish_private(git, github, nexus_id, before, after, title, body, mode, blocked,
                                  mod_path, hash_path, branch=branch, previous=previous,
-                                 mark=mark, localization=loc_name, changed_paths=paths,
-                                 read_removed_entry=lambda: removed_readme_entry(root, nexus_id))
+                                 mark=mark, localization=loc_name, changed_paths=paths, emit=emit)
         if number:
             emit(f"私人修正流程 PR #{number} 已發布。")
     finally:

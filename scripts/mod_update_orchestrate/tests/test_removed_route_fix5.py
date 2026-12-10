@@ -197,11 +197,7 @@ class RemovedMergePolicyTests(unittest.TestCase):
         self.readme.write_text("# Active\n", encoding="utf-8")
         self.listed["body"] = self.pull["body"] = self.marker
 
-        def read_live(_):
-            self.readme.write_bytes(README)
-            return self.pull
-
-        self.github.pull.side_effect = read_live
+        self.github.main_readme.side_effect = lambda: README.decode()
         self.assert_worker_skips()
 
     # Scenario: A normal version PR has neither removed identity signal.
@@ -230,9 +226,11 @@ class RemovedPrivateFixTests(unittest.TestCase):
         def write_pr(previous, branch, title, body, draft):
             self.expected = private.HEAD
             return {"number": 7, "head": {"sha": private.HEAD}, "labels": [], "draft": False,
-                    "body": body + ("\nremovedRoute: {}" if receipt else "")}
+                    "body": body}
 
         self.github.write_pr.side_effect = write_pr
+        self.github.pull_review_state.return_value = ("\nremovedRoute: {}" if receipt else "", frozenset())
+        self.github.main_readme.side_effect = lambda: (self.root / "README.md").read_text(encoding="utf-8")
         self.run_detection(mode="auto")
         self.github.write_pr.assert_called_once()
         self.github.label.assert_any_call(7, "needs-human", True)

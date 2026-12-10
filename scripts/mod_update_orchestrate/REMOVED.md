@@ -18,7 +18,13 @@ Restored MOD PRs always require human merge. The shared C1 README query identifi
 
 Initial restoration still runs C1–C9 and publishes a PR with a validated baseline receipt. In both auto and manual modes, the PR body includes `移除區還原 PR，需人工合併`, the PR receives the existing `needs-human` label, and publication leaves the PR open for a reviewer to merge.
 
-Discovery skips merge-check for identified removed PRs on both new and update routes, including Issues with an unknown MAIN file ID. It can still queue an initial candidate when there is no open PR. A stale worker checks the current README and PR body and exits successfully with `移除區 PR 需人工合併` when either signal matches. A Nexus ID duplicated across the active and removed README sections cannot merge automatically through any branch.
+Discovery skips merge-check for identified removed PRs on both new and update routes, including Issues with an unknown MAIN file ID. It can still queue an initial candidate when there is no open PR.
+
+Update publication, deferred merge-check and private-fix publication share one final guard. After the other eligibility checks, it rereads the PR through GitHub and skips when the current body carries a `removedRoute` line, even a malformed one, or the PR carries `needs-human`. It then reads `README.md` from main via the GitHub Contents API and applies the shared C1 query. Any entry in the removed section, including an active/removed duplicate, requires human merge. Failure to confirm the live evidence also skips auto merge.
+
+Before replacing a PR body, both publishers reread the existing PR, preserve its receipt lines verbatim and keep or set the `needs-human` label. They stop before overwriting a body when they cannot preserve the existing receipt and label.
+
+GitHub only protects the expected head SHA at the merge API. There is a short window between the guard read and the merge call. A receipt added or a README change made during that window may not be reflected in the check.
 
 Run the contract fixture suite with `python -m unittest scripts.mod_update_orchestrate.tests.test_removed_route -v`. It uses real temporary Git history and file trees with offline substitutes for Drive, the Skill/runtime boundary and PR publication. Run the existing watch, orchestrate and localization lint suites for broader runtime coverage.
 

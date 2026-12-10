@@ -79,6 +79,7 @@ class TerminologyBridgeTests(unittest.TestCase):
         self.pr_before = pull(marker())
         self.github.pulls.side_effect = lambda branch: [self.pr_before] if branch in (None, BRANCH) else []
         self.github.pull.side_effect = lambda number: pull(self.pr_before["body"], self.remote)
+        self.github.pull_review_state.side_effect = lambda number: (self.pr_before["body"], frozenset())
         self.github.write_pr.side_effect = lambda previous, branch, title, body, draft: pull(body, self.remote)
         stack.enter_context(patch("scripts.mod_update_orchestrate.main.DriveClient"))
         self.git = stack.enter_context(patch("scripts.mod_update_orchestrate.main.run_git", side_effect=self.run_git))

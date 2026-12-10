@@ -42,6 +42,9 @@ class RemovedRouteMergeCheckTests(unittest.TestCase):
         self.github.pulls.side_effect = self.open_pulls
         self.github.pull.return_value = self.pull
         self.github.discussions_resolved.return_value = True
+        self.github.pull_review_state.side_effect = lambda _: (
+            self.pull["body"], frozenset(label["name"] for label in self.pull["labels"]))
+        self.github.main_readme.side_effect = lambda: self.readme.read_text(encoding="utf-8")
         self.git = Mock(return_value=f"{self.head}\t{self.ref}")
         self.enterContext(patch.dict(os.environ, {}, clear=True))
         self.enterContext(patch("scripts.mod_update_orchestrate.main.GitHub", return_value=self.github))

@@ -12,6 +12,7 @@ from .discover import latest_receipt, matches_issue, receipt_key, target, unreso
 from .gate import validate_paths, validate_upstream
 from .records import (
     REMOVED_MANUAL_MERGE, REMOVED_REVIEW_NOTICE, UPDATE_BRANCH_PREFIX, has_removed_route_receipt, mentions_removed_route,
+    removed_entry, removed_route_lines,
 )
 from .report import term_review_from_pr
 from .reviewed import TerminologyEvidence, byte_record, review_record
@@ -166,7 +167,7 @@ def remote_head(git, branch):
     return oid
 
 
-def removed_merge_reason(read_removed_entry):
+def _removed_readme_reason(read_removed_entry):
     if read_removed_entry is not None:
         try:
             if read_removed_entry() is not None:
@@ -176,9 +177,48 @@ def removed_merge_reason(read_removed_entry):
     return None
 
 
+def removed_merge_guard(github, nexus_id, number=None):
+    """Return a skip reason after checking live review state and the current main README.
+
+    Without a PR number, confirm an early README hint before looking up a merge target.
+    """
+    try:
+        if number is not None:
+            body, labels = github.pull_review_state(number)
+            if mentions_removed_route(body) or "needs-human" in labels:
+                return REMOVED_MANUAL_MERGE
+        return _removed_readme_reason(lambda: removed_entry(github.main_readme(), nexus_id, if_listed=True))
+    except GitHubError as error:
+        return f"{REMOVED_MANUAL_MERGE}（無法確認即時資料：{error}）"
+
+
+def preserve_removed_review(github, previous, body):
+    """Keep the live baseline evidence when replacing an existing PR body."""
+    if not previous:
+        return body
+    if not (number := positive_id(previous.get("number"))):
+        raise GitHubError("無法確認重發 PR 編號")
+    old_body, labels = github.pull_review_state(number)
+    if not (old_lines := removed_route_lines(old_body)):
+        return body
+    new_lines = removed_route_lines(body)
+    if new_lines and new_lines != old_lines:
+        raise ValueError("停止重發：新內文的 removedRoute 收據與現有 PR 不同")
+    if not new_lines:
+        body += "\n\n" + "\n".join(old_lines) + "\n"
+    if len(body.encode("utf-8")) > 65536:
+        raise ValueError("停止重發：無法在 PR 內文上限內保留原 removedRoute 收據")
+    if "needs-human" not in labels:
+        try:
+            github.label(number, "needs-human", True)
+        except GitHubError as error:
+            raise GitHubError("停止重發：無法保留 needs-human 標籤", error.status) from error
+    return body
+
+
 def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_run=False, emit=print,
                 mod=None, read_removed_entry=None, lookup_mod=None):
-    if reason := removed_merge_reason(read_removed_entry):
+    if _removed_readme_reason(read_removed_entry) and (reason := removed_merge_guard(github, nexus_id)):
         emit(f"Issue #{number}：{reason}，略過合併檢查。")
         return
     if route == "update" and lookup_mod is not None:
@@ -211,9 +251,7 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
     head = pull.get("head") or {}
     body = pull.get("body") or ""
     marker = pr_marker(body)
-    if mentions_removed_route(body):
-        reason = f"{REMOVED_MANUAL_MERGE}（即時 removedRoute 收據）"
-    elif pull.get("state") != "open":
+    if pull.get("state") != "open":
         reason = "PR 已關閉"
     elif pull.get("draft") is not False:
         reason = "PR 為草稿或無法確認草稿狀態"
@@ -240,14 +278,16 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
             if not dry_run:
                 github.note(pr_number, "auto-merge", UNRESOLVED_THREADS)
             emit(f"PR #{pr_number} 略過自動合併，{UNRESOLVED_THREADS}")
-        elif reason := removed_merge_reason(read_removed_entry):
-            emit(f"PR #{pr_number} 略過自動合併，{reason}。")
-        elif dry_run:
-            emit(f"PR #{pr_number} 符合自動合併資格（dry-run）。")
         else:
-            sync_term_review(github, pull, body, nexus_id, file_id, emit=emit)
-            github.merge_pr(pr_number, verified_head)
-            emit(f"PR #{pr_number} 已合併（{verified_head}）。")
+            if not dry_run:
+                sync_term_review(github, pull, body, nexus_id, file_id, emit=emit)
+            if reason := removed_merge_guard(github, nexus_id, pr_number):
+                emit(f"PR #{pr_number} 略過自動合併，{reason}。")
+            elif dry_run:
+                emit(f"PR #{pr_number} 符合自動合併資格（dry-run）。")
+            else:
+                github.merge_pr(pr_number, verified_head)
+                emit(f"PR #{pr_number} 已合併（{verified_head}）。")
         return
     emit(f"PR #{pr_number} 略過自動合併，{reason.rstrip('。')}。")
 
@@ -346,8 +386,7 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
             review=None, terminology_evidence=None, keep_checkout=False, removed_review=False):
     if (keep_checkout or mentions_removed_route(body)) and not has_removed_route_receipt(body):
         raise TreeError("移除區還原 PR 缺少有效的 removedRoute 收據")
-    removed_review = (removed_review or mentions_removed_route(body)
-                      or mentions_removed_route((previous or {}).get("body") or ""))
+    removed_review = removed_review or mentions_removed_route(body)
     if removed_review:
         body = f"{body.rstrip()}\n\n{REMOVED_REVIEW_NOTICE}\n"
     require_reviewed_input(previous, review=review, terminology_request=terminology_evidence)
@@ -454,6 +493,7 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
         if (live.get("number") != previous["number"] or live.get("body") != previous.get("body")
                 or _review_target(live, branch, marker)[0] != old[0] or remote_head(git, branch) != head):
             raise PullHeadError("PR identity or lease changed before evidence update")
+    body = preserve_removed_review(github, previous, body)
     pull = github.write_pr(previous, branch, title, body, bool(conflicts))
     number = pull["number"]
     pull = _verify_pull_head(git, github, branch, pull, head, expected if previous else None)
@@ -477,7 +517,10 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
         github.label(number, "needs-human", True)
     if not removed_review and should_merge(mode, route, conflicts, draft):
         if github.discussions_resolved(pull):
-            github.merge_pr(number, head)
+            if reason := removed_merge_guard(github, nexus_id, number):
+                emit(f"PR #{number} 略過自動合併，{reason}。")
+            else:
+                github.merge_pr(number, head)
         else:
             github.note(number, "auto-merge", UNRESOLVED_THREADS)
     elif not removed_review and mode == "auto" and conflicts:

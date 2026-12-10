@@ -36,8 +36,12 @@ REMOVED_MANUAL_MERGE = "移除區 PR 需人工合併"
 REMOVED_REVIEW_NOTICE = "移除區還原 PR，需人工合併"
 
 
+def removed_route_lines(body):
+    return tuple(line for line in body.splitlines() if line.lstrip().startswith("removedRoute:"))
+
+
 def mentions_removed_route(body):
-    return any(line.startswith("removedRoute:") for line in body.splitlines())
+    return bool(removed_route_lines(body))
 
 
 def removed_entry(readme_text, nexus_id, *, if_listed=False):

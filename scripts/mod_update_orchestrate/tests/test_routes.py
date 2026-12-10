@@ -110,6 +110,8 @@ class UpdateResolverTests(unittest.TestCase):
         github.issue.return_value = {"state": "open", "body": issue()["body"].replace("123", "736").replace("9001", "9484")}
         github.comments.return_value = [comment(marker(9484, version="2.5.6").replace("nexus_id=123", "nexus_id=736"))]
         github.pulls.side_effect = lambda ref: [pull] if ref == self.branch else []
+        github.pull_review_state.return_value = (pull["body"], frozenset())
+        github.main_readme.return_value = "# Active\n"
         git = Mock(return_value=f"{self.sha}\trefs/heads/{self.branch}")
         for proof, message in (("", "verified_head"), (" verified_head=bad", "標記"),
                                (" verified_head=" + "b" * 40, "verified_head"),
@@ -212,6 +214,8 @@ class RouteTests(unittest.TestCase):
             "body": f"<!-- mod-update-orchestrate:pr nexus_id=123 file_id={identity} verified_head={head} route=hotfix -->",
         }
         self.github.discussions_resolved.return_value = True
+        self.github.pull_review_state.return_value = (self.github.pull.return_value["body"], frozenset())
+        self.github.main_readme.return_value = "# Active\n"
         git = Mock(return_value=f"{head}\trefs/heads/{branch}")
         # When
         merge_check(git, self.github, 7, 123, identity, route="hotfix", emit=Mock())

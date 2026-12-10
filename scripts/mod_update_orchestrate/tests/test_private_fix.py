@@ -41,6 +41,8 @@ class PrivateFixTests(unittest.TestCase):
         self.github.commit_pulls.return_value = []
         self.github.write_pr.return_value = {"number": 7, "head": {"sha": HEAD},
                                              "labels": [], "draft": False}
+        self.github.pull_review_state.return_value = ("", frozenset())
+        self.github.main_readme.return_value = "# Active\n"
         self.changes = [f"{MOD}/Example.mod"]
         self.expected = ""
         self.before = BEFORE
