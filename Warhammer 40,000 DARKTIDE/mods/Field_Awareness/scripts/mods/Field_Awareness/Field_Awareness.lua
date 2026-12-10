@@ -7,6 +7,7 @@ local function load_part(name)
  assert(type(part)=="table","Field Awareness module unavailable: "..name)
  return part
 end
+local recorder=load_part("outline_recorder")
 local outline_pass=load_part("outline_pass")
 local attack_strobes=load_part("attack_strobes").new(mod)
 local performance=load_part("performance_watch").new(mod,Application,load_part("memory_watch"))
@@ -151,10 +152,12 @@ local function sync_context()
  end
  return mission_active
 end
-mod.on_enabled=function() enabled=true; atmosphere.resume();sync_context() end
-mod.on_disabled=function() enabled=false; reset() end
-mod.on_unload=function() enabled=false; running=false; reset(true) end
+mod.on_all_mods_loaded=recorder.refresh
+mod.on_enabled=function() enabled=true; recorder.refresh(); atmosphere.resume();sync_context() end
+mod.on_disabled=function() enabled=false; recorder.on_disabled(); reset() end
+mod.on_unload=function() enabled=false; recorder.on_unload(); running=false; reset(true) end
 mod.on_game_state_changed=function(status,name)
+ recorder.on_game_state_changed(status,name)
  if status=="enter" and name=="GameplayStateRun" then
   reset(true); running=true; atmosphere.resume();sync_context()
  elseif status=="exit" and (name=="GameplayStateRun" or name=="StateGameplay") then
@@ -162,6 +165,10 @@ mod.on_game_state_changed=function(status,name)
  end
 end
 mod.on_setting_changed=function(setting_id)
+ if setting_id=="horde_outline_recording_enabled" then
+  recorder.refresh()
+  return
+ end
  enemy_controls.on_setting_changed(mod,setting_id)
  pickups:clear()
  supplies:clear();aquila:clear()
@@ -257,6 +264,7 @@ end
 mod:hook_safe("AnimationSystem","rpc_minion_anim_event",replicated_attack_event)
 mod:hook_safe("AnimationSystem","rpc_minion_anim_event_variable_float",replicated_attack_event)
 mod:hook_safe("HudElementWorldMarkers","_draw_widgets",function(hud,dt,t,input,renderer)
+ recorder.draw(hud,dt)
  if not sync_context() or failed.core then return end
  local show_health=active("unit_readability_enabled") and not failed.health_overlay
  local show_ground=ground_active() and not failed.ground_overlay and (#ground.segments>0 or (ground.segments.fire_tiles and #ground.segments.fire_tiles>0))
