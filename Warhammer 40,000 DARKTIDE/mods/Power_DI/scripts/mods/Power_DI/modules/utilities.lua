@@ -140,27 +140,41 @@ utilities.get_address = function (input_table)
     return "u_"..string.format("%p", input_table)
 end
 
---Function to get the memory address of a unit to use as an uuid--
+-- Unit handles can be reused after a despawn or when a checkpoint is resumed.
+local unit_ids, unit_prefix, unit_sequence = {}, nil, 0
+
+utilities.reset_unit_ids = function(capture_id)
+    unit_ids = {}
+    unit_prefix = "c_" .. (capture_id or Application.guid()) .. ":"
+    unit_sequence = 0
+end
+
+utilities.register_unit = function(unit)
+    if not unit_prefix then utilities.reset_unit_ids() end
+    unit_sequence = unit_sequence + 1
+    local id = unit_prefix .. unit_sequence
+    unit_ids[unit] = id
+    return id
+end
+
+utilities.unregister_unit = function(unit)
+    unit_ids[unit] = nil
+end
 utilities.get_unit_uuid = function(input_unit)
     if not input_unit then
         return
     end
+    local known = unit_ids[input_unit]
+    if known then return known end
     local unit_spawner_manager = Managers.state.unit_spawner
-    local is_level_unit, level_unit_id = unit_spawner_manager:game_object_id_or_level_index(input_unit)
+    local is_level_unit, unit_id, level_name_hash = unit_spawner_manager:game_object_id_or_level_index(input_unit)
 
-    if not level_unit_id then
+    if not unit_id then
         return
     end
 
-    local unit = unit_spawner_manager:unit(level_unit_id, is_level_unit)
-    local unit_uuid
-
-    if is_level_unit and unit then
-        unit_uuid = "lu_"..string.format("%p", unit)
-    else
-        unit_uuid = "u_"..string.format("%p", input_unit)
-    end
-    return unit_uuid
+    local unit = is_level_unit and unit_spawner_manager:unit(unit_id, true, level_name_hash) or input_unit
+    return unit_ids[unit] or utilities.register_unit(unit)
 end
 
 --Function to get the position of a unit
@@ -211,21 +225,23 @@ utilities.create_proxy_table = function(input_table)
     return proxy
 end
 
---Function to quickly check if a table is likely an array, only doing a few checks for speed--
+--Empty tables are treated as maps; arrays must have exactly the keys 1..#t.
 utilities.is_array = function(input_table)
-    local array_count = #input_table
-    if type(input_table) ~= "table" or array_count == 0 then
+    if type(input_table) ~= "table" then
         return false
     end
-
-    local max_check = math.min(5,array_count)
-
-    for i = 1,5,1 do
-        if input_table[i] == nil then
+    local count = #input_table
+    if count == 0 then
+        return false
+    end
+    local seen = 0
+    for key in pairs(input_table) do
+        if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > count then
             return false
         end
+        seen = seen + 1
     end
-    return true
+    return seen == count
 end
 
 --Function to hash a table, uses MD5--
