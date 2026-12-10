@@ -87,7 +87,7 @@ local localization = {
     mod_title = {
         en = "OvenProof's Scoreboard",
         ru = "Таблица результатов - плагин OvenProof'а",
-        ["zh-cn"] = "记分板额外插件",
+        ["zh-cn"] = "{#color(0,159,189)}\xEE\x81\x89 记分板额外插件 \xEE\x81\x89{#reset()}（查成分）",
         ["zh-tw"] = "OvenProof 的記分板",
         ["pt-br"] = "scoreboard do OvenProof",
     },
@@ -148,13 +148,11 @@ local localization = {
 		["zh-cn"] = "当使用未分类的伤害类型时，请在聊天中显示消息。请报告这些情况！",
         ["pt-br"] = "Exibir mensagens no chat quando um tipo de dano não categorizado for usado. Por favor, reporte esses casos!",
     },
-    -- @backup158: Machine translation used. Verification required:
-    --  Please verify: ru
     warning_chat_debug_messages = {
         en = "To disable this message, go to Mod Options --> OvenProof's Scoreboard --> Disable \"Enable error messages\"",
         ["zh-tw"] = "要停用此訊息，請前往 Mod 選項 --> OvenProof 記分板插件 --> 停用「啟用錯誤訊息」",
         -- ru = "",
-		-- ["zh-cn"] = "",
+		["zh-cn"] = "如需关闭该提示，请前往模组设置 --> OvenProof Scoreboard Plugin --> 关闭「启用错误提示」",
         -- ["pt-br"] = "",
     },
     -- --------
@@ -169,20 +167,28 @@ local localization = {
         ["zh-tw"] = "記分板行分類",
         ["pt-br"] = "Categorias de Linhas do scoreboard",
     },
+    -- Section is not used
+    --[[
+    --  Missing: ru
+    --  Missing: zh-cn
+    --  Missing: pt-br
     custom_row_categorization = {
         en = "Select Row Categorization",
-        ["zh-tw"] = "選擇列分類",
 		--ru = "",
-		--["zh-cn"] = "",
+		["zh-cn"] = "选择行分类",
+        ["zh-tw"] = "選擇列分類",
         --["pt-br"] = "",
     },
-    -- @backup158: I copied some values from the row_total areas. I left them commented out since I don't know if that's appropriate for this context
+    -- @backup158: I copied some values from the row_total areas. I don't know if these are appropriate for the context.
+    --  Please verify: ru
+    --  Please verify: zh-cn
+    --  Please verify: pt-br
     categorize_total_melee = {
         en = "Categorize Total Melee",
+		ru = " Всего в Ближнем бою",
+		["zh-cn"] = "总近战",
         ["zh-tw"] = "分類總近戰",
-		--ru = " Всего в Ближнем бою",
-		--["zh-cn"] = "总近战",
-        --["pt-br"] = " Total Melee",
+        ["pt-br"] = " Total Melee",
     },
     categorize_total_ranged = {
         en = "Categorize Total Ranged",
@@ -204,6 +210,73 @@ local localization = {
 		--ru = " Всего ",
 		--["zh-cn"] = "总",
         --["pt-br"] = " Total ",
+    },
+    ]]
+    -- --------
+    -- Modular DOT Rows
+    -- --------
+    modular_dot_rows = {
+        en = "Damage Over Time Row Selection",
+        -- ru = "",
+		["zh-cn"] = "持续伤害分项选择",
+        -- ["zh-tw"] = "",
+        -- ["pt-br"] = "",
+    },
+    modular_dot_rows_description = {
+        en = "Choose if this row should be shown separately in the Offense (Tier 1) breakdown. If a not, it will be counted as DOT (Other), if DOT (Other) is enabled.\nIn any case, the damage will have been included in the total damage calculation in Offense (Tier 0). This setting only affects the specific subcategorizations in Offense (Tier 1).",
+        -- ru = "",
+		["zh-cn"] = "选择该项是否在输出（一级）明细中单独显示。若不单独显示，且开启了其他持续伤害汇总，则会归入其他持续伤害。无论如何，该伤害都会计入输出（零级）总伤害统计。此设置仅影响输出（一级）的细分展示。",
+        -- ["zh-tw"] = "",
+        -- ["pt-br"] = "",
+    },
+    show_dot_row_bleeding = {
+        en = "Bleeding",
+        -- ru = "",
+		-- ["zh-cn"] = "",
+        ["zh-tw"] = "流血",
+        -- ["pt-br"] = "",
+    },
+    show_dot_row_burning = {
+        en = "Burning",
+        -- ru = "",
+		-- ["zh-cn"] = "",
+        ["zh-tw"] = "燃燒",
+        -- ["pt-br"] = "",
+    },
+    show_dot_row_electrocution = {
+        en = "Electrocution",
+        -- ru = "",
+		-- ["zh-cn"] = "",
+        ["zh-tw"] = "電擊",
+        -- ["pt-br"] = "",
+    },
+    show_dot_row_warpfire = {
+        en = "Soulblaze",
+        -- ru = "",
+		-- ["zh-cn"] = "",
+        ["zh-tw"] = "靈魂之火",
+        -- ["pt-br"] = "",
+    },
+    show_dot_row_toxin = {
+        en = Localize("loc_term_glossary_broker_toxin"),
+        -- ru = "",
+		-- ["zh-cn"] = "",
+        -- ["zh-tw"] = "",
+        -- ["pt-br"] = "",
+    },
+    show_dot_row_holy = {
+        en = Localize("loc_term_glossary_dauntless_holy_debuff"),
+        -- ru = "",
+		-- ["zh-cn"] = "",
+        -- ["zh-tw"] = "",
+        -- ["pt-br"] = "",
+    },
+    show_dot_row_dot_consolidate_disabled = {
+        en = "DOT (Other)",
+        -- ru = "",
+		["zh-cn"] = "其他持续伤害",
+        -- ["zh-tw"] = "",
+        -- ["pt-br"] = "",
     },
     -- --------
     -- Expeditions Salvage/Tech-Remnants
@@ -364,7 +437,7 @@ local localization = {
         en = "ROW VISIBILITY CHANGES WILL NOT TAKE EFFECT UNTIL THE MAP CHANGES (such as by going from Mourningstar to Psykhanium)\nCreates a separate row to track these values.",
 		ru = "ИЗМЕНЕНИЯ ВИДИМОСТИ СТРОК НЕ ВСТУПЯТ В СИЛУ, ПОКА КАРТА НЕ ИЗМЕНИТСЯ (например, при переходе от Mourningstar к Psykhanium)\nСоздает отдельную строку для отслеживания этих значений",
         ["zh-cn"] = "行可见性更改只有在地图发生变化时才会生效（例如从哀星到灵能星）\n创建一个单独的行来跟踪这些值",
-        ["zh-tw"] = "列的顯示設定會在切換地圖後才生效（例如從哀星號前往靈能室）\n建立獨立列來追蹤這些數值。",
+        ["zh-tw"] = "列可見性變更要等地圖更換後才會生效（例如從哀悼之星前往靈能室）\n建立獨立列來追蹤這些數值。",
 		["pt-br"] = "A alteração na visibilidade dos separadores só terá efeito quando o mapa for alterado (por exemplo, ao passar de Mourningstar para Psykhanium).\nCria uma linha separada para rastrear esses valores",
     },
     -- @backup158: Machine translation used. Verification required:
@@ -382,7 +455,7 @@ local localization = {
         en = "Choose which row Companion Damage counts towards. \"Companion\" is its own row, which will be hidden if one of the other options is chosen.",
 		ru = "Выберите, в какой строке учитывается урон от компаньонов. «Компаньон» — это отдельная строка, которая будет скрыта, если выбран один из других вариантов.",
         ["zh-cn"] = "选择伙伴伤害计入哪一行。“伙伴”单独占一行，如果选择其他选项，该行将被隐藏。",
-        ["zh-tw"] = "選擇要將支援單位傷害計入哪一列。「支援單位」有獨立的列，選擇其他選項時會隱藏該列。",
+        ["zh-tw"] = "選擇「支援單位」要計入哪一個列。「支援單位」本身是一個獨立的列；若選擇其他選項，該列將會被隱藏。",
 		["pt-br"] = "Escolha em qual linha o dano causado pelo companheiro será contabilizado. \"Companheiro\" é uma linha separada, que ficará oculta se uma das outras opções for selecionada.",
     },
     -- @backup158: Machine translation used. Verification required:
@@ -537,7 +610,7 @@ local localization = {
         en = "Charged by a Mutant",
 		ru = "Нападение мутанта", 
         ["zh-cn"] = "被变种人攻击",
-        ["zh-tw"] = "被變種人衝撞",
+        ["zh-tw"] = "被變種衝撞",
 		["pt-br"] = "Acusado por um mutante",
     },
     -- @backup158: Machine translation used. Verification required:
@@ -1160,6 +1233,18 @@ local localization = {
         ["zh-tw"] = { left = "總燃燒", right = right_hand_localizations.kill_damage["zh-tw"],},
         ["pt-br"] = {left = "Total Queima", right = right_hand_localizations.kill_damage["pt-br"]},
     },
+    -- @Backup158: I got these from dictionaries. These translations seem very literal lol
+    --  Please verify: pt-br
+    --  Please verify: ru
+    --  Please verify: zh-cn
+    --  Please verify: zh-tw
+    row_total_electrocution = {
+        en = {left = "Total Electrocution", right = right_hand_localizations.kill_damage["en"],},
+        ru = {left = "Всего от смерть от электротока", right = right_hand_localizations.kill_damage["ru"],},
+        ["zh-tw"] = { left = "總電刑", right = right_hand_localizations.kill_damage["zh-tw"],},
+        ["zh-cn"] = {left = "总电刑", right = right_hand_localizations.kill_damage["zh-cn"],},
+        ["pt-br"] = {left = "Total Eletrocussão", right = right_hand_localizations.kill_damage["pt-br"]},
+    },
     row_total_warpfire = {
         en = {left = "Total Warpfire", right = right_hand_localizations.kill_damage["en"],},
         ru = {left = "Всего от Варпогня", right = right_hand_localizations.kill_damage["ru"],},
@@ -1168,12 +1253,30 @@ local localization = {
         ["pt-br"] = {left = "Total Warpfire", right = right_hand_localizations.kill_damage["pt-br"]},
     },
     -- @backup158: localizers, please verify these. i copied them from dictionary translations lol
+    --  Please verify: pt-br
+    --  Please verify: ru
+    --  Please verify: zh-cn
+    --  Please verify: zh-tw
     row_total_toxin = {
         en = {left = "Total Toxin", right = right_hand_localizations.kill_damage["en"],},
         ru = {left = "Всего от Токсин", right = right_hand_localizations.kill_damage["ru"],},
         ["zh-tw"] = { left = "總毒素", right = right_hand_localizations.kill_damage["zh-tw"],},
         ["zh-cn"] = {left = "总化学毒素", right = right_hand_localizations.kill_damage["zh-cn"],},
         ["pt-br"] = {left = "Total Toxina", right = right_hand_localizations.kill_damage["pt-br"]},
+    },
+    row_total_holy = {
+        en = {left = "Total "..Localize("loc_term_glossary_dauntless_holy_debuff"), right = right_hand_localizations.kill_damage["en"],},
+        --ru = {left = "Всего от Токсин", right = right_hand_localizations.kill_damage["ru"],},
+        --["zh-tw"] = { left = "總毒素", right = right_hand_localizations.kill_damage["zh-tw"],},
+        --["zh-cn"] = {left = "总化学毒素", right = right_hand_localizations.kill_damage["zh-cn"],},
+        --["pt-br"] = {left = "Total Toxina", right = right_hand_localizations.kill_damage["pt-br"]},
+    },
+    row_total_dot_consolidated_disabled = {
+        en = {left = "Total DOT (Other)", right = right_hand_localizations.kill_damage["en"],},
+        --ru = {left = "Всего от Токсин", right = right_hand_localizations.kill_damage["ru"],},
+        --["zh-tw"] = { left = "總毒素", right = right_hand_localizations.kill_damage["zh-tw"],},
+        --["zh-cn"] = {left = "总化学毒素", right = right_hand_localizations.kill_damage["zh-cn"],},
+        --["pt-br"] = {left = "Total Toxina", right = right_hand_localizations.kill_damage["pt-br"]},
     },
     row_total_environmental = {
         en = {left = "Total Environmental", right = right_hand_localizations.kill_damage["en"],},
