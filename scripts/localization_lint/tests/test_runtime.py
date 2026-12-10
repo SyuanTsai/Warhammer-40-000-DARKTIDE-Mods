@@ -68,6 +68,26 @@ class ControlledLoadTests(unittest.TestCase):
                 with self.assertRaises(LocalizationValidationError):
                     load_localization(source)
 
+    # Scenario: 彈藥提示以戰鬥資訊的精英敵人顏色標示括號內文字。
+    # Purpose: 受控載入應保留提示文字與顏色標記，使本地化檢查可比對各語系。
+    def test_InterT35_combat_feed_highlight_preserves_localized_text(self):
+        source = """
+local colors = require("scripts/ui/hud/elements/combat_feed/hud_element_combat_feed_settings")
+    .colors_by_enemy_type.elite
+local format = string.format("{#color(%d,%d,%d)}%%s{#reset()}", colors[2], colors[3], colors[4])
+local function highlight(text)
+    return string.format(format, text)
+end
+local label = { en = "Picked up [ammo]", ["zh-tw"] = "拾取了[彈藥]" }
+for language, text in pairs(label) do
+    label[language] = string.gsub(text, "%[(.-)%]", highlight)
+end
+return { ammo_pickup_label = label }
+""".encode("utf-8")
+        fields = load_localization(source)['return["ammo_pickup_label"]']
+        self.assertEqual(fields['["en"]'], ("string", "Picked up {#color(238,221,136)}ammo{#reset()}"))
+        self.assertEqual(fields['["zh-tw"]'], ("string", "拾取了{#color(238,221,136)}彈藥{#reset()}"))
+
     # Scenario: 回傳不是表、翻譯欄位不是字串或循環表。
     # Purpose: 結構錯誤要包含診斷，不能視為有效翻譯。
     def test_InterT40_invalid_structure_is_blocked(self):
