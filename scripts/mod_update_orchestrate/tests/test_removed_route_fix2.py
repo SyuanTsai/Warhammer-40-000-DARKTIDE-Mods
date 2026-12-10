@@ -68,22 +68,19 @@ class RemovedRouteMergeCheckTests(unittest.TestCase):
         return self.cli("process", "--merge-check", "--route", route, "--review-mode", mode,
                         "--nexus-id", "123", "--file-id", "9001", "--issue", "7")
 
-    # Scenario: A removed update has an open, verified versioned PR.
-    # Purpose: Schedule the workflow handoff without queuing another build.
-    def test_InterT10_discover_queues_removed_merge_check(self):
-        matrix, notes = self.discover()
-        self.assertEqual(notes, [])
-        self.assertEqual([(row["route"], row["action"]) for row in matrix], [("new", "merge-check")])
+    # Scenario: An open removed update has a verified version branch.
+    # Purpose: Leave the PR open for human review without queuing a build or merge job.
+    def test_InterT10_discover_does_not_queue_removed_merge_check(self):
+        self.assertEqual(self.discover(), ([], []))
 
-    # Scenario: Workflow sends route=new plus --merge-check.
-    # Purpose: Read the versioned PR, verify its Git head and merge it as an update.
-    def test_InterT20_cli_merges_verified_removed_update(self):
+    # Scenario: A stale workflow row sends route=new and --merge-check.
+    # Purpose: Return a normal manual-merge skip without touching Git or merging.
+    def test_InterT20_cli_skips_verified_removed_update(self):
         code, output = self.merge()
-        self.assertEqual(code, 0)
-        self.assertIn("已合併", output)
-        self.github.pulls.assert_any_call(self.branch)
-        self.git.assert_called_once_with(self.root, "ls-remote", "--heads", "origin", self.ref)
-        self.github.merge_pr.assert_called_once_with(22, self.head)
+        self.assertEqual(code, 0, output)
+        self.assertIn("移除區 PR 需人工合併", output)
+        self.git.assert_not_called()
+        self.github.merge_pr.assert_not_called()
 
     # Scenario: The same PR is discovered in manual mode.
     # Purpose: Leave the merge decision to the reviewer.
@@ -124,15 +121,6 @@ class RemovedRouteMergeCheckTests(unittest.TestCase):
         self.assertIn("C1", output)
         self.github.merge_pr.assert_not_called()
 
-    # Scenario: The live PR loses the removed-route receipt after discovery.
-    # Purpose: Deny merge when live evidence no longer identifies a removed update.
-    def test_InterT70_live_pr_receipt_is_required(self):
-        self.pull["body"] = self.marker
-        code, output = self.merge()
-        self.assertEqual(code, 0)
-        self.assertIn("removedRoute", output)
-        self.github.merge_pr.assert_not_called()
-
     # Scenario: The versioned PR never had an authentic removed-route receipt.
     # Purpose: Preserve fix1 deduplication for ordinary or malformed PR bodies.
     def test_InterT75_invalid_receipt_is_not_scheduled(self):
@@ -140,24 +128,3 @@ class RemovedRouteMergeCheckTests(unittest.TestCase):
             with self.subTest(body=body):
                 self.listed["body"] = body
                 self.assertEqual(self.discover(), ([], []))
-
-    # Scenario: The PR has a removed-route receipt but is on the legacy branch.
-    # Purpose: Require the versioned update branch in discovery and at merge time.
-    def test_InterT78_legacy_branch_does_not_qualify(self):
-        self.pull["head"]["ref"] = "auto/mod-update/123"
-        self.listed = copy.deepcopy(self.pull)
-        self.git.return_value = f"{self.head}\trefs/heads/auto/mod-update/123"
-        self.assertEqual(self.discover(), ([], []))
-        code, output = self.merge()
-        self.assertEqual(code, 0)
-        self.assertIn("版本分支", output)
-        self.github.merge_pr.assert_not_called()
-
-    # Scenario: The removed update still has unresolved review discussions.
-    # Purpose: Keep the existing pause message and note instead of merging.
-    def test_InterT80_unresolved_threads_use_existing_update_pause(self):
-        self.github.discussions_resolved.return_value = False
-        code, output = self.merge()
-        self.assertEqual((code, output), (0, f"PR #22 略過自動合併，{UNRESOLVED_THREADS}\n"))
-        self.github.note.assert_called_once_with(22, "auto-merge", UNRESOLVED_THREADS)
-        self.github.merge_pr.assert_not_called()

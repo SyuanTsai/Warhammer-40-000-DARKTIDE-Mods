@@ -32,11 +32,8 @@ OFFICIAL_TYPE = re.compile(OFFICIAL_SOURCE.format(
 SECTION = re.compile(r"^# (?P<name>.+?)\s*$")
 REMOVED_ENTRY_REQUIRED = "BLOCKED：README 已有相同 Nexus ID（C1：須為唯一移除區條目）"
 UPDATE_BRANCH_PREFIX = "Update/"
-
-
-def is_version_branch(branch):
-    return bool(branch and re.fullmatch(re.escape(UPDATE_BRANCH_PREFIX) + r"[\w.-]+-[\w.-]+",
-                                        branch, re.ASCII))
+REMOVED_MANUAL_MERGE = "移除區 PR 需人工合併"
+REMOVED_REVIEW_NOTICE = "移除區還原 PR，需人工合併"
 
 
 def mentions_removed_route(body):
@@ -68,7 +65,7 @@ def removed_readme_entry(root, nexus_id):
 
 
 def has_removed_route_receipt(body):
-    """Identify a PR published with the removed-update baseline receipt."""
+    """Validate the removed-update baseline receipt before publication."""
     lines = [line.removeprefix("removedRoute: ") for line in body.splitlines()
              if line.startswith("removedRoute: ")]
     if len(lines) != 1:

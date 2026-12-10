@@ -695,6 +695,7 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                                     route="update" if removed_route else route,
                                     mod_staged=True, emit=emit, branch=branch,
                                     **({"keep_checkout": True} if removed_route else {}),
+                                    **({"removed_review": True} if name is not None else {}),
                                     **({"review": review} if review is not None else {}), **publication)
                 github.resolve(number, resolved, {"technical-localization"})
                 result = f"結果：已建 PR #{pr_number}（{github.pull_url(pr_number)}）"

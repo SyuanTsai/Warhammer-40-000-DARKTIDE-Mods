@@ -5,13 +5,13 @@ import re
 import subprocess
 import time
 
-from scripts.mod_update_watch.issues import FILE_MARKER, GitHubError
+from scripts.mod_update_watch.issues import GitHubError
 from scripts.mod_update_watch.registry import positive_id
 
 from .discover import latest_receipt, matches_issue, receipt_key, target, unresolved_external_label
 from .gate import validate_paths, validate_upstream
 from .records import (
-    REMOVED_ENTRY_REQUIRED, UPDATE_BRANCH_PREFIX, has_removed_route_receipt, is_version_branch, mentions_removed_route,
+    REMOVED_MANUAL_MERGE, REMOVED_REVIEW_NOTICE, UPDATE_BRANCH_PREFIX, has_removed_route_receipt, mentions_removed_route,
 )
 from .report import term_review_from_pr
 from .reviewed import TerminologyEvidence, byte_record, review_record
@@ -166,59 +166,41 @@ def remote_head(git, branch):
     return oid
 
 
-def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_run=False, emit=print,
-                mod=None, read_removed_entry=None, lookup_mod=None):
-    removed_name = None
+def removed_merge_reason(read_removed_entry):
     if read_removed_entry is not None:
         try:
-            removed_name = read_removed_entry()
+            if read_removed_entry() is not None:
+                return REMOVED_MANUAL_MERGE
         except TreeError as error:
-            emit(f"Issue #{number}：{error}")
-            return
-    if removed_name is None and route == "update" and lookup_mod is not None:
+            return f"{REMOVED_MANUAL_MERGE}（{error}）"
+    return None
+
+
+def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_run=False, emit=print,
+                mod=None, read_removed_entry=None, lookup_mod=None):
+    if reason := removed_merge_reason(read_removed_entry):
+        emit(f"Issue #{number}：{reason}，略過合併檢查。")
+        return
+    if route == "update" and lookup_mod is not None:
         mod = lookup_mod()
 
     issue = github.issue(number)
-    unknown_file = False
     if route == "hotfix":
         comments = github.comments(number)
         receipt = latest_receipt(comments, nexus_id)
         matches = (receipt and matches_issue(issue, receipt, route) and receipt_key(receipt) == file_id
                    and not unresolved_external_label(issue, comments))
     else:
-        issue_target = target(issue)
-        matches = issue_target == (nexus_id, file_id)
-        unknown_file = (issue_target == (nexus_id, None)
-                        and FILE_MARKER.findall(issue.get("body") or "") == ["unknown"])
-    if not (matches or unknown_file):
-        emit(f"Issue #{number} 已關閉或目標已變更，略過合併檢查。")
-        return
-
-    if removed_name is not None:
-        if route == "hotfix":
-            emit(f"Issue #{number}：移除區 PR 需要相符的 MAIN 收件，略過合併檢查。")
-            return
-        if unknown_file:
-            # An unknown target must establish its identity before looking up a PR.
-            receipt = latest_receipt(github.comments(number), nexus_id)
-            if not (receipt and matches_issue(issue, receipt, "new") and receipt_key(receipt) == file_id):
-                emit(f"Issue #{number}：移除區 PR 缺少相符的 MAIN 收件，略過合併檢查。")
-                return
-        route = "update"
-    elif unknown_file:
+        matches = target(issue) == (nexus_id, file_id)
+    if not matches:
         emit(f"Issue #{number} 已關閉或目標已變更，略過合併檢查。")
         return
 
     branch = branch_for(nexus_id)
-    if route == "update" and (mod is not None or removed_name is not None):
+    if route == "update" and mod is not None:
         receipt = latest_receipt(github.comments(number), nexus_id)
-        identity_route = "new" if removed_name is not None else route
-        version = receipt.version if receipt and matches_issue(issue, receipt, identity_route) else None
-        if removed_name is not None and (not version or receipt_key(receipt) != file_id):
-            emit(f"Issue #{number}：移除區 PR 缺少相符的 MAIN 收件，略過合併檢查。")
-            return
-        name = removed_name if removed_name is not None else mod.name
-        branch, previous = resolve_update(github.pulls, nexus_id, file_id, name, version)
+        version = receipt.version if receipt and matches_issue(issue, receipt, route) else None
+        branch, previous = resolve_update(github.pulls, nexus_id, file_id, mod.name, version)
         pulls = [previous] if previous else []
     else:
         pulls = github.pulls(branch)
@@ -229,7 +211,9 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
     head = pull.get("head") or {}
     body = pull.get("body") or ""
     marker = pr_marker(body)
-    if pull.get("state") != "open":
+    if mentions_removed_route(body):
+        reason = f"{REMOVED_MANUAL_MERGE}（即時 removedRoute 收據）"
+    elif pull.get("state") != "open":
         reason = "PR 已關閉"
     elif pull.get("draft") is not False:
         reason = "PR 為草稿或無法確認草稿狀態"
@@ -243,31 +227,21 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
         reason = "PR 標記缺少 verified_head"
     elif _has_reviewed_evidence(body) or TERMINOLOGY_MARKER in body:
         reason = "人工核准譯文須人工合併"
-    elif removed_name is None and mentions_removed_route(body):
-        reason = REMOVED_ENTRY_REQUIRED
     elif marker[4] == "new" or route == "new":
         reason = "PR 標記為 route=new"
-    elif removed_name is not None and (marker[4] != "update" or not is_version_branch(branch)
-                                       or not has_removed_route_receipt(body)):
-        reason = "PR 缺少有效的 removedRoute 收據或版本分支"
     elif (marker[4] == "hotfix") != (route == "hotfix"):
         reason = "PR 路線與收件類型不符"
     elif head.get("sha") != verified_head or remote_head(git, branch) != verified_head:
         reason = "PR head 或遠端固定分支 head 與 verified_head 不符"
     else:
-        if removed_name is not None:
-            try:
-                if read_removed_entry() != removed_name:
-                    raise TreeError(REMOVED_ENTRY_REQUIRED)
-            except TreeError as error:
-                emit(f"PR #{pr_number} 略過自動合併，{error}。")
-                return
-        if route == "update" and mod is None and removed_name is None:
+        if route == "update" and mod is None:
             _check_unique_legacy(github.pulls, pull, nexus_id, file_id)
         if not github.discussions_resolved(pull):
             if not dry_run:
                 github.note(pr_number, "auto-merge", UNRESOLVED_THREADS)
             emit(f"PR #{pr_number} 略過自動合併，{UNRESOLVED_THREADS}")
+        elif reason := removed_merge_reason(read_removed_entry):
+            emit(f"PR #{pr_number} 略過自動合併，{reason}。")
         elif dry_run:
             emit(f"PR #{pr_number} 符合自動合併資格（dry-run）。")
         else:
@@ -369,7 +343,13 @@ def _review_target(pull, branch, marker):
 
 def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_oid,
             paths, *, route="update", mod_staged=False, emit=print, branch=None,
-            review=None, terminology_evidence=None, keep_checkout=False):
+            review=None, terminology_evidence=None, keep_checkout=False, removed_review=False):
+    if (keep_checkout or mentions_removed_route(body)) and not has_removed_route_receipt(body):
+        raise TreeError("移除區還原 PR 缺少有效的 removedRoute 收據")
+    removed_review = (removed_review or mentions_removed_route(body)
+                      or mentions_removed_route((previous or {}).get("body") or ""))
+    if removed_review:
+        body = f"{body.rstrip()}\n\n{REMOVED_REVIEW_NOTICE}\n"
     require_reviewed_input(previous, review=review, terminology_request=terminology_evidence)
     marker = pr_marker(body)
     if (not marker or marker[1] != str(nexus_id) or marker[3]
@@ -493,11 +473,13 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
     elif had_blocked:
         github.label(number, "blocked", False)
     sync_term_review(github, pull, body, nexus_id, marker[2], emit=emit)
-    if should_merge(mode, route, conflicts, draft):
+    if removed_review:
+        github.label(number, "needs-human", True)
+    if not removed_review and should_merge(mode, route, conflicts, draft):
         if github.discussions_resolved(pull):
             github.merge_pr(number, head)
         else:
             github.note(number, "auto-merge", UNRESOLVED_THREADS)
-    elif mode == "auto" and conflicts:
+    elif not removed_review and mode == "auto" and conflicts:
         github.note(number, "auto-merge", "暫停自動合併，請先排除三方合併衝突。")
     return number
