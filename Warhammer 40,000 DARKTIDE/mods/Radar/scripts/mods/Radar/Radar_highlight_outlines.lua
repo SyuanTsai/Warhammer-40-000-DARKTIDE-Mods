@@ -7,8 +7,9 @@
 -- or the mission ends. A unit that cannot take the layer (no meshes, or the engine refuses it) is
 -- remembered for the mission and keeps its highlight bracket. A unit a player carries is never
 -- outlined. An outline covers every mesh of a unit, including hidden meshes and ones the game
--- never draws, so on units where those showed (hanging hazard barrels, Heretic Idols) the layer is
--- limited to the meshes of their visible shape.
+-- never draws, so on units where those showed (hanging hazard barrels, Heretic Idols) or would show
+-- (the floor decal of a Defend the Faithful shrine) the layer is limited to the meshes of their
+-- visible shape.
 --
 -- The colour is written again every time an outline is switched on, to the unit and to its
 -- child units, as the game's `OutlineSystem` does; a colour written only while the layer was off
@@ -28,17 +29,19 @@
 -- which shows what was marked and switches off what was not. While only visible targets are
 -- highlighted, the HUD element calls `mod:update_highlight_outline_visibility` every frame, which
 -- hides an outline while level geometry blocks the view of its unit, unless a player has tagged
--- the unit. No outline shows during a cinematic, and every outline is switched off when the radar
--- stops, the mission ends or Radar is disabled or unloaded.
+-- the unit while its "Tagged ... only" filter is on. A hazard barrel is not hidden by geometry
+-- within its bounding radius before its anchor, so one built into a pipe still shows. No outline
+-- shows during a cinematic, and every outline is switched off when the radar stops, the mission
+-- ends or Radar is disabled or unloaded.
 --
 -- Installer module, installed last into Radar's shared runtime environment (see `Radar.lua`).
 -- Contributes `_mark_highlight_outline`, `_sync_highlight_outlines`, `_clear_highlight_outlines`,
 -- `_reset_highlight_outlines` and `mod:update_highlight_outline_visibility`, hooks
 -- `ExtensionManager.unregister_units` and chains `mod.on_disabled` and `mod.on_unload`. Relies on
 -- `_safe_unit_alive`, `_safe_extension_system`, `_safe_unit_outline_extension`,
--- `_safe_gameplay_time`, `_log_once`, the HUD camera and the HUD line-of-sight test from
--- `Radar_runtime_helpers.lua`, and on `mod:is_nearby_highlight_visible_only` from
--- `Radar_tracking.lua`.
+-- `_safe_unit_box_radius`, `_safe_unit_name`, `_safe_gameplay_time`, `_log_once`, the HUD
+-- camera and the HUD line-of-sight test and its description from `Radar_runtime_helpers.lua`, and on
+-- `mod:is_nearby_highlight_visible_only` from `Radar_tracking.lua`.
 -- module: Radar_highlight_outlines
 -- author: LucLeto
 return function(env)
@@ -80,13 +83,16 @@ return function(env)
     --- Locomotion state of a luggable a player is carrying.
     local CARRIED_LOCOMOTION_STATE = "carried"
 
-    --- Meshes the outline layer is limited to, by the root node of the unit they belong to.
+    --- Meshes the outline layer is limited to, by a node of the unit they belong to, its root node where its name is known.
     -- The names were read from the units' resources. A hanging hazard barrel (`rp_hazard_sphere_01`)
     -- keeps the meshes of its exploded state hidden in a `broken` visibility group, which a layer
     -- on every mesh drew as arcs around it; its sphere, ceiling mount and cables are listed, its
     -- decals are not. A Heretic Idol, standing (`rp_collectible_destructible_01`) or hanging
     -- (`rp_collectible_destructible_01_hanging`), carries a glow box and a convex collision hull,
-    -- which drew a box of flat planes around it; its body's four levels of detail are listed.
+    -- which drew a box of flat planes around it; its body's four levels of detail are listed. A
+    -- Defend the Faithful shrine, whose root node's name is unknown, is found by its `candles_01`
+    -- mesh. It lies on a floor decal 2.8 m across, whose outline would be a flat rectangle; its
+    -- body's four levels of detail and its candles are listed.
     local OUTLINE_MESHES_BY_ROOT_NODE = {
         rp_hazard_sphere_01 = {
             "g_hazard_sphere_01",
@@ -106,6 +112,13 @@ return function(env)
             "g_collectible_destructible_01_hanging_body_LOD2",
             "g_collectible_destructible_01_hanging_body_LOD3",
         },
+        candles_01 = {
+            "g_body_01",
+            "g_body_01_LOD1",
+            "g_body_01_LOD2",
+            "g_body_01_LOD3",
+            "candles_01",
+        },
     }
 
     -- ----------------------------------------------------------------------------
@@ -114,9 +127,11 @@ return function(env)
 
     --- Outlined units and their records.
     -- A record holds whether the layer is on (`shown`), whether the last occlusion test hid the
-    -- unit (`occluded`), whether a player has tagged it (`tagged`), its colour channels (`red`,
-    -- `green`, `blue`), the position the occlusion test aims at (`anchor`) and the scan pass that
-    -- last marked the unit (`pass`).
+    -- unit (`occluded`), whether a tag shows it through walls (`tagged`), its colour channels
+    -- (`red`, `green`, `blue`), the position the occlusion test aims at (`anchor`), the radius
+    -- before the anchor within which that test ignores hits (`ignore_radius`), whether that test
+    -- was described in the debug log (`sight_logged`) and the scan pass that last marked the unit
+    -- (`pass`).
     local _outline_by_unit = {}
 
     --- Units carrying the outline layer, also while not outlined, and what the layer went on.
@@ -135,6 +150,9 @@ return function(env)
 
     --- Gameplay time from which the next sync switches culling off again for every shown outline.
     local _outline_next_culling_refresh_t = 0
+
+    --- Whether debug logs were on at the last sync, read once per scan rather than every frame.
+    local _outline_debug_logs_on = false
 
     -- ----------------------------------------------------------------------------
     -- Engine helpers
@@ -520,15 +538,17 @@ return function(env)
     --- Marks a highlight target's unit as outlined in the current scan pass.
     -- Gives the unit its record and outline layer on first contact and keeps its colour. A new
     -- record starts as occluded, so while only visible targets are highlighted its outline
-    -- appears once the HUD has seen the unit, never through a wall first; a tagged unit shows
-    -- through walls anyway. A unit a player carries is left unmarked, so its outline goes off,
-    -- and it gets no bracket either.
+    -- appears once the HUD has seen the unit, never through a wall first; a unit whose tag counts
+    -- shows through walls anyway. A unit a player carries is left unmarked, so its outline goes
+    -- off, and it gets no bracket either.
     -- ?Unit: unit target unit
     -- tab: color ARGB highlight colour
     -- tab: anchor `{ x, y, z }` position the occlusion test aims at
-    -- ?bool: tagged whether a player has tagged the target
+    -- ?bool: tagged whether a tag shows the target through walls
+    -- ?bool: sight_radius whether the occlusion test ignores hits within the unit's bounding radius,
+    -- for a unit whose anchor can lie inside the level geometry it is built into
     -- treturn: bool whether the target is outlined or carried; false keeps the target's bracket
-    function _mark_highlight_outline(unit, color, anchor, tagged)
+    function _mark_highlight_outline(unit, color, anchor, tagged, sight_radius)
         if unit == nil or _outline_refused_units[unit] or not _safe_unit_alive(unit) then
             return false
         end
@@ -553,6 +573,8 @@ return function(env)
                 green = -1,
                 blue = -1,
                 anchor = anchor,
+                ignore_radius = sight_radius and _safe_unit_box_radius(unit) or 0,
+                sight_logged = false,
                 pass = _outline_pass,
             }
             _outline_by_unit[unit] = record
@@ -584,6 +606,7 @@ return function(env)
         local cinematic_active = _is_cinematic_active()
 
         _outline_cinematic_active = cinematic_active
+        _outline_debug_logs_on = mod:get("debug_mode") == true
 
         for unit, record in pairs(_outline_by_unit) do
             if record.pass ~= pass then
@@ -627,8 +650,9 @@ return function(env)
     end
 
     --- Hides each untagged outline while level geometry blocks the view of its unit, and shows it again in view.
-    -- Called by the HUD element every frame while only visible targets are highlighted. A tagged
-    -- unit shows through walls without a test. The test is the game's own interaction marker
+    -- Called by the HUD element every frame while only visible targets are highlighted. A unit
+    -- whose tag counts shows through walls without a test. With debug logs on, the first test that
+    -- hides an outline with a bounding radius is described once in the log. The test is the game's own interaction marker
     -- line-of-sight check, which ignores the unit's own collider that an anchor inside the prop
     -- would always hit.
     -- tab: hud_element HUD element whose camera is used
@@ -651,9 +675,15 @@ return function(env)
             local occluded = false
 
             if not record.tagged then
-                local ok, hidden = pcall(is_hidden, self, camera_position, record.anchor, unit)
+                local ok, hidden = pcall(is_hidden, self, camera_position, record.anchor, unit, record.ignore_radius)
 
                 occluded = ok and hidden == true
+
+                if occluded and record.ignore_radius > 0 and _outline_debug_logs_on and not record.sight_logged then
+                    record.sight_logged = true
+                    self:info("[Radar] outline sight | unit=%s %s", _safe_unit_name(unit),
+                        self:describe_hud_target_line_of_sight(camera_position, record.anchor, unit, record.ignore_radius))
+                end
             end
 
             record.occluded = occluded

@@ -6,9 +6,9 @@
 -- or glyph.
 --
 -- Explicit module loaded by `ui/Radar_hud_element.lua` through `mod:io_dofile`; the chunk
--- returns the pool size, the ensure, clear and draw helpers, and the helper that centres a
--- square marker layer on its icon. The widgets are stored on the HUD element instance passed in
--- as `self`.
+-- returns the pool size, the ensure, clear and draw helpers, the helper that centres a square
+-- marker layer on its icon, and the gap of an overlay beside the icon. The widgets are stored on
+-- the HUD element instance passed in as `self`.
 -- module: Radar_hud_widgets
 -- author: LucLeto
 local mod = get_mod("Radar")
@@ -20,6 +20,7 @@ local Gui = Gui
 local Vector2 = Vector2
 local Vector3 = Vector3
 local math_floor = math.floor
+local math_max = math.max
 local string_format = string.format
 
 -- ----------------------------------------------------------------------------
@@ -33,10 +34,11 @@ local MAX_RADAR_MARKERS = 301
 -- The marker definition's other two layers, the marked ring (a texture with material values) and
 -- the glyph (a text pass), are left to `UIWidget.draw`. A teammate's coherency frame and an enemy's
 -- threat frame, each with its flash, are only in the second list, which a widget is drawn from
--- while it shows a frame, so every other marker loops over the six layers it can have.
+-- while it shows a frame, so every other marker loops over the seven layers it can have.
 local MARKER_TEXTURE_LAYERS = {
     "radius_icon",
     "plate_icon",
+    "fill_icon",
     "icon",
     "overlay_icon",
     "title_icon",
@@ -48,12 +50,18 @@ local MARKER_COHERENCY_TEXTURE_LAYERS = {
     "flash_icon",
     "plate_icon",
     "ring_icon",
+    "fill_icon",
     "icon",
     "overlay_icon",
     "title_icon",
     "arrow_icon",
 }
 local MARKER_COHERENCY_TEXTURE_LAYER_COUNT = #MARKER_COHERENCY_TEXTURE_LAYERS
+--- An overlay placed beside a marker's icon keeps `gap_ratio` of the icon size from it, at least `min_gap` pixels.
+local MARKER_SIDE_LAYER = {
+    gap_ratio = 0.1,
+    min_gap = 1,
+}
 
 -- ----------------------------------------------------------------------------
 -- Mutable state
@@ -115,6 +123,9 @@ local WidgetVisibility = {
     end,
     has_ring_icon = function(content)
         return content.ring_icon ~= nil and content.ring_icon ~= ""
+    end,
+    has_fill_icon = function(content)
+        return content.fill_icon ~= nil and content.fill_icon ~= ""
     end,
     has_flash_icon = function(content)
         return content.flash_icon ~= nil and content.flash_icon ~= ""
@@ -310,11 +321,12 @@ end
 
 --- Builds the widget definition shared by every pooled radar marker.
 -- Passes are listed bottom to top by layer offset; radius icon, flash, marked ring, backplate,
--- ring, base icon or glyph, overlay icon, title icon and vertical arrow. The backplate sits below
+-- ring, fill, base icon or glyph, overlay icon, title icon and vertical arrow. The backplate sits below
 -- the base icon and only draws for markers that name one, so enemy markers, which build
 -- their own background into the base icon, are unaffected unless their category shows threat
 -- awareness. The flash and the ring are the teammate coherency and enemy threat layers, drawn
--- below the base icon as well.
+-- below the base icon as well. The fill sits right below the base icon and colours what an
+-- emblem's art cuts out, such as Rodin Karnak's skull.
 -- treturn: tab widget definition
 local function _marker_definition()
     return UIWidget.create_definition({
@@ -391,6 +403,19 @@ local function _marker_definition()
                 color = _white_widget_color(),
             },
             visibility_function = WidgetVisibility.has_ring_icon,
+        },
+        {
+            pass_type = "texture",
+            value_id = "fill_icon",
+            style_id = "fill_icon",
+            style = {
+                vertical_alignment = "top",
+                horizontal_alignment = "left",
+                offset = { 0, 0, 9 },
+                size = { 16, 16 },
+                color = _white_widget_color(),
+            },
+            visibility_function = WidgetVisibility.has_fill_icon,
         },
         {
             pass_type = "texture",
@@ -512,6 +537,7 @@ local function _clear_marker_widget(widget)
     widget.content.glyph_icon = ""
     widget.content.plate_icon = nil
     widget.content.ring_icon = nil
+    widget.content.fill_icon = nil
     widget.content.overlay_icon = nil
     widget.content.title_icon = nil
     widget.content.arrow_icon = nil
@@ -548,6 +574,24 @@ local function _centre_marker_layer(layer_style, icon_x, icon_y, icon_size, base
     offset[3] = z
     size[1] = icon_size + margin * 2
     size[2] = icon_size + margin * 2
+end
+
+--- Returns the gap between a marker's icon and an overlay beside it.
+-- Without a ratio of its own the gap is `gap_ratio` of the icon size, at least `min_gap` pixels.
+-- A crate whose icon art sits inside a wider transparent margin than the pickup crates' passes
+-- its own share of the icon size, which may be below zero, so the overlay's art keeps the same
+-- distance from the icon's art as on a pickup.
+-- number: icon_size drawn icon size
+-- ?number: gap_ratio the marker's own gap as a share of its icon size
+-- treturn: int gap in pixels, below zero where the boxes overlap
+local function _marker_side_gap(icon_size, gap_ratio)
+    if gap_ratio ~= nil then
+        return math_floor(icon_size * gap_ratio + 0.5)
+    end
+
+    local side = MARKER_SIDE_LAYER
+
+    return math_max(side.min_gap, math_floor(icon_size * side.gap_ratio + 0.5))
 end
 
 --- Creates the Auspex frame widget on the HUD element on first use.
@@ -677,4 +721,5 @@ return {
     clear_marker_widget = _clear_marker_widget,
     draw_marker_widget = _draw_marker_widget,
     centre_marker_layer = _centre_marker_layer,
+    marker_side_gap = _marker_side_gap,
 }
