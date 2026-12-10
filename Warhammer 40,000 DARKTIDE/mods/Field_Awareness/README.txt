@@ -1,3 +1,8 @@
+FIELD AWARENESS 1.7.2 - TRASH-MOB OUTLINE DEBUGGER
+December 8, 2026: I added a trash-mob outline debugger to investigate intermittent bright orange outlines during hordes. Record trash-mob outlines appears below performance diagnostics and defaults to Off. The optional Windows recorder saves game-window images and exports a local report at the end of each match.
+For setup and report locations, see tools/outline_recorder/README.txt.
+FIELD AWARENESS 1.7.1 - OUTLINE RECORDING SWITCH
+December 8, 2026: I added a saved Record trash-mob outlines switch below performance diagnostics for players with the separate horde recorder installed. It defaults to Off.
 FIELD AWARENESS 1.7.0 - IVORY TEAMMATE COIN
 
 October 23, 2026: The human squadmate clasped-hands coin now uses warm ivory

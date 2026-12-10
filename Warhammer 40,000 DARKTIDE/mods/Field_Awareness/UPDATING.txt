@@ -1,5 +1,5 @@
-FIELD AWARENESS 1.7.0 - INSTALL / UPDATE
-Creator: joERodman. Accepted for upload on October 23, 2026.
+FIELD AWARENESS 1.7.2 - INSTALL / UPDATE
+Creator: joERodman.
 
 1. Close Darktide and back up your current mod folder and saved preferences.
 2. Extract this ZIP. Copy its mods/Field_Awareness folder into your game's mods
