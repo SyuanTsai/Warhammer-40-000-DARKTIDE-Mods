@@ -437,10 +437,21 @@
 - 原版 MOD：[Ovenproof's Scoreboard Plugin](https://www.nexusmods.com/warhammer40kdarktide/mods/241)
 - MOD 網站最後更新日期：Last updated 22 February 2024, 10:22AM
 - MOD 版本：1.4.2
-- Patch 網站最後更新日期：Last updated 08 December 2026, 05:18PM
-- Patch 版本：1.14.4
-- MOD 檔案名稱：OvenProof's Scoreboard Plugin - Community Patch 514 1.14.4 2026-12-08T09-18Z DEJ2kE0hj.zip
-- 手動維護最後下載日期：2026-12-09
+- Patch 網站最後更新日期：Last updated 10 December 2026, 07:49PM
+- Patch 版本：1.15.1
+- MOD 檔案名稱：OvenProof's Scoreboard Plugin - Community Patch 514 1.15.1 2026-12-10T11-49Z Ci3ojiVzi.zip
+- 手動維護最後下載日期：2026-12-11
+- Nexus MOD ID: 514
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/514
+- Nexus page version: 1.15.1
+- Nexus last updated: 2026-12-10T11:49:24.0000000+00:00
+- Main file ID: 10567
+- Main file version: 1.15.1
+- Main file uploaded at UTC: 2026-12-10T11:49:24.0000000+00:00
+- Archive filename: OvenProof's Scoreboard Plugin - Community Patch 514 1.15.1 2026-12-10T11-49Z Ci3ojiVzi.zip
+- Archive size bytes: 45854
+- Archive SHA-256: da064ddfa62b2b909db0efac91ad1345c7ca3b77537a5a0c421b65fc9787af02
+- Acquisition method: manual-queue
 - GitHub :
 - Source=>  https://github.com/Backup158/DarktideOvenproofScoreboardPluginPatch
 - Fork  =>  https://github.com/SyuanTsai/Darktide-Mods-OvenproofScoreboardPluginPatch
