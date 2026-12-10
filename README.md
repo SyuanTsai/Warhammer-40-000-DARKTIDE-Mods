@@ -291,10 +291,21 @@
 
 ### [Spidey Sense](https://www.nexusmods.com/warhammer40kdarktide/mods/268)
     蜘蛛感應 - 畫面顯示特定敵人位置
-- MOD 網站最後更新日期：Last updated 22 October 2026, 11:37PM
-- MOD 版本：7.9.2
-- MOD 檔案名稱：Spidey Sense 7.9.2 268 7.9.2 2026-10-22T15-37Z L8cAq8xEz
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 10 December 2026, 08:43PM
+- MOD 版本：7.10.0
+- MOD 檔案名稱：Spidey Sense 7.10.0 268 7.10.0 2026-12-10T12-43Z 3OsdoOLyr.zip
+- 手動維護最後下載日期：2026-12-11
+- Nexus MOD ID: 268
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/268
+- Nexus page version: 7.10.0
+- Nexus last updated: 2026-12-10T12:43:44.0000000+00:00
+- Main file ID: 10572
+- Main file version: 7.10.0
+- Main file uploaded at UTC: 2026-12-10T12:43:44.0000000+00:00
+- Archive filename: Spidey Sense 7.10.0 268 7.10.0 2026-12-10T12-43Z 3OsdoOLyr.zip
+- Archive size bytes: 43038
+- Archive SHA-256: 74aa441670cd24583445ad3d6fa1258dae62b1dcb636d2329e9ce4b3a93ea8ce
+- Acquisition method: manual-queue
 - GitHub :
 - Source=>  https://github.com/Wobin/SpideySense
 - Fork  =>  https://github.com/SyuanTsai/Darktide-Mod-SpideySense
