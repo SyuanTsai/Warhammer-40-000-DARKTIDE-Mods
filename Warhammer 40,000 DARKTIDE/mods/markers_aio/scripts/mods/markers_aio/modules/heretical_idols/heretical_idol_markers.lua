@@ -3,7 +3,6 @@ local HereticalIdolTemplate =
 	mod:io_dofile("markers_aio/scripts/mods/markers_aio/modules/heretical_idols/heretical_idol_markers_template")
 
 local HudElementWorldMarkers = require("scripts/ui/hud/elements/world_markers/hud_element_world_markers")
-local HUDElementInteractionSettings = require("scripts/ui/hud/elements/interaction/hud_element_interaction_settings")
 local DestructibleExtension = require("scripts/extension_systems/destructible/destructible_extension")
 local UIWidget = require("scripts/managers/ui/ui_widget")
 
@@ -41,16 +40,28 @@ DestructibleExtension.update = function(self, unit, dt, t)
 		self._timer_to_despawn = math.max(self._timer_to_despawn, 0)
 
 		if self._timer_to_despawn == 0 then
-			-- self._owner_system:disable_update_function(self.__class_name, "update", self._unit, self)
-			Managers.state.unit_spawner:mark_for_deletion(unit)
+			local state = Managers and Managers.state
+			local unit_spawner = state and state.unit_spawner
+
+			if unit_spawner then
+				unit_spawner:mark_for_deletion(unit)
+			end
 		end
 	end
 
 	if self._collectible_data and mod.frame_settings.mod_enabled then
+		local destruction_info = self._destruction_info
+		local current_stage_index = destruction_info and destruction_info.current_stage_index
 		local collectible_unit = self._collectible_data.unit
 		local section_id = self._collectible_data.section_id
 
-		if collectible_unit and section_id and mod.current_heretical_idol_markers[section_id] ~= collectible_unit then
+		if
+			current_stage_index
+			and current_stage_index > 0
+			and collectible_unit
+			and section_id
+			and mod.current_heretical_idol_markers[section_id] ~= collectible_unit
+		then
 			mod.add_heretical_idol_marker(self, collectible_unit, section_id)
 		end
 	end
@@ -59,8 +70,20 @@ end
 DestructibleExtension._cb_world_markers_list_request = function(self, world_markers)
 	self._world_markers_list = world_markers
 end
+
+local function request_world_markers_list(self)
+	if not self then
+		return
+	end
+
+	self._aio_world_markers_list_callback = self._aio_world_markers_list_callback
+		or callback(self, "_cb_world_markers_list_request")
+
+	Managers.event:trigger("request_world_markers_list", self._aio_world_markers_list_callback)
+end
+
 DestructibleExtension._add_damage = function(self, damage_amount, attack_direction, force_destruction, attacking_unit)
-	Managers.event:trigger("request_world_markers_list", callback(self, "_cb_world_markers_list_request"))
+	request_world_markers_list(self)
 
 	local destruction_info = self._destruction_info
 	local unit = self._unit
@@ -94,22 +117,30 @@ DestructibleExtension._add_damage = function(self, damage_amount, attack_directi
 			self:_dequeue_stage(attack_direction, false)
 
 			if self._collectible_data then
-				local collectibles_manager = Managers.state.collectibles
+				local state = Managers and Managers.state
+				local collectibles_manager = state and state.collectibles
 
-				collectibles_manager:collectible_destroyed(self._collectible_data, attacking_unit)
+				if collectibles_manager then
+					collectibles_manager:collectible_destroyed(self._collectible_data, attacking_unit)
+				end
 			end
 		elseif self._is_server then
 			Unit.flow_event(unit, "lua_damage_taken")
 
-			local is_level_unit, unit_id = Managers.state.unit_spawner:game_object_id_or_level_index(unit)
+			local state = Managers and Managers.state
+			local unit_spawner = state and state.unit_spawner
+			local game_session_manager = state and state.game_session
 
-			Managers.state.game_session:send_rpc_clients("rpc_destructible_damage_taken", unit_id, is_level_unit)
+			if unit_spawner and game_session_manager then
+				local is_level_unit, unit_id = unit_spawner:game_object_id_or_level_index(unit)
+				game_session_manager:send_rpc_clients("rpc_destructible_damage_taken", unit_id, is_level_unit)
+			end
 		end
 	end
 end
 
 DestructibleExtension.rpc_destructible_last_destruction = function(self)
-	Managers.event:trigger("request_world_markers_list", callback(self, "_cb_world_markers_list_request"))
+	request_world_markers_list(self)
 
 	Unit.flow_event(self._unit, "lua_last_destruction")
 
@@ -154,35 +185,42 @@ local add_templates = function()
 end
 
 mod.add_heretical_idol_marker = function(self, unit, section_id)
-	if fs.heretical_idol_enable then
-		HereticalIdolTemplate.section_id = section_id
-		local marker_type = HereticalIdolTemplate.name
+	if not fs.heretical_idol_enable or not section_id or not unit or not Unit.alive(unit) then
+		return
+	end
 
-		add_templates()
+	HereticalIdolTemplate.section_id = section_id
+	local marker_type = HereticalIdolTemplate.name
 
-		Managers.event:trigger("request_world_markers_list", callback(self, "_cb_world_markers_list_request"))
+	add_templates()
+	request_world_markers_list(self)
 
-		if section_id then
-			if Unit.alive(unit) then
-				if mod.current_heretical_idol_markers[section_id] == nil then
-					Managers.event:trigger("add_world_marker_unit", marker_type, unit)
-					mod.current_heretical_idol_markers[section_id] = unit
-				end
-			end
-		end
+	if mod.current_heretical_idol_markers[section_id] ~= unit then
+		Managers.event:trigger("add_world_marker_unit", marker_type, unit)
+		mod.current_heretical_idol_markers[section_id] = unit
 	end
 end
 
 mod.remove_heretical_idol_marker = function(self, unit, section_id)
+	if section_id and mod.current_heretical_idol_markers[section_id] == unit then
+		mod.current_heretical_idol_markers[section_id] = nil
+	end
+
 	if self and self._world_markers_list and unit then
 		for _, marker in pairs(self._world_markers_list) do
-			if marker.markers_aio_type and marker.markers_aio_type == "heretical_idol" then
-				if marker.unit and marker.unit == unit then
-					marker.draw = false
+			if
+				marker
+				and marker.unit == unit
+				and (marker.markers_aio_type == "heretical_idol" or marker.type == HereticalIdolTemplate.name)
+			then
+				marker.draw = false
+
+				if marker.widget then
 					marker.widget.visible = false
 					marker.widget.alpha_multiplier = 0
-					Managers.event:trigger("remove_world_marker", marker.id)
 				end
+
+				Managers.event:trigger("remove_world_marker", marker.id)
 			end
 		end
 	end
@@ -218,9 +256,6 @@ mod.update_marker_icon = function(self, marker)
 
 			marker.template.screen_clamp = fs.heretical_idol_keep_on_screen
 			marker.block_screen_clamp = false
-
-			local max_spawn_distance_sq = max_distance * max_distance
-			HUDElementInteractionSettings.max_spawn_distance_sq = max_spawn_distance_sq
 
 			marker.template.max_distance = max_distance
 			marker.template.fade_settings.distance_max = max_distance

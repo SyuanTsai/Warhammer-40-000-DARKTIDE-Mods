@@ -303,7 +303,7 @@ function Invoke-LocalizationSkillClassification {
             foreach ($record in $classification.Classifications) { $classifications.Add($record) }
         }
         catch {
-            [Console]::Error.WriteLine("Skill classification failed for {0}: {1}" -f $modPath, $_.Exception.Message)
+            [Console]::Error.WriteLine(("Skill classification failed for {0}: {1}" -f $modPath, $_.Exception.Message))
             foreach ($request in $modRequests) {
                 $classifications.Add([ordered]@{
                     path = [string]$request.path; modRelativePath = [string]$request.modRelativePath

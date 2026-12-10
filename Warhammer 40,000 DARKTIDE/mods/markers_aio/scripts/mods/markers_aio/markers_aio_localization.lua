@@ -1,6 +1,5 @@
 local mod = get_mod("markers_aio")
-mod.version = "2.17.2"
-mod:info("Markers Improved AIO Improved is installed, using version: " .. tostring(mod.version))
+local gradient_text = mod:io_dofile("markers_aio/scripts/mods/markers_aio/utils/gradient_text")
 
 mod.lookup_border_color = function(colour_string)
 	local border_colours = {
@@ -82,48 +81,16 @@ local insert_fonts = function(localisation_table)
 	end
 end
 
-local function lerp(a, b, t)
-	return a + (b - a) * t
-end
+local title_colour = colours.title
 
-local function utf8_chars(s)
-	local chars = {}
-	for char in string.gmatch(s, "[%z\1-\127\194-\244][\128-\191]*") do
-		table.insert(chars, char)
-	end
-	return chars
-end
-
-mod.gradientText = function(text, startColor, endColor, colorSpaces)
-	local result = ""
-	local chars = utf8_chars(text)
-	local visibleIndex = 0
-
-	for _, char in ipairs(chars) do
-		if colorSpaces or char ~= " " then
-			visibleIndex = visibleIndex + 1
-		end
+mod.gradientText = function(text, start_colour, end_colour, colour_spaces)
+	if type(gradient_text) ~= "function" then
+		return text
 	end
 
-	local currentIndex = 0
+	local gradient = gradient_text(text, start_colour, end_colour, colour_spaces) or ""
 
-	for _, char in ipairs(chars) do
-		if not colorSpaces and char == " " then
-			result = result .. char
-		else
-			currentIndex = currentIndex + 1
-			local t = (visibleIndex <= 1) and 0 or (currentIndex - 1) / (visibleIndex - 1)
-
-			local r = math.floor(lerp(startColor[1], endColor[1], t))
-			local g = math.floor(lerp(startColor[2], endColor[2], t))
-			local b = math.floor(lerp(startColor[3], endColor[3], t))
-
-			result = result .. string.format("{#color(%d,%d,%d)}%s", r, g, b, char)
-		end
-	end
-
-	result = "{#color(" .. colours.title .. ")} " .. result .. "{#reset()}"
-	return result
+	return "{#color(" .. title_colour .. ")} " .. gradient .. "{#reset()}"
 end
 
 local colours = {
@@ -192,13 +159,96 @@ local loc = {
 		en = "AMMO WASTAGE INDICATORS",
 	},
 
-	-- Tab names (used in settings UI)
 	tab_general = {
 		en = "General",
 		fr = "Général",
 		ru = "Общие",
 		["zh-tw"] = "一般",
 		["zh-cn"] = "通用",
+	},
+	tab_pickup_names = {
+		en = "Pickup Names",
+		fr = "Noms des objets",
+		ru = "Названия предметов",
+		["zh-tw"] = "拾取物名稱",
+		["zh-cn"] = "物品名称",
+	},
+	pickup_names_settings = {
+		en = "Pickup Names",
+		fr = "Noms des objets",
+		ru = "Названия предметов",
+		["zh-tw"] = "拾取物名稱",
+		["zh-cn"] = "物品名称",
+	},
+	pickup_name_target = {
+		en = "Pickup to Rename",
+		fr = "Objet à renommer",
+		ru = "Предмет для переименования",
+		["zh-tw"] = "要重新命名的拾取物",
+		["zh-cn"] = "要重命名的物品",
+	},
+	pickup_name_target_tooltip = {
+		en = "Select the base-game pickup name to override.",
+		fr = "Sélectionnez le nom d'objet du jeu à remplacer.",
+		ru = "Выберите название предмета игры для замены.",
+		["zh-tw"] = "選擇要覆寫的遊戲原生拾取物名稱。",
+		["zh-cn"] = "选择要覆盖的游戏原生物品名称。",
+	},
+	pickup_name_reset = {
+		en = "Reset",
+		fr = "Réinitialiser au nom d'origine",
+		ru = "Сбросить до исходного названия",
+		["zh-tw"] = "重設",
+		["zh-cn"] = "重置为原始名称",
+	},
+	pickup_name_reset_tooltip = {
+		en = "Resets the currently selected item to it's default name.",
+		fr = "Réinitialise l'objet sélectionné à son nom d'origine.",
+		ru = "Сбрасывает выбранный предмет к исходному названию.",
+		["zh-tw"] = "將目前選取的拾取物重設為預設名稱。",
+		["zh-cn"] = "将当前选中的物品重置为默认名称。",
+	},
+	pickup_name_reset_all = {
+		en = "Reset All",
+		fr = "Tout réinitialiser",
+		ru = "Сбросить все",
+		["zh-tw"] = "全部重設",
+		["zh-cn"] = "全部重置",
+	},
+	pickup_name_reset_all_tooltip = {
+		en = "Resets every pickup name to its default name.",
+		fr = "Réinitialise tous les noms d'objets à leur nom d'origine.",
+		ru = "Сбрасывает все названия предметов к исходным названиям.",
+		["zh-tw"] = "將所有拾取物名稱重設為預設名稱。",
+		["zh-cn"] = "将所有物品名称重置为默认名称。",
+	},
+	pickup_name_reset_all_description = {
+		en = "Reset every pickup name to its default name? This cannot be undone.",
+		fr = "Réinitialiser tous les noms d'objets à leur nom d'origine ? Cette action est irréversible.",
+		ru = "Сбросить все названия предметов к исходным названиям? Это действие нельзя отменить.",
+		["zh-tw"] = "要將所有拾取物名稱重設為預設名稱嗎？此動作無法復原。",
+		["zh-cn"] = "确定要将所有物品名称重置为默认名称吗？此操作无法撤销。",
+	},
+	pickup_name_replacement = {
+		en = "Replacement Name",
+		fr = "Nouveau nom",
+		ru = "Новое название",
+		["zh-tw"] = "替代名稱",
+		["zh-cn"] = "替代名称",
+	},
+	pickup_name_replacement_tooltip = {
+		en = "Starts with the selected base-game name. Edit it to rename that pickup everywhere. Clear it to restore the base name.",
+		fr = "Affiche le nom d'origine sélectionné. Modifiez-le pour renommer l'objet partout. Effacez-le pour restaurer le nom d'origine.",
+		ru = "Показывает выбранное исходное название. Измените его, чтобы переименовать предмет везде. Очистите, чтобы вернуть исходное имя.",
+		["zh-tw"] = "預設為所選的遊戲原生名稱。編輯後會在所有地方重新命名該拾取物；清空即可恢復原生名稱。",
+		["zh-cn"] = "会显示所选的游戏原名。编辑即可在所有位置重命名该物品。清空则恢复原名。",
+	},
+	pickup_name_placeholder = {
+		en = "Enter a replacement name...",
+		fr = "Saisissez un nouveau nom...",
+		ru = "Введите новое название...",
+		["zh-tw"] = "輸入替代名稱……",
+		["zh-cn"] = "输入替代名称...",
 	},
 	tab_ammo_med = {
 		en = "Ammo & Med",
@@ -278,10 +328,10 @@ local loc = {
 		["zh-cn"] = "活动",
 	},
 	tab_objective = {
-		en = "OBJECTIVE MARKERS",
+		en = "Objectives",
 		fr = "Objectifs",
 		ru = "Задачи",
-		["zh-tw"] = "任務目標標記",
+		["zh-tw"] = "任務目標",
 		["zh-cn"] = "目标",
 	},
 	objective_require_line_of_sight_tooltip = {
@@ -385,11 +435,6 @@ local loc = {
 			.. colours.text
 			.. ")}Alfthebigheaded\n"
 			.. "{#color("
-			.. colours.subtitle
-			.. ")}Version: {#color("
-			.. colours.text
-			.. ")}"
-			.. mod.version
 			.. "{#reset()}",
 		fr = "Combine tous mes mods 'Marqueurs' en un seul paquet facile à installer. ",
 		ru = "{#color("
@@ -402,11 +447,6 @@ local loc = {
 			.. colours.text
 			.. ")}Alfthebigheaded\n"
 			.. "{#color("
-			.. colours.subtitle
-			.. ")}Версия: {#color("
-			.. colours.text
-			.. ")}"
-			.. mod.version
 			.. "{#reset()}",
 		["zh-tw"] = "將所有「標記」模組整合成一個方便安裝的套件。",
 		["zh-cn"] = "为各类可收集物品添加全新标记，支持距离、颜色、视野显示等设置，内置殉道者颅骨收集攻略等功能。",
@@ -4763,6 +4803,27 @@ local loc = {
 	},
 }
 
+local category_toggle_localizations = {
+	tab_category_toggles = {
+		en = "Category Toggles",
+		fr = "Bascules de catégorie",
+		ru = "Переключатели категорий",
+		["zh-tw"] = "類別開關",
+		["zh-cn"] = "类别切换",
+	},
+	category_toggle_tooltip = {
+		en = "Show or hide this settings category. When disabled, its individual settings and marker features are ignored.",
+		fr = "Afficher ou masquer cette catégorie de paramètres. Lorsqu'elle est désactivée, ses paramètres individuels et ses fonctionnalités de marqueur sont ignorés.",
+		ru = "Показать или скрыть эту категорию настроек. При отключении её отдельные настройки и функции маркеров игнорируются.",
+		["zh-tw"] = "顯示或隱藏此設定類別。停用時，會忽略該類別的個別設定與標記功能。",
+		["zh-cn"] = "显示或隐藏此设置类别。禁用时，其单独设置和标记功能都会被忽略。",
+	},
+}
+
+for key, value in pairs(category_toggle_localizations) do
+	loc[key] = value
+end
+
 local proximity_localizations = {
 	tab_proximity = {
 		en = "Proximity Alerts",
@@ -4786,10 +4847,10 @@ local proximity_localizations = {
 		["zh-cn"] = "通知位置",
 	},
 	proximity_message_destination_tooltip = {
-		en = "Where proximity alerts appear.",
+		en = "Choose where proximity alerts appear.",
 		fr = "Où afficher les alertes de proximité.",
 		ru = "Где отображать оповещения о близости.",
-		["zh-tw"] = "接近警告的顯示位置。",
+		["zh-tw"] = "選擇接近警告的顯示位置。",
 		["zh-cn"] = "显示邻近警告的位置",
 	},
 	chat = {
@@ -4821,17 +4882,17 @@ local proximity_localizations = {
 		["zh-cn"] = "{name} 在附近",
 	},
 	proximity_message_format_placeholder = {
-		en = "{a/an} {name} nearby",
+		en = "You sense the presence of {a/an} {name} nearby...",
 		fr = "{name} à proximité",
 		ru = "{name} рядом",
-		["zh-tw"] = "附近有{a/an}{name}",
+		["zh-tw"] = "你感覺到附近有{a/an}{name}……",
 		["zh-cn"] = "{name} 在附近",
 	},
 	proximity_message_format_tooltip = {
-		en = "Edit the notification text. \n\n{name} is replaced with the marker name, \n\n{a/an} with 'a' or 'an' depending on the name.",
+		en = "Edit the notification text. \n\nFORMATTING: \n{name} is replaced with the marker name, \n\n{a/an} with 'a' or 'an' depending on the name.",
 		fr = "Modifiez le texte de la notification. {name} est remplacé par le nom du marqueur, {a/an} par « un » ou « une » selon le nom.",
 		ru = "Измените текст уведомления. {name} заменяется на название маркера, {a/an} — на «a» или «an» в зависимости от названия.",
-		["zh-tw"] = "編輯通知文字。\n\n{name} 會替換為標記名稱，\n\n{a/an} 會依名稱替換為「a」或「an」。",
+		["zh-tw"] = "編輯通知文字。\n\n格式：\n{name} 會替換為標記名稱，\n\n{a/an} 會依名稱替換為「a」或「an」。",
 		["zh-cn"] = "编辑通知文字。{name} 将替换为标记名称，{a/an} 会依据名称替换为适当的冠词。",
 	},
 	proximity_enable = {
@@ -4842,10 +4903,10 @@ local proximity_localizations = {
 		["zh-cn"] = "启用邻近警告",
 	},
 	proximity_enable_tooltip = {
-		en = "Sends a notification when you enter range of an enabled marker type.",
+		en = "Sends a notification when you enter range of a specific pickup.",
 		fr = "Envoie une notification lorsque vous entrez dans la portée d'un type de marqueur activé.",
 		ru = "Отправляет уведомление при входе в зону действия включённого типа маркера.",
-		["zh-tw"] = "進入已啟用標記類型的範圍時，傳送通知。",
+		["zh-tw"] = "進入特定拾取物的範圍時，傳送通知。",
 		["zh-cn"] = "当您进入已启用标记类型的范围时，发送通知。",
 	},
 	proximity_range = {
@@ -4863,11 +4924,25 @@ local proximity_localizations = {
 		["zh-cn"] = "触发邻近警告的距离（米）。",
 	},
 	proximity_type_tooltip = {
-		en = "Send an alert when entering range of this marker type.",
+		en = "Toggle proximity notifications for this specific pickup.",
 		fr = "Envoyer une alerte lors de l'entrée dans la portée de ce type de marqueur.",
 		ru = "Отправлять оповещение при входе в зону этого типа маркера.",
-		["zh-tw"] = "進入此標記類型的範圍時傳送警告。",
+		["zh-tw"] = "切換此特定拾取物的接近通知。",
 		["zh-cn"] = "进入此标记类型范围时发送警告。",
+	},
+	proximity_category_tooltip = {
+		en = "Toggle proximity alerts for this category.",
+		fr = "Activez les alertes de proximité pour cette catégorie, puis choisissez les objets ci-dessous qui doivent les déclencher.",
+		ru = "Включите оповещения о близости для этой категории, затем выберите предметы ниже, которые будут их вызывать.",
+		["zh-tw"] = "切換此類別的接近警告。",
+		["zh-cn"] = "启用此类别的邻近警报，然后选择下方哪些物品会触发警报。",
+	},
+	proximity_subtype_tooltip = {
+		en = "Toggle proximity notifications for this specific pickup.",
+		fr = "Envoyer une alerte lors de l'entrée dans la portée de cet objet précis.",
+		ru = "Отправлять оповещение при входе в зону этого конкретного предмета.",
+		["zh-tw"] = "切換此特定拾取物的接近通知。",
+		["zh-cn"] = "进入此特定物品范围时发送警报。",
 	},
 }
 
@@ -4988,6 +5063,109 @@ for key, value in pairs(proximity_type_names) do
 	loc["proximity_type_" .. key] = value
 end
 
+local proximity_subtype_names = {
+	ammo_med_small_clip = { en = "Small Ammo Clip", ["zh-tw"] = "小型彈匣" },
+	ammo_med_large_clip = { en = "Large Ammo Clip", ["zh-tw"] = "大型彈匣" },
+	ammo_med_small_grenade = { en = "Small Grenade", ["zh-tw"] = "小型手榴彈" },
+	ammo_med_ammo_cache_pocketable = { en = "Ammo Crate (Pocketable)", ["zh-tw"] = "彈藥箱（可攜帶）" },
+	ammo_med_ammo_cache_deployable = { en = "Ammo Crate (Deployable)", ["zh-tw"] = "彈藥箱（已部署）" },
+	ammo_med_medical_crate_pocketable = { en = "Medical Crate (Pocketable)", ["zh-tw"] = "醫療箱（可攜帶）" },
+	ammo_med_medical_crate_deployable = { en = "Medical Crate (Deployable)", ["zh-tw"] = "醫療箱（已部署）" },
+	ammo_med_health_station = { en = "Medicae Station", ["zh-tw"] = "醫療站" },
+	material_small_metal = { en = "Small Plasteel", ["zh-tw"] = "小型塑鋼" },
+	material_large_metal = { en = "Large Plasteel", ["zh-tw"] = "大型塑鋼" },
+	material_small_platinum = { en = "Small Diamantine", ["zh-tw"] = "小型金剛晶石" },
+	material_large_platinum = { en = "Large Diamantine", ["zh-tw"] = "大型金剛晶石" },
+	stimm_syringe_power_boost_pocketable = { en = "Power Stimm", ["zh-tw"] = "戰鬥興奮劑" },
+	stimm_syringe_speed_boost_pocketable = { en = "Speed Stimm", ["zh-tw"] = "敏捷興奮劑" },
+	stimm_syringe_ability_boost_pocketable = { en = "Boost Stimm", ["zh-tw"] = "專注興奮劑" },
+	stimm_syringe_corruption_pocketable = { en = "Medic Stimm", ["zh-tw"] = "醫療興奮劑" },
+	stimm_syringe_broker_pocketable = { en = "Hive Scum Stimm", ["zh-tw"] = "巢都敗類興奮劑" },
+	expedition_expedition_grenade_airstrike_pocketable = { en = "Airstrike Grenade", ["zh-tw"] = "空襲手榴彈" },
+	expedition_expedition_grenade_artillery_strike_pocketable = { en = "Artillery Strike Grenade", ["zh-tw"] = "砲擊手榴彈" },
+	expedition_expedition_grenade_big_pocketable = { en = "Big Grenade", ["zh-tw"] = "大型手榴彈" },
+	expedition_expedition_grenade_valkyrie_hover_pocketable = { en = "Valkyrie Hover Grenade", ["zh-tw"] = "女武神懸停手榴彈" },
+	expedition_expedition_deployable_force_field_pocketable = { en = "Force Field", ["zh-tw"] = "力場" },
+	expedition_expedition_loot_crate_tier_1 = { en = "Loot Crate I", ["zh-tw"] = "戰利品箱 I" },
+	expedition_expedition_loot_crate_tier_2 = { en = "Loot Crate II", ["zh-tw"] = "戰利品箱 II" },
+	expedition_expedition_loot_crate_tier_3 = { en = "Loot Crate III", ["zh-tw"] = "戰利品箱 III" },
+	expedition_expedition_loot_small_tier_1 = { en = "Tech Remnant I", ["zh-tw"] = "科技殘骸 I" },
+	expedition_expedition_loot_small_tier_2 = { en = "Tech Remnant II", ["zh-tw"] = "科技殘骸 II" },
+	expedition_expedition_loot_small_tier_3 = { en = "Tech Remnant III", ["zh-tw"] = "科技殘骸 III" },
+	expedition_expedition_loot_player_drop = { en = "Player Drop", ["zh-tw"] = "玩家掉落物" },
+	expedition_expedition_loot_heavy_tier_1 = { en = "Reliquary I", ["zh-tw"] = "聖骸箱 I" },
+	expedition_expedition_loot_heavy_tier_2 = { en = "Reliquary II", ["zh-tw"] = "聖骸箱 II" },
+	expedition_expedition_loot_heavy_tier_3 = { en = "Reliquary III", ["zh-tw"] = "聖骸箱 III" },
+	expedition_expedition_currency_small_tier_1 = { en = "Salvage I", ["zh-tw"] = "廢料 I" },
+	expedition_expedition_currency_small_tier_2 = { en = "Salvage II", ["zh-tw"] = "廢料 II" },
+	expedition_expedition_effective_sprinting = { en = "Sprint Stim", ["zh-tw"] = "衝刺興奮劑" },
+	expedition_expedition_max_toughness = { en = "Toughness Stim", ["zh-tw"] = "韌性興奮劑" },
+	expedition_expedition_time_syringe_timed = { en = "Timed Stim", ["zh-tw"] = "計時興奮劑" },
+	expedition_expedition_common_key = { en = "Common Key", ["zh-tw"] = "普通鑰匙" },
+	expedition_expedition_deadsider_key = { en = "Deadsider Key", ["zh-tw"] = "死區鑰匙" },
+	expedition_expedition_dataslate_key = { en = "Dataslate Key", ["zh-tw"] = "資料板鑰匙" },
+}
+
+local proximity_subtype_pickup_keys = {
+	ammo_med_small_clip = "loc_pickup_consumable_small_clip_01",
+	ammo_med_large_clip = "loc_pickup_consumable_large_clip_01",
+	ammo_med_small_grenade = "loc_pickup_consumable_small_grenade_01",
+	ammo_med_ammo_cache_pocketable = "loc_pickup_pocketable_ammo_crate_01",
+	ammo_med_ammo_cache_deployable = "loc_pickup_deployable_ammo_crate_01",
+	ammo_med_medical_crate_pocketable = "loc_pickup_pocketable_medical_crate_01",
+	ammo_med_medical_crate_deployable = "loc_pickup_deployable_medical_crate_01",
+	ammo_med_health_station = "loc_health_station_tutorial",
+	material_small_metal = "loc_pickup_small_metal",
+	material_large_metal = "loc_pickup_large_metal",
+	material_small_platinum = "loc_pickup_small_platinum",
+	material_large_platinum = "loc_pickup_large_platinum",
+	stimm_syringe_power_boost_pocketable = "loc_pickup_syringe_pocketable_03",
+	stimm_syringe_speed_boost_pocketable = "loc_pickup_syringe_pocketable_04",
+	stimm_syringe_ability_boost_pocketable = "loc_pickup_syringe_pocketable_02",
+	stimm_syringe_corruption_pocketable = "loc_pickup_pocketable_01",
+	stimm_syringe_broker_pocketable = "loc_pickup_syringe_pocketable_02",
+	expedition_expedition_grenade_airstrike_pocketable = "loc_expeditions_pickup_airstrike_grenade",
+	expedition_expedition_grenade_artillery_strike_pocketable = "loc_expeditions_pickup_description_artillery_strike",
+	expedition_expedition_grenade_big_pocketable = "loc_expeditions_pickup_description_big_grenade",
+	expedition_expedition_grenade_valkyrie_hover_pocketable = "loc_expeditions_pickup_valkyrie_hover_grenade",
+	expedition_expedition_deployable_force_field_pocketable = "loc_expeditions_pickup_description_force_field_pocketable",
+	expedition_expedition_loot_small_tier_1 = "loc_expeditions_pickup_loot_quality_low",
+	expedition_expedition_loot_small_tier_2 = "loc_expeditions_pickup_loot_quality_medium",
+	expedition_expedition_loot_small_tier_3 = "loc_expeditions_pickup_loot_quality_high",
+	expedition_expedition_loot_player_drop = "loc_expeditions_pickup_loot_player_drop",
+	expedition_expedition_loot_heavy_tier_1 = "loc_expeditions_pickup_loot_luggable_quality_low",
+	expedition_expedition_loot_heavy_tier_2 = "loc_expeditions_pickup_loot_luggable_quality_medium",
+	expedition_expedition_loot_heavy_tier_3 = "loc_expeditions_pickup_loot_luggable_quality_high",
+	expedition_expedition_currency_small_tier_1 = "loc_expeditions_pickup_currency_quality_low",
+	expedition_expedition_currency_small_tier_2 = "loc_expeditions_pickup_currency_quality_medium",
+	expedition_expedition_time_syringe_timed = "loc_expeditions_pickup_description_syringe_timed",
+}
+
+local function game_pickup_name(key)
+	if not key then
+		return nil
+	end
+
+	local localization_manager = Managers and Managers.localization
+	local name = localization_manager and localization_manager.localize and localization_manager:localize(key)
+
+	if not name or name == "" or name == key or string.sub(name, 1, 1) == "<" then
+		name = Localize and Localize(key)
+	end
+
+	if not name or name == "" or name == key or string.sub(name, 1, 1) == "<" then
+		return nil
+	end
+
+	return name
+end
+
+for key, value in pairs(proximity_subtype_names) do
+	local game_name = game_pickup_name(proximity_subtype_pickup_keys[key])
+
+	loc["proximity_" .. key] = game_name and { en = game_name } or value
+end
+
 local apply_color_to_text = function(text, r, g, b)
 	return "{#color(" .. r .. "," .. g .. "," .. b .. ")}" .. text .. "{#reset()}"
 end
@@ -5072,16 +5250,18 @@ insert_fonts(loc)
 apply_colours()
 
 mod.toggle_pizazz = function()
-	for key, values in pairs(loc) do
-		if key == "mod_name" then
-			for language, text in pairs(values) do
-				if mod:get("mod_name_pizazz_toggle") then
-					loc[key][language] = loc["mod_name_pizazz"][language]
-				else
-					loc[key][language] = loc["mod_name_boring"][language]
-				end
-			end
-		end
+	local source = loc.mod_name_boring
+
+	if mod:get("mod_name_pizazz_toggle") ~= false then
+		source = loc.mod_name_pizazz
+	end
+
+	if type(source) ~= "table" or type(loc.mod_name) ~= "table" then
+		return
+	end
+
+	for language, name in pairs(source) do
+		loc.mod_name[language] = name
 	end
 end
 

@@ -31,14 +31,14 @@ local function focus_target_switch(type, is_auto_fire)
         return
     end
 
-    local target_unit, target_tag
+    local target_unit
     if type == "melee" then
-        target_unit, target_tag = mod:find_focus_target_switch_melee_target_unit(MELEE_RANGE)
+        target_unit = mod:find_focus_target_switch_melee_target_unit(MELEE_RANGE)
     elseif type == "range" then
-        target_unit, target_tag = mod:find_focus_target_switch_range_target_unit(100)
+        target_unit = mod:find_focus_target_switch_range_target_unit(100)
     end
 
-    if not target_unit or not mod:can_focus_target_overwrite(target_unit, target_tag) then
+    if not target_unit or not mod:can_focus_target_overwrite(target_unit, smart_tag_system:unit_tag_ids(target_unit), smart_tag_system) then
         if is_auto_fire then
             tag_context.auto_fire_unit = nil
             tag_context.auto_fire_unit_start_time = math.huge
@@ -68,7 +68,7 @@ local function focus_target_switch(type, is_auto_fire)
 
     mod:print_debug("Focus Target Switch", target_unit)
     mod:on_manual_mark(tag_context, target_unit)
-    mod:set_auto_mark(tag_name, target_unit, target_tag)
+    mod:set_auto_mark(tag_name, target_unit)
 end
 
 local MELEE_ACTION_KINDS = {

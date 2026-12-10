@@ -239,7 +239,7 @@ local localizations = {
         pl = Localize("loc_havoc_tougher_skin_name"),
         ["pt-br"] = Localize("loc_havoc_tougher_skin_name"),
     },
-	rotten_armor = {
+    rotten_armor = {
         en = Localize("loc_havoc_rotten_armor_name"),
         de = Localize("loc_havoc_rotten_armor_name"),
         fr = Localize("loc_havoc_rotten_armor_name"),
@@ -253,7 +253,7 @@ local localizations = {
         pl = Localize("loc_havoc_rotten_armor_name"),
         ["pt-br"] = Localize("loc_havoc_rotten_armor_name"),
     },
-	stimmed_minions = {
+    stimmed_minions = {
         en = Localize("loc_havoc_stimmed_minions_name"),
         de = Localize("loc_havoc_stimmed_minions_name"),
         fr = Localize("loc_havoc_stimmed_minions_name"),
@@ -266,6 +266,20 @@ local localizations = {
         ja = Localize("loc_havoc_stimmed_minions_name"),
         pl = Localize("loc_havoc_stimmed_minions_name"),
         ["pt-br"] = Localize("loc_havoc_stimmed_minions_name"),
+    },
+	poxwalker_spewers = {
+        en = Localize("loc_havoc_poxwalker_spewers_name"),
+        de = Localize("loc_havoc_poxwalker_spewers_name"),
+        fr = Localize("loc_havoc_poxwalker_spewers_name"),
+        it = Localize("loc_havoc_poxwalker_spewers_name"),
+        ko = Localize("loc_havoc_poxwalker_spewers_name"),
+        es = Localize("loc_havoc_poxwalker_spewers_name"),
+        ["zh-cn"] = Localize("loc_havoc_poxwalker_spewers_name"),
+        ["zh-tw"] = Localize("loc_havoc_poxwalker_spewers_name"),
+        ru = Localize("loc_havoc_poxwalker_spewers_name"),
+        ja = Localize("loc_havoc_poxwalker_spewers_name"),
+        pl = Localize("loc_havoc_poxwalker_spewers_name"),
+        ["pt-br"] = Localize("loc_havoc_poxwalker_spewers_name"),
     },
     ember = {
         en = Localize("loc_circumstance_ember_title"),

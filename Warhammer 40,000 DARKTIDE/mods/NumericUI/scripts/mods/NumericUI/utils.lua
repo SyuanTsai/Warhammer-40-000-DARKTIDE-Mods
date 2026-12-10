@@ -1,12 +1,19 @@
 local mod = get_mod("NumericUI")
-local BuffSettings = require("scripts/settings/buff/buff_settings")
-local FixedFrame = require("scripts/utilities/fixed_frame")
 
-local pcall = pcall
+local Ammo = require("scripts/utilities/ammo")
+local PlayerCharacterConstants = require("scripts/settings/player_character/player_character_constants")
+
 local table_clear = table.clear
-local table_contains = table.contains
 
-local SYRINGE_KEYWORD = BuffSettings.keywords.syringe
+-- The weapon slots, listed the way the vanilla team panel lists them. A teammate's visual loadout has no
+-- slot_configuration_by_type, so the slots come from the constants for every player.
+local weapon_slot_names = {}
+
+for slot_name in pairs(PlayerCharacterConstants.slot_configuration_by_type.weapon) do
+	weapon_slot_names[#weapon_slot_names + 1] = slot_name
+end
+
+local num_weapon_slots = #weapon_slot_names
 
 mod._is_in_hub = function()
 	local game_mode_name = Managers.state.game_mode:game_mode_name()
@@ -32,107 +39,62 @@ mod.flush_settings = function()
 	table_clear(setting_cached)
 end
 
--- "<ability_type>_resource_*" stat buff names built once instead of every frame
-local flat_regen_stat_buffs = {}
-local regen_modifier_stat_buffs = {}
+-- Seconds until the Faith pool can pay for an Act of Faith, the Sister Novitiate's abilities since Darktide 1.14.0.
+-- Acts have no charges: an Act in either slot spends from one shared pool, so this counts up to the Act's own cost,
+-- the threshold vanilla's icon fills towards, not up to a full pool. Faith regenerates 1 per second at base, so the
+-- countdown also reads as the Faith still missing. Nil when the pool can already pay, never can (a cost above the
+-- pool's max), or isn't regenerating.
+local function _act_of_faith_time_remaining(ability_extension, ability_type)
+	local resource_pool = ability_extension:get_target_ability_resource_pool(ability_type)
+	local cost = ability_extension:get_ability_resource_cost_per_use(ability_type)
+	local missing_resource = cost - ability_extension:remaining_ability_resource(resource_pool)
 
-local stat_buff_base_values = BuffSettings.stat_buff_type_base_values
-
--- Stand-in for a buff extension's stat table that timed buffs are measured into. Every stat starts at its
--- base value, as BuffExtensionBase._reset_stat_buffs leaves them.
-local timed_stat_buffs = setmetatable({}, { __index = stat_buff_base_values })
-local timed_modified_stats = {}
-
--- Per buff extension and ability type: the regen stat totals the timed share was last measured against, and
--- that share. Weakly keyed so a respawned player's old buff extension can still be collected.
-local timed_regen_shares = setmetatable({}, { __mode = "k" })
-
--- Buffs with a duration, stimms, and proc buffs whose proc stats touch regen only speed up recharge for a while.
--- Stimms are matched by keyword because the copies a Hive Scum's Stimm Field applies have no duration: they
--- last for as long as you stand in the field.
-local function _is_timed_regen_buff(buff, flat_regen_stat_buff, regen_modifier_stat_buff)
-	if buff:duration() then
-		return true
+	if missing_resource <= 0 or ability_extension:is_ability_resource_regen_paused(resource_pool) then
+		return
 	end
 
-	local template = buff:template()
-	local keywords = template.keywords
+	local max_resource = ability_extension:max_ability_resource(resource_pool)
+	local pool_ability = ability_extension:ability_is_equipped(resource_pool)
 
-	if keywords and table_contains(keywords, SYRINGE_KEYWORD) then
-		return true
+	if cost > max_resource or not pool_ability then
+		return
 	end
 
-	local proc_stat_buffs = template.proc_stat_buffs
+	local regen_per_second = (pool_ability.resource_regen_per_second or 0)
+		+ max_resource * (pool_ability.resource_regen_percent_per_second or 0)
+		- ability_extension:get_ability_resource_cost_per_second(resource_pool)
 
-	return proc_stat_buffs ~= nil
-		and (proc_stat_buffs[flat_regen_stat_buff] ~= nil or proc_stat_buffs[regen_modifier_stat_buff] ~= nil)
+	if regen_per_second <= 0 then
+		return
+	end
+
+	return missing_resource / regen_per_second
 end
 
--- The flat regen and regen modifier that timed buffs add right now. Each timed buff is measured with its own
--- update_stat_buffs, so stacks, multipliers and conditions count exactly as vanilla counts them. The share can
--- only change when one of the regen stat totals does, so the buff list is walked only then.
-local function _timed_regen_share(
-	buff_extension,
-	stat_buffs,
-	ability_type,
-	flat_regen_stat_buff,
-	regen_modifier_stat_buff
-)
-	local flat_regen_total = stat_buffs[flat_regen_stat_buff] or 0
-	local regen_modifier_total = stat_buffs[regen_modifier_stat_buff] or 1
-	local shares = timed_regen_shares[buff_extension]
-
-	if not shares then
-		shares = {}
-		timed_regen_shares[buff_extension] = shares
-	end
-
-	local share = shares[ability_type]
-
-	if not share then
-		share = {}
-		shares[ability_type] = share
-	end
-
-	if share.flat_regen_total ~= flat_regen_total or share.regen_modifier_total ~= regen_modifier_total then
-		table_clear(timed_stat_buffs)
-		table_clear(timed_modified_stats)
-		timed_stat_buffs._modified_stats = timed_modified_stats
-
-		local buffs = buff_extension:buffs()
-		local t = FixedFrame.get_latest_fixed_time()
-
-		for i = 1, #buffs do
-			local buff = buffs[i]
-
-			if _is_timed_regen_buff(buff, flat_regen_stat_buff, regen_modifier_stat_buff) then
-				-- a buff that can't be measured outside its extension stays in the projection, as before
-				pcall(buff.update_stat_buffs, buff, timed_stat_buffs, t)
-			end
-		end
-
-		share.flat_regen_total = flat_regen_total
-		share.regen_modifier_total = regen_modifier_total
-		share.flat_regen = timed_stat_buffs[flat_regen_stat_buff] - stat_buff_base_values[flat_regen_stat_buff]
-		share.regen_modifier = timed_stat_buffs[regen_modifier_stat_buff]
-			- stat_buff_base_values[regen_modifier_stat_buff]
-	end
-
-	return share.flat_regen, share.regen_modifier
-end
-
--- Seconds until the next charge of an ability, using the regen maths of
--- PlayerUnitAbilityExtension._update_ability_resources at the recharge speed of permanent buffs only. Timed
--- buffs are left out, so the countdown never assumes they last until the charge is ready and never jumps back
--- up when they end; while one is active the countdown runs slightly faster than the clock instead. Returns nil
--- when no charge is regenerating, regen is paused, the active ability is draining its own resource, or regen is
--- not progressing. Only pass the local player's ability extension: husk extensions error on
+-- Seconds until the next charge of an ability at its base recharge speed, the way vanilla's
+-- max_regen_time_for_ability_charge and the teammate panel time a charge. Recharge speed buffs, flat regen or regen
+-- modifier, permanent or timed, are left out: the game still applies them to the live missing resource, so they make
+-- the countdown run faster or slower than the clock instead of shortening it or making it jump when they end, and it
+-- still reaches zero when the charge is ready. Returns nil when no charge is regenerating, regen is paused, the
+-- active ability is draining its own resource, or regen is not progressing. buff_extension is no longer read; it
+-- only keeps the callers' argument order. Only pass the local player's ability extension: husk extensions error on
 -- get_ability_resource_cost_per_second.
 mod.ability_charge_time_remaining = function(ability_extension, buff_extension, ability_type)
 	local missing_resource_func = ability_extension.missing_ability_resource_until_next_charge
 
 	if not missing_resource_func or not ability_type then
 		return
+	end
+
+	local ability = ability_extension:ability_is_equipped(ability_type)
+
+	if not ability then
+		return
+	end
+
+	-- the same test vanilla's ability icon uses for an Act's shared Faith pool
+	if ability.show_ability_resource_bar and ability.usage_cost_type == "resource" then
+		return _act_of_faith_time_remaining(ability_extension, ability_type)
 	end
 
 	local missing_resource = missing_resource_func(ability_extension, ability_type)
@@ -145,39 +107,9 @@ mod.ability_charge_time_remaining = function(ability_extension, buff_extension, 
 		return
 	end
 
-	local ability = ability_extension:ability_is_equipped(ability_type)
-
-	if not ability then
-		return
-	end
-
 	local max_resource = ability_extension:max_ability_resource(ability_type)
 	local regen_per_second = (ability.resource_regen_per_second or 0)
 		+ max_resource * (ability.resource_regen_percent_per_second or 0)
-	local stat_buffs = buff_extension and buff_extension:stat_buffs()
-
-	if stat_buffs then
-		local flat_regen_stat_buff = flat_regen_stat_buffs[ability_type]
-
-		if not flat_regen_stat_buff then
-			flat_regen_stat_buff = ability_type .. "_resource_flat_regen"
-			flat_regen_stat_buffs[ability_type] = flat_regen_stat_buff
-			regen_modifier_stat_buffs[ability_type] = ability_type .. "_resource_regen_modifier"
-		end
-
-		local regen_modifier_stat_buff = regen_modifier_stat_buffs[ability_type]
-		local timed_flat_regen, timed_regen_modifier = _timed_regen_share(
-			buff_extension,
-			stat_buffs,
-			ability_type,
-			flat_regen_stat_buff,
-			regen_modifier_stat_buff
-		)
-
-		regen_per_second = (regen_per_second + (stat_buffs[flat_regen_stat_buff] or 0) - timed_flat_regen)
-			* ((stat_buffs[regen_modifier_stat_buff] or 1) - timed_regen_modifier)
-	end
-
 	local resource_cost_per_second = ability_extension:get_ability_resource_cost_per_second(ability_type)
 
 	-- an active ability draining its own resource, like the Skitarius' Precision Stance, is spending its charge
@@ -193,4 +125,80 @@ mod.ability_charge_time_remaining = function(ability_extension, buff_extension, 
 	end
 
 	return missing_resource / regen_per_second
+end
+
+-- Havoc's ammo pickup modifier, read once per mission. The game hands it to the DifficultyManager on the server alone,
+-- so clients read it from the Havoc game mode extension instead.
+local function _havoc_ammo_modifier()
+	local cached = mod._havoc_ammo_modifier
+
+	if cached then
+		return cached
+	end
+
+	local modifier = 1
+	local game_mode_manager = Managers.state.game_mode
+	local game_mode = game_mode_manager and game_mode_manager:game_mode()
+	local havoc_extension = game_mode and game_mode.extension and game_mode:extension("havoc")
+
+	if havoc_extension then
+		modifier = havoc_extension:get_modifier_value("ammo_pickup_modifier") or 1
+	end
+
+	mod._havoc_ammo_modifier = modifier
+
+	return modifier
+end
+
+-- The current and max reserve, then the current and max clip ammo, of the unit's first weapon that uses ammo, and that
+-- weapon's slot. Nil without one, or before a teammate's ammo has been received. Works for teammates as well as the
+-- local player.
+mod.weapon_ammo_totals = function(unit)
+	local unit_data_extension = ScriptUnit.has_extension(unit, "unit_data_system")
+
+	if not unit_data_extension then
+		return
+	end
+
+	for i = 1, num_weapon_slots do
+		local slot_name = weapon_slot_names[i]
+		local wieldable_component = unit_data_extension:read_component(slot_name)
+		local max_ammo_reserve = wieldable_component and wieldable_component.max_ammunition_reserve
+
+		if max_ammo_reserve and max_ammo_reserve > 0 then
+			return Ammo.current_ammo_in_reserve(wieldable_component),
+				max_ammo_reserve,
+				Ammo.current_ammo_in_clips(wieldable_component),
+				Ammo.max_ammo_in_clips(wieldable_component),
+				slot_name
+		end
+	end
+end
+
+-- The rounds an ammo pickup offers a weapon with this capacity, with Havoc's modifier, the way AmmunitionInteraction
+-- works it out. The game's pickup data keeps its own modifier.
+mod.pickup_ammo_amount = function(pickup_data, max_ammo_reserve, max_ammo_clip)
+	local previous_modifier = pickup_data.modifier
+
+	pickup_data.modifier = _havoc_ammo_modifier()
+
+	local amount = pickup_data.ammo_amount_func(max_ammo_reserve, max_ammo_clip, pickup_data)
+
+	pickup_data.modifier = previous_modifier
+
+	return amount
+end
+
+-- Splits the rounds a pickup offers into the rounds gained and the rounds left over. The game adds them to the reserve
+-- up to the ammo missing from the reserve and the clips together, so a weapon with no ammo missing gains none.
+mod.split_pickup_ammo = function(pickup_amount, current_ammo, max_ammo)
+	local missing_ammo = max_ammo - current_ammo
+
+	if missing_ammo >= pickup_amount then
+		return pickup_amount, 0
+	elseif missing_ammo > 0 then
+		return missing_ammo, pickup_amount - missing_ammo
+	end
+
+	return 0, pickup_amount
 end

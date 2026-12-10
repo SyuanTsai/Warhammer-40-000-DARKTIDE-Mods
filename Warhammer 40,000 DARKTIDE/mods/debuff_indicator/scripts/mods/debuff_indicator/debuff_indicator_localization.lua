@@ -6,18 +6,22 @@ mod.buff_names = {
     "bleed",
 	"bleed_long",
     "flamer_assault",
-    "rending_debuff",
+	"rending_debuff",
     "warp_fire",
 	"neurotoxin_interval_buff",
 	"neurotoxin_interval_buff2",
 	"neurotoxin_interval_buff3",
 	"exploding_toxin_interval_buff",
 	"phosphor_burn",
+	"holy",
+	"melting",
     -- Weapons/Blessings
     "increase_impact_received_while_staggered",
     "increase_damage_received_while_staggered",
     "power_maul_sticky_tick",
     "increase_damage_taken",
+	"stackable_hit_mass_reduction_debuff",
+	"combatsword_shield_p1_melee_attack_speed_and_damage_debuff",
     -- Psyker
 	"psyker_discharge_damage_debuff",
     "psyker_protectorate_spread_chain_lightning_interval_improved",
@@ -45,6 +49,8 @@ mod.buff_names = {
 	-- Cryptic
 	"cryptic_servo_skull_debuff",
 	"cryptic_overload_keystone_increase_damage_taken_debuff",
+	-- Dauntless
+	"dauntless_ability_banner_vs_monsters_damage_taken_multiplier",
     -- "stagger",
     -- "suppression",
 }
@@ -82,6 +88,7 @@ mod.mutators = {
     chaos_lesser_mutated_poxwalker = "chaos_poxwalker",
     chaos_mutated_poxwalker = "chaos_poxwalker",
     chaos_mutator_daemonhost = "chaos_daemonhost",
+	chaos_daemonhost_torment = "chaos_daemonhost",
     chaos_mutator_ritualist = "cultist_ritualist",
     cultist_mutant_mutator = "cultist_mutant",
 	renegade_flamer_mutator = "renegade_flamer",
@@ -317,7 +324,7 @@ local loc = {
         en = "Miscellaneous",
         ja = "その他",
 		["zh-cn"] = "其他",
-        ["zh-tw"] = "雜項",
+		["zh-tw"] = "雜項",
     },
     bleed = {
         en = "Bleeding",
@@ -363,12 +370,20 @@ local loc = {
         en = "Chem Toxin",
         ja = "ケム毒",
 		["zh-cn"] = "化学毒素",
-        ["zh-tw"] = "化學毒素",
+		["zh-tw"] = "化學毒素",
 	},
     phosphor_burn = {
         en = "Phosphor",
         ja = "フォスフォロス",
         ["zh-tw"] = "磷火",
+	},
+    holy = {
+        en = "Sanctification",
+        ["zh-tw"] = "聖化",
+	},
+    melting = {
+        en = "Melting",
+        ["zh-tw"] = "熔化",
 	},
     power_maul_sticky_tick = {
         en = "Shock",
@@ -378,84 +393,92 @@ local loc = {
         ["zh-tw"] = "電擊",
     },
     increase_damage_taken = {
-        en = Localize("loc_weapon_special_hook_pull"),
+        en = Localize("loc_weapon_special_hook_pull")
     },
     increase_impact_received_while_staggered = {
-        en = Localize("loc_trait_bespoke_staggered_targets_receive_increased_stagger_debuff"),
+        en = Localize("loc_trait_bespoke_staggered_targets_receive_increased_stagger_debuff")
     },
     increase_damage_received_while_staggered = {
-        en = Localize("loc_trait_bespoke_staggered_targets_receive_increased_damage_debuff"),
+        en = Localize("loc_trait_bespoke_staggered_targets_receive_increased_damage_debuff")
+    },
+    stackable_hit_mass_reduction_debuff = {
+        en = Localize("loc_trait_bespoke_hit_mass_reduction_in_special_smoke")
+    },
+    combatsword_shield_p1_melee_attack_speed_and_damage_debuff = {
+        en = Localize("loc_trait_bespoke_enemy_melee_attack_speed_debuff_on_block")
     },
     psyker_biomancer_smite_vulnerable_debuff = {
-        en = Localize("loc_talent_biomancer_smite_increases_non_warp_damage"),
+        en = Localize("loc_talent_biomancer_smite_increases_non_warp_damage")
     },
 	psyker_discharge_damage_debuff = {
-		en = Localize("loc_talent_psyker_shout_damage_per_warp_charge"),
+		en = Localize("loc_talent_psyker_shout_damage_per_warp_charge")
 	},
     psyker_protectorate_spread_chain_lightning_interval_improved = {
-        en = Localize("loc_talent_psyker_chain_lightning_improved_target_buff"),
+        en = Localize("loc_talent_psyker_chain_lightning_improved_target_buff")
     },
     psyker_protectorate_spread_charged_chain_lightning_interval_improved = {
-        en = Localize("loc_talent_psyker_chain_lightning_improved_target_buff"),
+        en = Localize("loc_talent_psyker_chain_lightning_improved_target_buff")
     },
     psyker_force_staff_quick_attack_debuff = {
-        en = Localize("loc_talent_psyker_force_staff_quick_attack_bonus"),
+        en = Localize("loc_talent_psyker_force_staff_quick_attack_bonus")
     },
     ogryn_recieve_damage_taken_increase_debuff = {
-        en = Localize("loc_talent_ogryn_targets_recieve_damage_increase_debuff"),
+        en = Localize("loc_talent_ogryn_targets_recieve_damage_increase_debuff")
     },
     ogryn_taunt_increased_damage_taken_buff = {
-        en = Localize("loc_talent_ogryn_taunt_damage_taken_increase"),
+        en = Localize("loc_talent_ogryn_taunt_damage_taken_increase")
     },
     ogryn_staggering_damage_taken_increase = {
-        en = Localize("loc_talent_ogryn_big_bully_heavy_hits"),
+        en = Localize("loc_talent_ogryn_big_bully_heavy_hits")
     },
     veteran_improved_tag_debuff = {
-        en = Localize("loc_talent_veteran_improved_tag"),
+        en = Localize("loc_talent_veteran_improved_tag")
     },
     zealot_bled_enemies_take_more_damage_effect = {
-        en = Localize("loc_talent_zealot_bled_enemies_take_more_damage"),
+        en = Localize("loc_talent_zealot_bled_enemies_take_more_damage")
     },
     adamant_drone_enemy_debuff = {
-        en = Localize("loc_talent_ability_area_buff_drone"),
+        en = Localize("loc_talent_ability_area_buff_drone")
     },
     adamant_drone_talent_debuff = {
-        en = Localize("loc_talent_adamant_drone_debuff_talent"),
+        en = Localize("loc_talent_adamant_drone_debuff_talent")
     },
     adamant_melee_weakspot_hits_count_as_stagger_debuff = {
-        en = Localize("loc_talent_adamant_melee_weakspot_hits_count_as_stagger"),
+        en = Localize("loc_talent_adamant_melee_weakspot_hits_count_as_stagger")
     },
     adamant_staggered_enemies_deal_less_damage_debuff = {
-        en = Localize("loc_talent_adamant_staggered_enemies_deal_less_damage"),
+        en = Localize("loc_talent_adamant_staggered_enemies_deal_less_damage")
     },
     adamant_staggering_enemies_take_more_damage = {
-        en = Localize("loc_talent_adamant_staggered_enemies_take_more_damage"),
+        en = Localize("loc_talent_adamant_staggered_enemies_take_more_damage")
     },
     toxin_damage_debuff = {
-        en = Localize("loc_talent_broker_passive_reduced_damage_by_toxined"),
+        en = Localize("loc_talent_broker_passive_reduced_damage_by_toxined")
     },
     toxin_damage_debuff_monster = {
-        en = Localize("loc_talent_broker_passive_reduced_damage_by_toxined"),
+        en = Localize("loc_talent_broker_passive_reduced_damage_by_toxined")
     },
     broker_punk_rage_improved_shout_debuff = {
-        en = Localize("loc_talent_broker_ability_punk_rage_sub_3"),
+        en = Localize("loc_talent_broker_ability_punk_rage_sub_3")
     },
     broker_passive_toxin_infected_enemies_take_increased_damage_debuff = {
-        en = Localize("loc_talent_broker_passive_toxin_infected_enemies_take_increased_damage"),
+        en = Localize("loc_talent_broker_passive_toxin_infected_enemies_take_increased_damage")
     },
 	cryptic_servo_skull_debuff = {
-		en = Localize("loc_talent_cryptic_servo_skull"),
+		en = Localize("loc_talent_cryptic_servo_skull")
 	},
 	cryptic_overload_keystone_increase_damage_taken_debuff = {
-		en = Localize("loc_talent_cryptic_overload_keystone_bigger_explosion"),
+		en = Localize("loc_talent_cryptic_overload_keystone_bigger_explosion")
+	},
+	dauntless_ability_banner_vs_monsters_damage_taken_multiplier = {
+		en = Localize("loc_dauntless_ability_banner_vs_monsters_name")
 	},
     stagger = {
-        en = Localize("loc_stagger"),
+        en = Localize("loc_stagger")
     },
     suppression = {
-        en = Localize("loc_weapon_stats_display_suppression"),
+        en = Localize("loc_weapon_stats_display_suppression")
     }
-
 }
 
 local options = table.clone(mod.buff_names)

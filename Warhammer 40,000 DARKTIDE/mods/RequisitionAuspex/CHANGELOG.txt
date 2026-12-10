@@ -1,0 +1,231 @@
+v2.4 - Compatibility and Purchase Verification
+------------------------------------------------
+- Tested on Darktide 1.14.0 (build 837429); both stores for the new dauntless archetype resolved and scanned successfully.
+- Added a read-only Compatibility Sentinel for inventory, store adapters, payloads and unknown Curio traits, with state-change-only reporting.
+- Added unknown-trait checks after inventory-only refreshes.
+- Added read-only post-purchase verification using existing refreshes; retained inactive offers and absent offers are both valid store evidence when inventory evidence is also present.
+- No additional backend requests or automatic purchase retries.
+- Retained the v2.3.1 percent-sign crash fix and existing BUY / CONFIRM safety, matching, store timing, notification behavior and UI layout.
+- Clarified resolution diagnostics and documented Character Select idle scanning and native-list scrolling.
+
+v2.3.1 - Percent-Safe Logging Hotfix
+----------------------------------------
+- Fixed a confirmed crash in Curios Auspex diagnostic logging when dynamic text contained a percent sign, such as "21% Health" or "17% Toughness".
+- Hardened warning logging against the same Darktide/DMF double-formatting edge case.
+- The fix is centralized so current and future diagnostic messages can safely include literal percent signs.
+- No purchase validation, store scanning, notification behavior, Character Select layout, Mourningstar widget behavior, Curio matching, or backend request timing was changed.
+
+v2.3 - Public Release
+---------------------
+- Fixed an edge case where Mourningstar background scans could collapse from the full operative roster to only the currently active operative after a DMF hot reload.
+- Curios Auspex now safely retains the known operative roster across reloads, then rebuilds fresh inventory and store data so stale offers or purchase state are never reused.
+- Added a 5-second Mourningstar post-purchase result hold. After a successful BUY / CONFIRM purchase, the widget returns to the normal Armoury and Sire Melk countdown clocks after five seconds.
+- The normal 30-second REFRESH RESULT window is unchanged until a purchase is made, giving newly refreshed Curios time to be reviewed.
+- Additional purchases restart the 5-second hold from the newest completed purchase.
+- Purchase validation, roster-wide OTHER OPERATIVES rows, Character Select purchasing, refresh notifications, and targeted post-purchase rescans remain unchanged.
+- No automatic purchasing was added.
+
+v2.2.1-beta-test2 - Roster Cache Reload Fix
+---------------------------------------------
+- Fixes Mourningstar background scans dropping from the full operative roster to only the currently active operative after a DMF hot reload.
+- Preserves only the known Character Select roster across code reloads, then performs fresh inventory/store scans so no stale store payloads or purchase state survive.
+- Adds a signed-in-character safety check before reusing the retained roster, preventing stale character ids from another account/session from being scanned.
+- Adds a diagnostic marker when a multi-operative roster is restored across a reload.
+- Keeps beta-test1's 5-second post-purchase result hold and all BUY -> CONFIRM safety unchanged.
+
+v2.2.1-beta-test1 - Mourningstar Post-Purchase Countdown Return
+------------------------------------------------------------------
+- Keeps the normal 30-second REFRESH RESULT viewing window before a purchase, so newly refreshed Curios still have time to be reviewed.
+- After a successful Mourningstar widget purchase, the REFRESH RESULT state now remains visible for 5 seconds, then automatically returns to the Armoury / Sire Melk countdown clocks.
+- Each additional successful purchase restarts the 5-second hold, so the clocks return five seconds after the most recent completed purchase.
+- BUY -> CONFIRM safety, exact offer/stat/roll/price/wallet validation, store refreshes, roster-wide OTHER OPERATIVES rows, and Character Select purchasing are unchanged.
+
+v2.2 - Public Release
+----------------------
+- Added reliable BUY -> CONFIRM purchasing from the Mourningstar widget and Character Select.
+- Mourningstar BUY interaction now uses the actual rendered button rectangle with visible hover feedback while the interaction key is held.
+- Armoury and Sire Melk countdowns stay visible when BUY / CONFIRM appears, shifting left beside the button instead of disappearing.
+- OTHER OPERATIVES now remains roster-wide and can show actionable Curios for every monitored operative/store pair at the same time.
+- Added class-colored store-refresh notifications with operative, store, and exact Curio stat/roll details.
+- Improved Character Select placement with native-geometry-aware left/right rail selection and stable reveal-mask handling.
+- Preserved exact-offer purchase safety: offer id, Curio type, exact roll, remaining wishlist need, price, currency, and wallet balance are revalidated before spending.
+- Successful purchases refresh inventory plus only the affected store, reducing unnecessary backend work.
+- Removed verbose per-item inventory Curio diagnostic dumps; concise inventory/scan summaries remain available.
+- No automatic purchasing was added.
+
+Curios Auspex - Changelog
+=========================
+
+v2.2-beta-test14 - Mourningstar Timer + BUY Layout Fix
+-------------------------------------------------------
+- Fixes the active-operative Armoury and Sire Melk countdowns disappearing whenever their BUY / CONFIRM button is visible.
+- Rows without a purchase button keep the existing right-aligned countdown position.
+- Rows with BUY / CONFIRM now render a compact countdown immediately to the left of the button with a fixed gutter, so both store timers remain visible while shopping.
+- beta-test13's manual mouse hit-test, hover feedback, hold-to-interact cursor handling, and purchase callbacks are unchanged.
+- OTHER OPERATIVES roster-wide rows, purchase validation, scanning, notifications, and Character Select geometry are unchanged.
+
+v2.2-beta-test13 - Mourningstar Manual Hit-Test Fix
+----------------------------------------------------------
+- Fixes beta-test12 successfully releasing/showing the Mourningstar cursor while Curios Auspex BUY buttons still received no hover or click events.
+- Keeps Darktide's native UIHud cursor ownership and camera lock, but bypasses the missing View-service hotspot cursor only for Curios Auspex purchase controls.
+- BUY / CONFIRM hover and click are now hit-tested from Stingray mouse coordinates against the widget's actual scaled scenegraph/button rectangles.
+- The manual input path calls the same existing BUY -> CONFIRM handlers; all offer/stat/roll/price/currency/wallet validation remains unchanged.
+- Native Curios Auspex hotspots stay disabled to prevent double activation if the engine hotspot path becomes available unexpectedly.
+- Roster-wide rows are unchanged: current operative rows plus every other actionable operative/store row remain visible together.
+- No changes to Curio classification, refresh notifications, Character Select geometry, or automatic purchase behavior.
+
+v2.2-beta-test12 - Interactive HUD Cursor Fix
+----------------------------------------------------------
+- Fixes beta-test11 showing a movable cursor without allowing Mourningstar BUY buttons to receive clicks.
+- The held interaction key now uses UIHud's native cursor stack (Managers.input push/pop) instead of only exposing the Stingray window cursor, so UIRenderer hotspots receive proper mouse hover/press input.
+- Curios Auspex reports itself as HUD input while interaction mode is held and uses camera-lock only for the duration of the hold.
+- Renamed the normal expanded section to OTHER OPERATIVES so it is clear that the active operative's buyable Curios remain in the two top store rows and additional operative/store matches are listed below.
+- Roster-wide result logic itself is unchanged from beta-test10/11; no matches were intentionally removed.
+- BUY -> CONFIRM validation, exact offer/stat/roll/price/currency checks, store scanning, notifications, and Character Select geometry are unchanged.
+
+v2.2-beta-test11 - Mourningstar Cursor Acquisition Fix
+----------------------------------------------------------
+- Fixes beta-test10 repeatedly reporting that it could not acquire the native HUD cursor when the held interaction key was pressed.
+- The Mourningstar widget is a HudElementBase, not a BaseView, so the private _push_cursor / _pop_cursor helpers used by beta-test10 are not available there.
+- Hold-to-interact now uses Stingray's public Window cursor controls directly: it releases mouse focus/clipping, shows the cursor, and restores the exact prior window state when the key is released or the widget is destroyed.
+- Communication-wheel input suppression remains active only while the interaction key is held so camera/gameplay input does not compete with the purchase buttons.
+- Roster-wide actionable Curio rows, BUY -> CONFIRM safety, exact offer revalidation, scanning, notifications, and Character Select geometry are unchanged.
+
+v2.2-beta-test10 - Interactive Roster-Wide Mourningstar BUY Test
+-----------------------------------------------------------------
+- Added a configurable held keybind that temporarily releases Darktide's native HUD cursor so the Mourningstar BUY / CONFIRM controls can actually be clicked without opening Character Select.
+- Releasing the interaction key immediately restores normal camera/mouse-look control. Cursor ownership is also released if the widget disappears or is destroyed.
+- The interaction key is unbound by default to avoid conflicting with existing controls; Left Ctrl is the suggested test binding when available.
+- The normal Mourningstar panel now expands below the active operative and shows every other monitored operative/store pair that currently has an actionable Curio instead of limiting visibility to two results.
+- Each extra row shows operative, store, exact Curio stat/roll, and its own BUY / CONFIRM / BUYING state.
+- Multiple actionable offers for one operative/store remain sequential as BUY 1/N; there is still no bulk or automatic purchase path.
+- REFRESH RESULT mode no longer rotates through two-item pages. The first two results remain in the compact header and all additional results are displayed below simultaneously.
+- All existing purchase safeguards are unchanged: the exact target operative/store offer is re-fetched and revalidated for offer id, Curio type/roll, remaining wishlist need, price/currency, and wallet balance before purchase.
+- Character Select layout/geometry, Curio classification, refresh scanning, and class-colored notifications are unchanged.
+
+v2.2-beta-test9 - Persistent Mourningstar BUY Test
+-------------------------------------------------------
+- Fixes beta-test8 only showing BUY during the temporary REFRESH RESULT presentation.
+- The normal Mourningstar Armoury / Sire Melk rows now expose BUY whenever the currently active operative has an actionable Curio on that row.
+- An actionable row keeps the exact Curio label visible and temporarily uses the timer area for BUY / CONFIRM / BUYING. The normal countdown returns automatically once no actionable purchase remains.
+- If a store has more than one actionable Curio, the row shows the first exact Curio plus the remaining count and BUY 1/N; after a successful purchase the next actionable Curio becomes the target.
+- The existing two-click four-second confirmation contract and full offer/stat/roll/price/currency/wallet revalidation are unchanged.
+- Cross-operative REFRESH RESULT BUY remains available exactly as in beta-test8. No automatic purchasing was added.
+
+v2.2-beta-test8 - Mourningstar BUY / CONFIRM Test
+----------------------------------------------------
+- Refresh Result rows now retain the exact operative, store, Curio stat/roll, and offer id that produced each actionable match.
+- Each live actionable row can expose its own BUY button directly on the Mourningstar Curios Auspex widget.
+- BUY uses the existing two-step safety flow: first press arms the exact offer, second press becomes CONFIRM for four seconds.
+- The existing purchase backend path is reused unchanged: the exact remote operative store is re-fetched and revalidated for offer id, Curio type/roll, remaining wishlist need, price/currency, and wallet balance before currency is spent.
+- The player does not need to switch to the target operative or return to Character Select to perform the manual purchase.
+- Refresh Result display time is extended to 30 seconds for this test so there is a practical purchase window. Multi-match pages rotate every 4 seconds.
+- Pressing BUY locks the current result page through the confirmation window so a multi-page result cannot rotate to a different Curio between BUY and CONFIRM.
+- Successful purchases show PURCHASED on the matching widget row before normal countdown display resumes.
+- No automatic purchasing or retry behavior was added; every purchase still requires explicit BUY + CONFIRM input.
+- Character Select BUY/CONFIRM, scanner classification, refresh notifications, and validated Character Select geometry are otherwise unchanged.
+
+v2.2-beta-test7 - Mourningstar Refresh Result Display
+--------------------------------------------------------
+- Mourningstar Store Widget now temporarily switches to REFRESH RESULT mode after a delivered store refresh finds actionable Curios.
+- Result lines include the source store, operative name, and exact Curio stat/roll.
+- The result remains visible for 10 seconds, then the widget automatically returns to its normal Armoury / Sire Melk countdown display.
+- Up to two matches are displayed per page; larger result sets rotate through two matches at a time every 2.5 seconds.
+- Per-store rotation IDs are recorded after successful notification delivery so the same refresh result is not replayed repeatedly.
+- Test Store Refresh Notification now also exercises the temporary widget result state; a no-match test still produces a visible test result panel.
+- No changes to store classification, BUY/CONFIRM safety, Character Select geometry, or the validated class-colored notification path.
+- Experimental Mod Options branding is unchanged from beta-test6.
+
+v2.2-beta-test6 - Mod Options Isolation Hotfix
+-----------------------------------------------------
+- Fixed beta-test5 adding the scanner texture pass to every DMF Mod Options row.
+- Curios Auspex now clones only its own widget render tables before adding the scanner pass.
+- Neon-green title color now uses local rich-text markup rather than mutating a shared DMF text style.
+- Preloads Darktide's scanner display UI package so the native Auspex scanner material is available in menu context.
+- Branding is temporarily scoped to the main left-hand Curios Auspex category row only.
+- No changes to scanning, notifications, BUY/CONFIRM safety, Curio classification, Mourningstar widget, or Character Select geometry.
+
+v2.2-beta-test5 - Mod Options Branding Hook Fix
+-----------------------------------------------------
+- Fixed the beta-test4 branding pass not reaching the visible Curios Auspex category row.
+- Branding now gets an authoritative post-on_enter pass after DMF finishes constructing both settings and category widgets.
+- Curios Auspex rows are detected by mod id, search id, display name, or rendered label instead of relying on mod_name alone.
+- The scanner icon now reuses Darktide's native list-button icon pass and native Auspex scanner material.
+- Neon-green text/icon colors are applied directly to the final row styles, including default, hover, and disabled states.
+- Added concise diagnostics: "Mod Options branding applied: categories=... toggles=... scanner_icons=...".
+- No changes to store scanning, wishlist matching, notifications, BUY/CONFIRM safety, Curio classification, Mourningstar timing, or Character Select geometry.
+
+v2.2-beta-test4 - Native Auspex Mod Options Branding
+------------------------------------------------------
+- Replaced the temporary font-safe bullet with Darktide's native Auspex scanner HUD material in Mod Options.
+- Curios Auspex Mod Options text is now neon green, with a brighter green hover treatment.
+- Branding is scoped only to Curios Auspex category/toggle rows and does not modify DMF's shared list-button blueprint.
+- Class-colored operative refresh notifications from beta-test2/beta-test3 are unchanged and remain under live testing.
+- No changes to store scanning, wishlist matching, BUY/CONFIRM safety, Curio classification, Mourningstar timing, or Character Select geometry.
+
+v2.2-beta-test3 - Mod Options Icon Fix
+-------------------------------------------
+- Replaced the Mod Options leading icon approach with a font-safe Auspex blip that already renders correctly elsewhere in Curios Auspex.
+- Avoids unsupported Unicode/private glyphs that can appear as a missing-character square in Darktide's Mod Options list/header.
+- Class-colored operative refresh notifications from beta-test2 are unchanged and remain under live testing.
+- No changes to store scanning, wishlist matching, BUY/CONFIRM safety, Curio classification, Mourningstar timing, or Character Select geometry.
+
+v2.2-beta-test2 - Class-Colored Operative Notifications
+-------------------------------------------------------
+- Detailed refresh notifications now tint each operative name by Darktide archetype/class.
+- Only the operative name is colored; store labels and Curio stat/roll text retain the vanilla notification color.
+- Supports veteran, zealot, psyker, ogryn, adamant, broker, and cryptic archetypes with a plain-text fallback for unknown/future archetypes.
+- Test Refresh Notification uses the same colored-name path as live store refresh notifications.
+- No changes to scan matching, BUY/CONFIRM safety, Curio classification, or Character Select geometry.
+
+v2.2-beta-test1 - Cross-Operative Refresh Notification Test
+-----------------------------------------------------------
+- Refresh notifications now identify which operative has each actionable Curio match.
+- Notifications include the source store and exact Curio stat/roll summary.
+- Multiple operative matches are grouped into one completed-refresh notification.
+- Match details are snapshotted when a store rotation scan finishes, so queued notifications remain tied to that confirmed result.
+- Mourningstar-entry notifications wait 8 seconds after hub detection before delivery to avoid loading-screen notification loss seen in field logs.
+- Very large match sets are capped to six detail lines with a concise overflow count.
+- Existing Curio classification, BUY/CONFIRM validation, purchase safety, and Character Select geometry are unchanged.
+
+v2.1.1 - Curio Data / BUY Safety Hotfix
+----------------------------------------
+- Fixed impossible primary values such as 37% Toughness and 38% Health caused by secondary Curio perk values being mistaken for the innate Curio roll.
+- Curio type classification now accepts only Darktide's innate gadget trait instead of generic health/toughness/stamina text from secondary perks.
+- Primary roll resolution now prefers the innate base rating and strictly rejects values outside valid Curio primary ranges.
+- Fail-closed audit hardening rejects innate base ratings above Darktide's Curio range and never guesses a primary roll from coarse displayed item power.
+- BUY revalidation now requires the refreshed offer to match both the expected Curio type and exact validated roll.
+- BUY confirmation is also bound to the cached currency/price; if the re-fetched offer price changes or cannot be verified, the purchase is cancelled and the store is refreshed.
+- Invalid/stale cached BUY results are blocked and refreshed without attempting a purchase.
+- BUY confirmation and success messages now use percentage-safe wording to avoid `% Toughness` / `% Health` logger-format crashes.
+- No changes to the validated v2.1 Character Select auto-layout geometry.
+
+v2.1 - Character Select Layout & Stability Update
+--------------------------------------------------
+- Added automatic Character Select side placement based on Darktide's native scenegraph geometry.
+- Roomy layouts use the full left-side Auspex rail; tighter layouts automatically use the full right-side rail.
+- Fixed 1920x1080 right-side clipping by correctly positioning Darktide's center-anchored character-grid reveal mask.
+- Reveal-mask geometry is calculated once from the native baseline and remains stable for the active view.
+- Live resolution callbacks do not rebuild, resize, or move the active Auspex Character Select layout.
+- Store timers and BUY/CONFIRM controls remain locked to the same rail geometry.
+- Darktide's native Character Select row, portrait, name, insignia, and list geometry remain untouched.
+- Validated after clean boots at 1920x1080 and 3440x1440.
+
+Initial Release Notes
+---------------------
+- Added per-operative Curio stock tracking on Character Select.
+- Added configurable inclusive Minimum Roll and Desired Quantity targets for Toughness, Health, Stamina, and Wound Curios.
+- Added green per-type completion checkmarks when owned stock meets or exceeds a configured target.
+- Added Armoury Exchange and Sire Melk scanning using Darktide store rotation timestamps.
+- Consolidated store countdowns into one fixed Character Select Armoury / Sire Melk timer strip that stays visible while scrolling.
+- Added readable per-operative store results and support for multiple qualifying offers.
+- Added safe per-offer BUY -> CONFIRM purchasing with exact-offer refresh, wishlist revalidation, price/wallet validation, and post-purchase inventory/store refresh.
+- Added percentage-safe purchase/status messages for Curios such as 17% Toughness and 21% Health.
+- Added confirmed store-refresh notifications in the Mourningstar, including aggregate current wishlist match counts. Refreshes that occur during missions are reported after returning to the hub.
+- Added a one-shot notification test under Advanced / Diagnostics using the same live notification path as real refreshes.
+- Added an optional Mourningstar Store Widget for the active operative with store countdowns and matching Curio results.
+- Added widget scale presets from 50% to 150%.
+- Added optional Custom HUD positioning handoff while retaining built-in X/Y positioning as a fallback.
+- Added hot-reload-safe Character Select row rebuilding and root-native BUY hotspots.
+- Added optional unknown-Curio diagnostics and detailed console logging, both off by default.
+- Hardened mod-disable cleanup so the fixed Character Select store timer header is removed immediately if Curios Auspex is toggled off while the screen is open.
