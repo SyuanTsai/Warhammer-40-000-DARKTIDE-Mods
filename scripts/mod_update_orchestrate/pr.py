@@ -5,7 +5,7 @@ import re
 import subprocess
 import time
 
-from scripts.mod_update_watch.issues import GitHubError
+from scripts.mod_update_watch.issues import FILE_MARKER, GitHubError
 from scripts.mod_update_watch.registry import positive_id
 
 from .discover import latest_receipt, matches_issue, receipt_key, target, unresolved_external_label
@@ -13,7 +13,7 @@ from .gate import validate_paths, validate_upstream
 from .records import has_removed_route_receipt
 from .report import term_review_from_pr
 from .reviewed import TerminologyEvidence, byte_record, review_record
-from .tree import is_localization
+from .tree import TreeError, is_localization
 
 PR_MARKER = re.compile(r"<!-- mod-update-orchestrate:pr nexus_id=([0-9]+) file_id=([0-9]+|sha256-[a-f0-9]{64})"
                        r"(?: verified_head=([a-f0-9]{40})(?: route=(update|new|hotfix))?)? -->")
@@ -165,7 +165,7 @@ def remote_head(git, branch):
 
 
 def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_run=False, emit=print,
-                mod=None, removed_name=None):
+                mod=None, removed_name=None, read_removed_entry=None):
     if route == "new" and removed_name is not None:
         route = "update"
     issue = github.issue(number)
@@ -176,13 +176,27 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
                    and not unresolved_external_label(issue, comments))
     else:
         matches = target(issue) == (nexus_id, file_id)
+        if (not matches and target(issue) == (nexus_id, None)
+                and FILE_MARKER.findall(issue.get("body") or "") == ["unknown"]):
+            if removed_name is None and route == "update" and read_removed_entry is not None:
+                try:
+                    removed_name = read_removed_entry()
+                except TreeError as error:
+                    emit(f"Issue #{number}：{error}")
+                    return
+            if removed_name is not None:
+                receipt = latest_receipt(github.comments(number), nexus_id)
+                matches = (receipt and matches_issue(issue, receipt, "new")
+                           and receipt_key(receipt) == file_id)
     if not matches:
         emit(f"Issue #{number} 已關閉或目標已變更，略過合併檢查。")
         return
     branch = branch_for(nexus_id)
     if route == "update" and (mod is not None or removed_name is not None):
         receipt = latest_receipt(github.comments(number), nexus_id)
-        version = receipt.version if receipt and matches_issue(issue, receipt, route) else None
+        identity_route = "new" if removed_name is not None else route
+        version = (receipt.version if receipt and matches_issue(issue, receipt, identity_route)
+                   and (removed_name is None or receipt_key(receipt) == file_id) else None)
         name = removed_name if removed_name is not None else mod.name
         branch, previous = resolve_update(github.pulls, nexus_id, file_id, name, version)
         pulls = [previous] if previous else []
@@ -219,6 +233,13 @@ def merge_check(git, github, number, nexus_id, file_id, *, route="update", dry_r
     elif head.get("sha") != verified_head or remote_head(git, branch) != verified_head:
         reason = "PR head 或遠端固定分支 head 與 verified_head 不符"
     else:
+        if has_removed_route_receipt(body) and branch.startswith("Update/") and read_removed_entry is not None:
+            try:
+                if read_removed_entry() is None:
+                    raise TreeError("BLOCKED：README 已有相同 Nexus ID（C1：須為唯一移除區條目）")
+            except TreeError as error:
+                emit(f"PR #{pr_number} 略過自動合併，{error}。")
+                return
         if route == "update" and mod is None and removed_name is None:
             _check_unique_legacy(github.pulls, pull, nexus_id, file_id)
         if not github.discussions_resolved(pull):

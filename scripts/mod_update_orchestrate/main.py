@@ -171,7 +171,8 @@ def main(argv=None, *, root=ROOT, github_transport=None, drive_transport=None):
                     if name is not None:
                         options["removed_name"] = name
                 merge_check(git, github, args.issue, args.nexus_id, identity,
-                            dry_run=args.dry_run, emit=emit, **options)
+                            dry_run=args.dry_run, emit=emit,
+                            read_removed_entry=partial(removed_readme_entry, root, args.nexus_id), **options)
             else:
                 emit("目前為 manual 審查模式，略過合併檢查。")
             return 0
