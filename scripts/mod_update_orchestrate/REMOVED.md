@@ -6,7 +6,7 @@ Before restoring a removed directory, processing requires a unique safe archive 
 
 The deletion's parent commit supplies OLD for merge, Skill workset generation and Receipt verification. OLD zh-TW values must survive unchanged. The restored directory receives merged upstream files and translations, and its `.hash` uses the ordinary update format. This route publishes an update PR without importing a separate new-MOD upstream commit.
 
-The README entry stays in place in the removed section. Only its site update date, version, filename and manual download date may change; all other bytes, including removal reasons and source notes, remain unchanged. `mod_load_order.txt` must also remain unchanged. Existing path, workset, LuaJIT, receipt and budget gates still apply.
+The README entry stays in place in the removed section. Only its site update date, version, filename and manual download date may change. C7 compares the frozen base commit's README blob with the staged README blob. Every other byte, including line endings, removal reasons and source notes, must match. `mod_load_order.txt` must also remain unchanged. Existing path, workset, LuaJIT, receipt and budget gates still apply.
 
 PR bodies and logs contain one JSON line:
 
@@ -20,9 +20,9 @@ Initial restoration still runs C1–C9 and publishes a PR with a validated basel
 
 Discovery skips merge-check for identified removed PRs on both new and update routes, including Issues with an unknown MAIN file ID. It can still queue an initial candidate when there is no open PR.
 
-Update publication, deferred merge-check and private-fix publication share one final guard. After the other eligibility checks, it rereads the PR through GitHub and skips when the current body carries a `removedRoute` line, even a malformed one, or the PR carries `needs-human`. It then reads `README.md` from main via the GitHub Contents API and applies the shared C1 query. Any entry in the removed section, including an active/removed duplicate, requires human merge. Failure to confirm the live evidence also skips auto merge.
+Update publication, deferred merge-check and private-fix publication share one final guard. After the other eligibility checks, it rereads the PR through GitHub and skips when the current body carries a `removedRoute` line or the PR carries `needs-human`. The same recognizer covers case variations, Markdown lists, quotes and code wrappers at first publication and during reissue. Malformed receipts still require human review. It then reads `README.md` from main via the GitHub Contents API and applies the shared C1 query. Any entry in the removed section, including an active/removed duplicate, requires human merge. Read or format failures skip that merge attempt and leave labels untouched. The private-fix publisher adds `needs-human` only after confirming receipt or README evidence.
 
-Before replacing a PR body, both publishers reread the existing PR, preserve its receipt lines verbatim and keep or set the `needs-human` label. They stop before overwriting a body when they cannot preserve the existing receipt and label.
+Both publishers reread the existing PR before pushing to confirm its receipt lines and `needs-human` label can be preserved. If this preflight fails, the remote branch head stays unchanged. Before replacing the PR body after a successful push, they reread the PR again and retain any newly observed receipt lines verbatim. If the second check fails, they leave the existing PR body intact.
 
 GitHub only protects the expected head SHA at the merge API. There is a short window between the guard read and the merge call. A receipt added or a README change made during that window may not be reflected in the check.
 

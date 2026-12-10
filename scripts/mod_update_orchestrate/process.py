@@ -33,7 +33,7 @@ from .pr import (
     branch_for, current_pr, publish, require_reviewed_input, resolve_update, stage_raw, sync_term_review, upstream_commit,
 )
 from .records import (PENDING, insert_readme, mark_private_readme, readme_sections, removed_entry, removed_readme_entry,
-                      update_hash, update_readme, updates, validate_removed_readme)
+                      update_hash, update_readme, updates, validate_staged_removed_readme)
 from .report import (
     blocked_units, cell, plain, pr_body, prepare_term_reviews, skipped_git_note, sync_term_review_translations,
     term_review_log, term_review_title, unquoted_note,
@@ -129,23 +129,28 @@ def removed_mod(root, git, base_oid, nexus_id, directory):
             or WINDOWS_DEVICE.fullmatch(directory.partition(".")[0].rstrip())):
         raise removed_block("C2", "目錄名稱含不安全字元")
     # Resolve ownership before registry mapping, which intentionally excludes removed README entries.
+    folded = directory.casefold()
     normalized = _normalized_name(directory)
+
+    def same_name(value):
+        return value.casefold() == folded or bool(normalized and _normalized_name(value) == normalized)
+
     for line in text.splitlines():
-        if ((entry := README_MOD.match(line)) and int(entry[2]) != nexus_id
-                and _normalized_name(entry[1]) == normalized):
+        if (entry := README_MOD.match(line)) and int(entry[2]) != nexus_id and same_name(entry[1]):
             raise removed_block("C5", "其他 README 條目指到同名目錄")
     errors = []
     overrides, _ = _load_overrides(root, errors)
-    if errors or any(value.casefold() == directory.casefold() for value in overrides.values()):
+    if errors or any(value.casefold() == folded for value in overrides.values()):
         raise removed_block("C5", "overrides 佔用目錄或格式無效")
     for path in (root / ".hash").glob("*"):
         if not path.is_file():
             continue
         fields = _read_hash(path)
+        filename = fields.get("filename")
+        names = (fields.get("mod"), path.stem, re.split(r"[\s-]", filename, maxsplit=1)[0] if filename else None)
         if (path.name.casefold() == (directory + ".hash").casefold()
-                or fields.get("repo_directory", "").casefold() == directory.casefold()
-                or any(_normalized_name(value) == normalized for value in
-                       (fields.get("mod", ""), path.stem, re.split(r"[\s-]", fields.get("filename", ""))[0]))):
+                or fields.get("repo_directory", "").casefold() == folded
+                or any(same_name(value) for value in names if value)):
             raise removed_block("C5", ".hash 已佔用目錄")
     result = removed_baseline(git, base_oid, directory)
     # Windows name collisions must also be rejected when Git has a different casing.
@@ -246,7 +251,6 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
               removed_route=None):
     nexus_id = receipt.nexus_id
     mod_path, _, hash_path = paths
-    original_readme = (root / "README.md").read_bytes() if removed_route else None
     original_order = load_order_bytes(root) if removed_route else None
     hash_fields = _read_hash(root / hash_path) if (root / hash_path).exists() else {}
     base_archive = None
@@ -450,7 +454,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
     update_hash(root / hash_path, values, mod.directory)
     written = install_tree(repo_mod, checkout, merged, baseline=ours)
     if removed_route:
-        validate_removed_readme(original_readme, readme.read_bytes(), nexus_id)
+        git("-c", "core.autocrlf=false", "add", "--", "README.md")
+        validate_staged_removed_readme(git, base_oid, nexus_id)
         if load_order_bytes(root) != original_order:
             raise removed_block("C8", "mod_load_order.txt 不可變更")
     deleted = sorted(checkout.keys() - merged.keys())

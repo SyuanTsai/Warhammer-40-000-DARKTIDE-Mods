@@ -34,10 +34,14 @@ REMOVED_ENTRY_REQUIRED = "BLOCKED：README 已有相同 Nexus ID（C1：須為�
 UPDATE_BRANCH_PREFIX = "Update/"
 REMOVED_MANUAL_MERGE = "移除區 PR 需人工合併"
 REMOVED_REVIEW_NOTICE = "移除區還原 PR，需人工合併"
+REMOVED_ROUTE_LINE = re.compile(
+    r"^\s*(?:>\s*|[-*+]\s+|[0-9]+[.)]\s+|`\s*)*removedRoute(?:\s*`+)?\s*:",
+    re.IGNORECASE,
+)
 
 
 def removed_route_lines(body):
-    return tuple(line for line in body.splitlines() if line.lstrip().startswith("removedRoute:"))
+    return tuple(line for line in body.splitlines() if REMOVED_ROUTE_LINE.match(line))
 
 
 def mentions_removed_route(body):
@@ -70,12 +74,16 @@ def removed_readme_entry(root, nexus_id):
 
 def has_removed_route_receipt(body):
     """Validate the removed-update baseline receipt before publication."""
-    lines = [line.removeprefix("removedRoute: ") for line in body.splitlines()
-             if line.startswith("removedRoute: ")]
+    lines = removed_route_lines(body)
     if len(lines) != 1:
         return False
+    line = lines[0]
+    marker = REMOVED_ROUTE_LINE.match(line)
+    payload = line[marker.end():].strip()
+    if "`" in marker[0]:
+        payload = payload.rstrip("`").rstrip()
     try:
-        receipt = json.loads(lines[0])
+        receipt = json.loads(payload)
     except (ValueError, RecursionError):
         return False
     if not isinstance(receipt, dict) or receipt.get("readmeSection") != "移除的MOD":
@@ -117,6 +125,17 @@ def validate_removed_readme(before, after, nexus_id):
                 valid &= left == right
     if not valid:
         raise TreeError("BLOCKED：README 已有相同 Nexus ID（C7：README 僅可更新原位四欄）")
+
+
+def validate_staged_removed_readme(git, base_oid, nexus_id):
+    try:
+        before = git("cat-file", "blob", f"{base_oid}:README.md", raw=True)
+        after = git("cat-file", "blob", ":README.md", raw=True)
+        validate_removed_readme(before, after, nexus_id)
+    except TreeError:
+        raise
+    except ValueError as error:
+        raise TreeError(f"BLOCKED：README 已有相同 Nexus ID（C7：無法核對 README blob：{error}）") from error
 
 
 def _utc(moment):

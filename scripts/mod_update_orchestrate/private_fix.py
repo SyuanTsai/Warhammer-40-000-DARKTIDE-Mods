@@ -137,8 +137,9 @@ def publish_private(git, github, nexus_id, before, after, title, body, mode, blo
                      mod_path, hash_path, mark=mark, localization=localization)
     head = commit_tree(git, after, f"chore(mod): record Nexus MOD {nexus_id} private fix or translation")
     body += f"\n\n<!-- {MARKER} nexus_id={nexus_id} before={before} after={after} verified_head={head} -->"
-    push(git, branch, expected, head)
     body = preserve_removed_review(github, previous, body)
+    push(git, branch, expected, head)
+    body = preserve_removed_review(github, previous, body, recheck=True)
     pull = github.write_pr(previous, branch, title, body, bool(blocked))
     if (pull.get("head") or {}).get("sha") != head:
         raise GitHubError("私人修正 PR head 與驗證過的 Git SHA 不符")
@@ -154,12 +155,14 @@ def publish_private(git, github, nexus_id, before, after, title, body, mode, blo
         github.resolve(number, {"private-localization"})
     if should_merge(mode, "update", blocked, draft) and remote_head(git, branch) == head:
         if github.discussions_resolved(pull):
-            if reason := removed_merge_guard(github, nexus_id, number):
+            reason, mark_for_review = removed_merge_guard(github, nexus_id, number)
+            if reason:
                 emit(f"PR #{number} 略過自動合併，{reason}。")
-                try:
-                    github.label(number, "needs-human", True)
-                except GitHubError as error:
-                    emit(f"PR #{number} 無法設定 needs-human 標籤（{error}）。")
+                if mark_for_review:
+                    try:
+                        github.label(number, "needs-human", True)
+                    except GitHubError as error:
+                        emit(f"PR #{number} 無法設定 needs-human 標籤（{error}）。")
             else:
                 github.merge_pr(number, head)
         else:

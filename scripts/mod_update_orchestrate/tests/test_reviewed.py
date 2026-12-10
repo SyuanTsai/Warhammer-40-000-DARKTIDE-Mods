@@ -457,6 +457,7 @@ class PublicationTests(unittest.TestCase):
                                                  "diff": "README.md\0"}.get(args[0], ""))
             github = Mock()
             github.pull.return_value = live
+            github.pull_review_state.return_value = ((live or prior)["body"], frozenset())
             with self.subTest(prior=prior, remote=remote, live=live), self.assertRaises((ValueError, PullHeadError)):
                 publish(git, github, prior, 12, "Title", marker + " -->", "manual", [], "d"*40,
                         ("mods/X", "README.md", ".hash/X.hash"), review={"units": []})
