@@ -28,6 +28,7 @@ class RemovedPublicationTests(unittest.TestCase):
         origin = self.local_origin()
 
         def write_pr(previous, branch, title, body, draft):
+            self.github.pull_review_state.return_value = (body, frozenset())
             return {"number": 22, "state": "open", "base": {"ref": "main"},
                     "head": {"ref": branch, "sha": run_git(origin, "rev-parse", f"refs/heads/{branch}")},
                     "body": body, "draft": draft, "labels": []}
@@ -70,9 +71,9 @@ class RemovedPublicationTests(unittest.TestCase):
         candidate = lifecycle.p.candidate
 
         def without_receipt(*args, **kwargs):
-            title, body, conflicts = candidate(*args, **kwargs)
+            title, body, conflicts, expected_readme = candidate(*args, **kwargs)
             return title, "\n".join(line for line in body.splitlines()
-                                    if not line.startswith("removedRoute:")), conflicts
+                                    if not line.startswith("removedRoute:")), conflicts, expected_readme
 
         with patch.object(lifecycle.p, "candidate", side_effect=without_receipt):
             self.process_main()

@@ -112,9 +112,10 @@ class RemovedRouteTests(unittest.TestCase):
         update, install = p.update_readme, p.install_tree
 
         def update_readme(*args, **kwargs):
-            update(*args, **kwargs)
+            result = update(*args, **kwargs)
             if readme_tamper:
                 self.readme.write_bytes(self.readme.read_bytes().replace(b"keep exactly", b"changed"))
+            return result
 
         def install_tree(*args, **kwargs):
             result = install(*args, **kwargs)

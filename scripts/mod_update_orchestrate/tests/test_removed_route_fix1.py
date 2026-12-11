@@ -168,6 +168,7 @@ class RemovedRouteLifecycleTests(unittest.TestCase):
             head = run_git(origin, "rev-parse", f"refs/heads/{branch}")
             opened[branch] = {"number": 22, "state": "open", "base": {"ref": "main"},
                               "head": {"ref": branch, "sha": head}, "body": body, "draft": draft}
+            self.github.pull_review_state.return_value = (body, frozenset())
             return opened[branch]
 
         self.github.write_pr.side_effect = write_pr

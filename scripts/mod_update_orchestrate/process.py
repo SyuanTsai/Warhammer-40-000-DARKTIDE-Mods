@@ -32,8 +32,9 @@ from .merge import change_summary, merge_tree, private_changes
 from .pr import (
     branch_for, current_pr, publish, require_reviewed_input, resolve_update, stage_raw, sync_term_review, upstream_commit,
 )
-from .records import (PENDING, insert_readme, mark_private_readme, readme_sections, removed_entry, removed_readme_entry,
-                      update_hash, update_readme, updates, validate_staged_removed_readme)
+from .records import (PENDING, insert_readme, mark_private_readme, readme_blob, readme_sections, removed_entry,
+                      removed_readme_entry, update_hash, update_readme, updates, validate_staged_readme,
+                      validate_staged_removed_readme)
 from .report import (
     blocked_units, cell, plain, pr_body, prepare_term_reviews, skipped_git_note, sync_term_review_translations,
     term_review_log, term_review_title, unquoted_note,
@@ -436,21 +437,29 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
     if formal:
         require_current_terminology_target(git, github, number, receipt, route, base_oid)
     section, classification = None, {}
+    readme_base = None if removed_route else readme_blob(git, base_oid)
     if route == "new":
         section, abstract, classification = choose_section(
             skill, readme_sections(readme), mod.name, "" if values["filename"] == PENDING else values["filename"],
             describe(new_tree), dry_run=dry_run)
-        insert_readme(readme, section, mod.name, abstract, values)
+        expected_readme = insert_readme(readme, section, mod.name, abstract, values, raw=readme_base)
     else:
         try:
-            update_readme(readme, nexus_id, values)
+            expected_readme = update_readme(readme, nexus_id, values, raw=readme_base)
         except ValueError as error:
             if removed_route:
                 raise removed_block("C7", str(error)) from error
             raise
         if private_files:
             values["private_fix"] = "true"
-            mark_private_readme(readme, nexus_id)
+            expected_readme = mark_private_readme(readme, nexus_id, raw=expected_readme)
+    if not removed_route:
+        try:
+            git("-c", "core.autocrlf=false", "add", "--", "README.md")
+            validate_staged_readme(git, expected_readme)
+        except ValueError:
+            git("restore", "--source", base_oid, "--staged", "--worktree", "--", "README.md")
+            raise
     update_hash(root / hash_path, values, mod.directory)
     written = install_tree(repo_mod, checkout, merged, baseline=ours)
     if removed_route:
@@ -513,7 +522,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         return None
     if localized_source_keys_by_path is not None and loc.localized_source_lint_keys:
         localized_source_keys_by_path[f"{mod_path}/{loc.relative}"] = loc.localized_source_lint_keys
-    return (title, body, conflicts, evidence) if formal else (title, body, conflicts)
+    publication = (title, body, conflicts, None if removed_route else expected_readme)
+    return (*publication, evidence) if formal else publication
 
 
 def restore(git, base_oid, paths):
@@ -682,12 +692,12 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                 raise
             publication = {}
             if formal:
-                title, body, conflicts, evidence = outcome
+                title, body, conflicts, expected_readme, evidence = outcome
                 if evidence is None:
                     raise ValueError("terminology publication requires independently verified proof")
                 publication["terminology_evidence"] = evidence
             else:
-                title, body, conflicts = outcome
+                title, body, conflicts, expected_readme = outcome
             resolved = {"archive", "layout", "registry", "budget", "localization", "localization-decision",
                         "main", "publication", "private-fix"}
             if conflicts:
@@ -698,7 +708,7 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                 pr_number = publish(git, github, previous, nexus_id, title, body,
                                     mode, conflicts, upstream_oid or base_oid, paths,
                                     route="update" if removed_route else route,
-                                    mod_staged=True, emit=emit, branch=branch,
+                                    mod_staged=True, emit=emit, branch=branch, expected_readme=expected_readme,
                                     **({"keep_checkout": True} if removed_route else {}),
                                     **({"removed_review": True} if name is not None else {}),
                                     **({"review": review} if review is not None else {}), **publication)

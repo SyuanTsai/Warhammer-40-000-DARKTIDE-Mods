@@ -96,7 +96,7 @@ class TerminologyBridgeTests(unittest.TestCase):
         patch_process("already_recorded", return_value=False)
         patch_process("download", side_effect=self.download)
         patch_process("find_base", return_value=None)
-        self.readme = patch_process("update_readme")
+        self.readme = patch_process("update_readme", return_value=b"")
         patch_process("updates", return_value={})
         patch_process("update_hash")
         self.stage = patch_process("stage_raw", side_effect=self.capture_staged)
@@ -135,6 +135,9 @@ class TerminologyBridgeTests(unittest.TestCase):
         if command == "--literal-pathspecs":
             return f"100644 blob {OLD_BLOB}\t{LOCATION}\0"
         if command == "cat-file":
+            if args in (("blob", f"{BASE}:README.md"), ("blob", ":README.md")):
+                self.assertTrue(kwargs["raw"])
+                return b""
             if args == ("blob", f":{LOCATION}"):
                 self.assertTrue(kwargs["raw"])
                 return run_git(root, command, *args, **kwargs) if self.real_index else self.staged

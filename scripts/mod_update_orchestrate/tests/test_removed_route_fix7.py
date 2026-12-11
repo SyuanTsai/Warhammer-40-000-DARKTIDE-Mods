@@ -144,8 +144,8 @@ class RepublicationTests(unittest.TestCase):
                 self.assertEqual(publication.ref, old.NEW)
                 self.assertIn(first, publication.written.splitlines())
                 self.assertIn(late, publication.written.splitlines())
-                self.assertEqual(publication.calls[:3],
-                                 [("GET", "pulls/22"), ("GET", "pulls/22"), ("PATCH", "pulls/22")])
+                self.assertEqual(publication.calls[:5], [("GET", "pulls/22")] * 3
+                                 + [("PATCH", "pulls/22"), ("GET", "pulls/22")])
                 self.assertFalse(publication.merged)
 
     # Scenario: A first receipt appears after push while the earlier snapshot was ordinary.

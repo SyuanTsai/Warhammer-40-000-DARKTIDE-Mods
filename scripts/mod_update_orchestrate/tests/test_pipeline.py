@@ -492,7 +492,9 @@ class ArchiveTests(unittest.TestCase):
                                         "body": body.replace(" -->", f" verified_head={head} route=update -->")}
         github.pull_review_state.return_value = (previous["body"], frozenset())
 
-        def git_response(*args):
+        expected_readme = b"Expected README\n"
+
+        def git_response(*args, raw=False):
             if args[:2] == ("rev-parse", "FETCH_HEAD"):
                 return base
             if args[:2] == ("rev-parse", "HEAD"):
@@ -501,6 +503,8 @@ class ArchiveTests(unittest.TestCase):
                 return f"{previous_head}\t{branch_ref}"
             if args[:2] == ("diff", "--cached"):
                 return "README.md\0"
+            if args == ("cat-file", "blob", ":README.md"):
+                return expected_readme
             return ""
 
         git = Mock(side_effect=git_response)
@@ -510,7 +514,8 @@ class ArchiveTests(unittest.TestCase):
                 "scripts.mod_update_orchestrate.process.download"), patch(
                 "scripts.mod_update_orchestrate.process.locate_mod"), patch(
                 "scripts.mod_update_orchestrate.process.read_tree"), patch(
-                "scripts.mod_update_orchestrate.process.candidate", return_value=("Title", body, [])) as rebuild:
+                "scripts.mod_update_orchestrate.process.candidate",
+                return_value=("Title", body, [], expected_readme)) as rebuild:
             root = Path(tmp)
             args = (root, git, github, Mock(), "processed", 7, 123, 9001, root, root, root)
             # When
