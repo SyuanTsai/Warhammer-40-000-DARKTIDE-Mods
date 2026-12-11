@@ -193,26 +193,27 @@ mod:hook("FxSystem", "start_template_effect", function(func, self, template, ...
 end)
 
 -- block rotten_armor_stages as client 
-mod:hook("FxSystem", "rpc_start_template_effect", function(func, self, channel_id, buffer_index, template_id, ...)
-    if DEBUG_VFX_LOGGING then
+mod:hook("FxSystem", "rpc_start_template_effect", function(func, self, channel_id, effect_template_handler_lookup_id, buffer_index, template_id, ...)
+    if DEBUG_VFX_LOGGING or _disable_rotten_armor_stages then
         local template_name = NetworkLookup.effect_templates[template_id]
-        if template_name then
+        if DEBUG_VFX_LOGGING and template_name then
             debug_log("[TEMPLATE RPC] " .. tostring(template_name))
         end
+        if _disable_rotten_armor_stages and template_name == "mutator_rotten_armor_stages" then
+            return
+        end
     end
-    if _disable_rotten_armor_stages and NetworkLookup.effect_templates[template_id] == "mutator_rotten_armor_stages" then
-        return
-    end
-    return func(self, channel_id, buffer_index, template_id, ...)
+    return func(self, channel_id, effect_template_handler_lookup_id, buffer_index, template_id, ...)
 end)
 
-mod:hook("FxSystem", "rpc_stop_template_effect", function(func, self, channel_id, buffer_index, is_player_effect)
-    local effect_templates_handler = not is_player_effect and self._effect_templates_handler or self._player_effect_templates_handler
+mod:hook("FxSystem", "rpc_stop_template_effect", function(func, self, channel_id, effect_template_handler_lookup_id, buffer_index)
+    local effect_template_handler_id = NetworkLookup.effect_template_handler[effect_template_handler_lookup_id]
+    local effect_templates_handler = effect_template_handler_id == "global" and self._effect_templates_handler or self._player_effect_templates_handler
     local template_effect = effect_templates_handler._template_effects[buffer_index]
     if template_effect and not template_effect.template then
         return 
     end
-    return func(self, channel_id, buffer_index, is_player_effect)
+    return func(self, channel_id, effect_template_handler_lookup_id, buffer_index)
 end)
 
 
