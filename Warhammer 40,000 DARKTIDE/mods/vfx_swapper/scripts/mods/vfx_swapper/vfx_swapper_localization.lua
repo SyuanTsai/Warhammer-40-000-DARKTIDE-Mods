@@ -492,6 +492,14 @@ local localizations = {
 		["zh-cn"] = "禁用血痂陷阱手的电网效果",
 		["zh-tw"] = "停用陷阱兵的電網效果"
 	},
+	nurgle_flies = {
+		en = "Disable Nurgle fly screen effect",
+		["zh-tw"] = "停用納垢蒼蠅畫面特效",
+	},
+	blight_mark_misc = {
+		en = "Disable extra Blight Mark effects",
+		["zh-tw"] = "停用瘟疫印記的額外特效",
+	},
 	netgunner_vfx = {
 		en = "Disable Netgunner muzzle flash",
 		["zh-cn"] = "禁用血痂陷阱手的开火特效",
