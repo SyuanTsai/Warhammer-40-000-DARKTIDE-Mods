@@ -51,7 +51,7 @@ local AUSPEX_GREEN = _color(255, 0, 255, 0)
 
 --- Colour registry filled by the registration calls below and exported on `ColorSettings`.
 -- `marker_prefix_by_kind`, `marker_background_prefix_by_kind`, `marker_frame_prefix_by_kind`,
--- `marker_plate_prefix_by_kind`, `marker_highlight_prefix_by_kind` and
+-- `marker_plate_prefix_by_kind`, `marker_fill_prefix_by_kind`, `marker_highlight_prefix_by_kind` and
 -- `enemy_icon_prefix_by_kind` map a marker kind to a colour prefix. `default_by_prefix` holds each prefix's default colour and
 -- `color_setting_id_by_prefix` its native colour setting id, `highlight_prefixes` lists every
 -- highlight prefix, the opacity maps name legacy opacity settings that did not follow the
@@ -61,6 +61,7 @@ local marker_prefix_by_kind = {}
 local marker_background_prefix_by_kind = {}
 local marker_frame_prefix_by_kind = {}
 local marker_plate_prefix_by_kind = {}
+local marker_fill_prefix_by_kind = {}
 local marker_highlight_prefix_by_kind = {}
 local enemy_icon_prefix_by_kind = {}
 local default_by_prefix = {}
@@ -98,7 +99,8 @@ end
 -- A checkbox or dropdown anchor owns the colour widget as a sub widget, so it is hidden while
 -- the anchor is off; any other anchor, or a descriptor with `shared`, gets it as the next sibling.
 -- ?string: anchor setting id the colour widget belongs to; nothing is added when nil
--- tab: descriptor colour widget descriptor (`prefix`, `default`, `title_prefix`, `tooltip`, labels, `shared`)
+-- tab: descriptor colour widget descriptor (`prefix`, `default`, `title_prefix`, `tooltip`, labels, `shared`,
+--   `show_in_mode`)
 local function _add_anchor(anchor, descriptor)
     if not anchor then
         return
@@ -119,11 +121,14 @@ end
 -- `icon_prefix` is given (an icon prefix takes `icon_default` as its default). Optionally
 -- registers a background colour (`background_prefix`), a colour of its own for the objective
 -- frame and for the backplate behind it (`frame_prefix` and `plate_prefix`, for a framed kind
--- that is not part of the objective family) and a nearby highlight colour
+-- that is not part of the objective family), a colour of its own for the fill of an emblem, what its
+-- art cuts out (`fill_prefix`, with its widget's title, tooltip and anchor) and a nearby highlight colour
 -- (`supports_highlight`, named `<kind>_highlight` by default). `aliases` resolve to the
 -- same marker and highlight prefixes. Each registered colour gets its colour widget under
--- `anchor`; `shared` marks colours that other settings' markers use too, so they stay visible
--- while the anchor is off.
+-- `anchor`, the fill colour under `fill_anchor` when given; `shared` marks colours that other
+-- settings' markers use too, so they stay visible while the anchor is off. Under a dropdown
+-- anchor, `show_in_mode` (one option value or a list of them) shows the marker colour only in
+-- those modes.
 -- tab: descriptor marker colour descriptor
 local function _add_marker(descriptor)
     local kind = descriptor.kind
@@ -155,6 +160,7 @@ local function _add_marker(descriptor)
         label_prefix = descriptor.label_prefix,
         label_suffix = descriptor.label_suffix,
         shared = shared,
+        show_in_mode = descriptor.show_in_mode,
     })
 
     if descriptor.background_prefix then
@@ -198,6 +204,19 @@ local function _add_marker(descriptor)
             tooltip = "marker_plate_color_slider_tooltip",
             label_role = "plate",
             label_prefix = descriptor.label_prefix,
+            shared = shared,
+        })
+    end
+
+    if descriptor.fill_prefix then
+        _add_default(descriptor.fill_prefix, descriptor.fill_default or default)
+        marker_fill_prefix_by_kind[kind] = descriptor.fill_prefix
+
+        _add_anchor(descriptor.fill_anchor or descriptor.anchor, {
+            prefix = descriptor.fill_prefix,
+            default = descriptor.fill_default or default,
+            title_prefix = descriptor.fill_title_prefix,
+            tooltip = descriptor.fill_tooltip,
             shared = shared,
         })
     end
@@ -278,6 +297,58 @@ _add_radar_color("map_geometry_source", "radar_navmesh", _color(80, 101, 133, 96
 _add_radar_color("map_geometry_source", "radar_navmesh_above", _color(32, 120, 150, 185), "radar_navmesh_above_color")
 _add_radar_color("map_geometry_source", "radar_navmesh_below", _color(55, 120, 98, 76), "radar_navmesh_below_color")
 
+-- The Pox Gas hazard indicator, a colour per state under its toggle. Outside the gas a white
+-- warmed towards the radar outline's cream, so it sits with the rest of the HUD; a yellow inside a
+-- zone whose gas is off, a red that the yellow changes with while the gas warns, and the green of
+-- the Pox Gas zones, opaque, inside active gas.
+_add_radar_color("show_pox_gas_indicator", "pox_gas_indicator_safe", _color(255, 223, 229, 207),
+    "pox_gas_indicator_safe_color", "pox_gas_indicator_color_slider_tooltip")
+_add_radar_color("show_pox_gas_indicator", "pox_gas_indicator_potential", _color(255, 255, 205, 0),
+    "pox_gas_indicator_potential_color", "pox_gas_indicator_color_slider_tooltip")
+_add_radar_color("show_pox_gas_indicator", "pox_gas_indicator_imminent", _color(255, 255, 40, 30),
+    "pox_gas_indicator_imminent_color", "pox_gas_indicator_color_slider_tooltip")
+_add_radar_color("show_pox_gas_indicator", "pox_gas_indicator_active", _color(255, 130, 220, 40),
+    "pox_gas_indicator_active_color", "pox_gas_indicator_color_slider_tooltip")
+
+-- The Pox Gas zones on the radar floor, under their own toggle. A toxic green well apart from
+-- the three floor bands, at an opacity that leaves the floor and the markers readable; a zone
+-- whose gas only warns, or that lies on another floor, is drawn at a share of it.
+_add_radar_color("show_pox_gas_floor", "radar_navmesh_pox_gas", _color(90, 130, 220, 40),
+    "radar_navmesh_pox_gas_color")
+
+-- The hazard patches, one colour per family under that family's toggle. Fire is an orange, gas a
+-- green close to the Pox Gas zones and slime an ochre, each at an opacity that leaves the floor
+-- and the markers readable; a patch on another floor is drawn at a share of it. A Dreg Tox
+-- Flamer's fire, green in the game, has a bright green of its own under the fire toggle, bluer
+-- and more opaque than either gas so the three greens read apart.
+_add_radar_color("show_hazard_fire_patches", "radar_hazard_fire", _color(110, 255, 120, 30),
+    "radar_hazard_fire_color")
+_add_radar_color("show_hazard_fire_patches", "radar_hazard_tox_fire", _color(130, 50, 255, 80),
+    "radar_hazard_tox_fire_color")
+_add_radar_color("show_hazard_gas_patches", "radar_hazard_gas", _color(100, 150, 215, 70),
+    "radar_hazard_gas_color")
+_add_radar_color("show_hazard_slime_patches", "radar_hazard_slime", _color(110, 200, 160, 50),
+    "radar_hazard_slime_color")
+
+-- An electrified floor, while its current runs, is a blue-violet like the arcs on it, apart from
+-- the sky blue of a Voltaic Storm strike, at the patches' opacity.
+_add_radar_color("show_hazard_electric_floors", "radar_hazard_electric_floor", _color(110, 120, 120, 255),
+    "radar_hazard_electric_floor_color")
+
+-- The hazard zones, one colour per hazard under its toggle; a zone's fill takes half of the
+-- colour's opacity and its outline and icon all of it. A Karnak Twins' mine is a warning red, a
+-- Voltaic Storm strike an electric blue, a Dust Vortex the sand it is made of and Rodin Karnak's
+-- rings a warp magenta, apart from every other hazard. A barrel's blast outline takes the colour
+-- of its marker instead.
+_add_radar_color("show_hazard_twin_mines", "radar_hazard_twin_mine", _color(220, 255, 45, 35),
+    "radar_hazard_twin_mine_color", "hazard_zone_color_slider_tooltip")
+_add_radar_color("show_hazard_voltaic_storm", "radar_hazard_voltaic_storm", _color(200, 80, 170, 255),
+    "radar_hazard_voltaic_storm_color", "hazard_zone_color_slider_tooltip")
+_add_radar_color("show_hazard_dust_vortex", "radar_hazard_dust_vortex", _color(200, 230, 190, 110),
+    "radar_hazard_dust_vortex_color", "hazard_zone_color_slider_tooltip")
+_add_radar_color("show_hazard_spillway_rings", "radar_hazard_spillway_rings", _color(200, 230, 60, 200),
+    "radar_hazard_spillway_rings_color", "hazard_zone_color_slider_tooltip")
+
 -- The teammate coherency layers, under the coherency toggle. The backplate behind every teammate
 -- is black, which the game gives no player, at the opacity of the game's own interaction marker
 -- backplate. The frame around it takes the teammate's own colour while in coherency, and this
@@ -296,8 +367,12 @@ _add_radar_color("show_player_coherency_annotation", "player_coherency_lost_flas
 -- Enemy icon, background and bracket colours, shared by many enemy kinds and anchored below.
 -- The boss background colour only tints the brackets of boss markers, which draw no background.
 -- Brackets of the other enemies used the background colour at a fixed opacity of 180 before they
--- got a colour of their own, so that is the bracket default. The boss colours serve all three
--- boss toggles, so they are `shared` and stay visible whichever boss is switched off.
+-- got a colour of their own, so that is the bracket default. The boss colours serve every boss
+-- toggle, so they are `shared` and stay visible whichever boss is switched off. The
+-- Poxwalker Spewer starts in the Tox green of the Poxburster but has a colour of its own, so a
+-- changed Tox colour leaves it as it is. Rodin Karnak's emblem takes the boss marker colour and his
+-- skull, which the emblem's art cuts out, a colour of its own under his toggle that starts as the
+-- white of the Scab enemies.
 _add_default("enemy_boss_marker", _color(255, 255, 64, 64))
 _add_default("enemy_boss_background", _color(220, 255, 0, 0))
 _add_default("enemy_background_marker", _color(220, 255, 0, 0))
@@ -308,6 +383,7 @@ _add_default("enemy_tox_marker", _color(255, 0, 255, 0))
 _add_default("enemy_mutator_marker", _color(255, 150, 190, 60))
 _add_default("enemy_armored_hound_marker", _color(255, 150, 150, 150))
 _add_default("enemy_renegade_flamer_marker", _color(255, 255, 102, 0))
+_add_default("enemy_poxwalker_spewer_marker", default_by_prefix.enemy_tox_marker)
 _add_default("enemy_horde_marker", _color(220, 255, 0, 0))
 
 _add_anchor("show_enemy_boss_vertical_arrows", {
@@ -370,6 +446,12 @@ _add_anchor("show_enemy_renegade_flamer", {
     prefix = "enemy_renegade_flamer_marker",
     default = default_by_prefix.enemy_renegade_flamer_marker,
     title_prefix = "enemy_renegade_flamer_color",
+    tooltip = "enemy_marker_color_slider_tooltip",
+})
+_add_anchor("show_enemy_chaos_poxwalker_spewer", {
+    prefix = "enemy_poxwalker_spewer_marker",
+    default = default_by_prefix.enemy_poxwalker_spewer_marker,
+    title_prefix = "enemy_poxwalker_spewer_color",
     tooltip = "enemy_marker_color_slider_tooltip",
 })
 _add_anchor("show_enemy_horde", {
@@ -439,6 +521,7 @@ _add_enemy_kinds("enemy_mutator_marker", {
 })
 _add_enemy_kind("enemy_chaos_armored_hound", "enemy_armored_hound_marker")
 _add_enemy_kind("enemy_renegade_flamer", "enemy_renegade_flamer_marker")
+_add_enemy_kind("enemy_chaos_poxwalker_spewer", "enemy_poxwalker_spewer_marker")
 _add_enemy_kinds("enemy_horde_marker", {
     "enemy_chaos_lesser_mutated_poxwalker",
     "enemy_chaos_mutated_poxwalker",
@@ -475,6 +558,18 @@ _add_marker({
     default = default_by_prefix.enemy_boss_marker,
     background_prefix = "enemy_boss_background",
     background_default = default_by_prefix.enemy_boss_background,
+})
+_add_marker({
+    kind = "enemy_rodin_karnak",
+    prefix = "enemy_boss_marker",
+    default = default_by_prefix.enemy_boss_marker,
+    background_prefix = "enemy_boss_background",
+    background_default = default_by_prefix.enemy_boss_background,
+    fill_prefix = "enemy_rodin_karnak_skull",
+    fill_default = default_by_prefix.enemy_scab_marker,
+    fill_anchor = "show_rodin_karnak",
+    fill_title_prefix = "enemy_rodin_karnak_skull_color",
+    fill_tooltip = "enemy_rodin_karnak_skull_color_slider_tooltip",
 })
 _add_marker({
     kind = "crate_unknown",
@@ -716,6 +811,7 @@ _add_marker({
     default = _color(255, 255, 110, 0),
     supports_highlight = true,
 })
+
 _add_marker({
     kind = "pocketable_anti_rad_stimm",
     anchor = "show_anti_rad_stimm",
@@ -929,6 +1025,32 @@ _add_marker({
     default = _color(255, 160, 80, 220),
     supports_highlight = true,
 })
+-- Crates that Field Improvisation improves keep their kind's icon and settings, and take these
+-- colours only while the improved crates option, under Deployed Items, shows the marker colour.
+-- Registered as colour kinds only, under that dropdown and shown in its two colour modes; no marker is ever
+-- tracked under these names and they register no highlight colour, so a nearby highlight keeps
+-- the colour of the crate's own kind. Brighter than the crates' own colours, so the colour modes
+-- show a difference before they are edited.
+_add_marker({
+    kind = "improved_ammo_crate",
+    anchor = "improved_deployables_look",
+    default = _color(255, 255, 240, 150),
+    label_prefix = "improved_ammo_crate_color_title",
+    label_suffix = "",
+    label_role = "improved_state",
+    tooltip = "improved_deployable_color_slider_tooltip",
+    show_in_mode = { "color", "icon_and_color" },
+})
+_add_marker({
+    kind = "improved_medical_crate",
+    anchor = "improved_deployables_look",
+    default = _color(255, 160, 255, 140),
+    label_prefix = "improved_medical_crate_color_title",
+    label_suffix = "",
+    label_role = "improved_state",
+    tooltip = "improved_deployable_color_slider_tooltip",
+    show_in_mode = { "color", "icon_and_color" },
+})
 
 _add_marker({
     kind = "pickup_tainted_skull",
@@ -975,6 +1097,16 @@ _add_marker({
     default = _color(255, 150, 190, 60),
     supports_highlight = true,
 })
+_add_marker({
+    kind = "saints_grudge_shrine",
+    anchor = "show_saints_grudge_shrine",
+    default = _color(255, 192, 160, 0),
+    supports_highlight = true,
+})
+-- The area a shrine grants Zeal Of The Faithful in, on the radar floor under its own toggle; the
+-- shrine's gold at an opacity below the hazard patches', so a hazard inside it stays readable.
+_add_radar_color("show_saints_grudge_shrine_area", "radar_saints_grudge_shrine_area", _color(80, 192, 160, 0),
+    "radar_saints_grudge_shrine_area_color")
 
 -- Respawn awareness. The defaults start from the colours Respawn Rewind draws its own markers
 -- in, so a player who turns the radar markers on recognises them, and they are Radar settings
@@ -1233,6 +1365,14 @@ function ColorSettings.install_runtime(mod)
     -- treturn: ?tab ARGB colour array
     function mod:get_marker_plate_color(kind, fallback)
         local prefix = kind and marker_plate_prefix_by_kind[kind] or nil
+        return self:get_configurable_color(prefix, fallback)
+    end
+
+    --- Returns the configured fill colour of a marker kind's emblem, or `fallback` when it has none.
+    -- The fill colours what the emblem's art cuts out, such as Rodin Karnak's skull.
+    -- treturn: ?tab ARGB colour array
+    function mod:get_marker_fill_color(kind, fallback)
+        local prefix = kind and marker_fill_prefix_by_kind[kind] or nil
         return self:get_configurable_color(prefix, fallback)
     end
 
@@ -1583,6 +1723,7 @@ ColorSettings.marker_prefix_by_kind = marker_prefix_by_kind
 ColorSettings.marker_background_prefix_by_kind = marker_background_prefix_by_kind
 ColorSettings.marker_frame_prefix_by_kind = marker_frame_prefix_by_kind
 ColorSettings.marker_plate_prefix_by_kind = marker_plate_prefix_by_kind
+ColorSettings.marker_fill_prefix_by_kind = marker_fill_prefix_by_kind
 ColorSettings.marker_highlight_prefix_by_kind = marker_highlight_prefix_by_kind
 ColorSettings.enemy_icon_prefix_by_kind = enemy_icon_prefix_by_kind
 ColorSettings.vanilla_objective_color = VANILLA_OBJECTIVE

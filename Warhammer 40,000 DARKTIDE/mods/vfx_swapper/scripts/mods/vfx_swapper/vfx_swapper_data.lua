@@ -218,7 +218,25 @@ local data = {
 			-- 	setting_id = "flamer_swap",
 			-- 	type = "checkbox",
 			-- 	default_value = false,
-			-- },
+			-- },			
+			{
+				setting_id = "sis_group",
+				type = "group",
+				sub_widgets = {
+					{
+						setting_id = "sis_icon_vfx",
+						type = "checkbox",
+						default_value = true,
+						tooltip = "sis_icon_tt"
+					},
+					{
+						setting_id = "sis_sanctification_vfx",
+						type = "checkbox",
+						default_value = true,
+						tooltip = "sis_sanc_tt",
+					}
+				}
+			},
 			{
 				setting_id = "skit_group",
 				type = "group",
@@ -363,6 +381,17 @@ local data = {
 				setting_id = "enemy_group",
 				type = "group",
 				sub_widgets = {
+					{
+						setting_id = "nurgle_flies",
+						type = "checkbox",
+						default_value = true
+					},
+					{
+						setting_id = "blight_mark_misc",
+						type = "checkbox",
+						default_value = true,
+						tooltip = "blight_mark_tt"
+					},
 					{
 						setting_id = "netgunner_vfx",
 						type = "checkbox",

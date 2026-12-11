@@ -5,6 +5,14 @@ local ASSET="content/fx/particles/weapons/grenades/gas_grenade_ground"
 local function point(v) return {x=Vector3.x(v),y=Vector3.y(v),z=Vector3.z(v)} end
 local function vector(p,dz) return Vector3(p.x,p.y,p.z+(dz or 0)) end
 local function distance(a,b) return (a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2 end
+-- ToxicGasFog registers a visual g_fog mesh, not necessarily a named gameplay
+-- volume. Calling volume_points/is_point_inside_volume on an absent volume can
+-- fault in native code; pcall cannot catch that engine access violation.
+local function has_native_volume(unit)
+ if not unit or not Unit.alive(unit) or type(Unit.has_volume)~="function" then return false end
+ local ok,present=pcall(Unit.has_volume,unit,"volume")
+ return ok and present==true
+end
 function Gas.install(mod,enabled)
  local contours=mod:io_dofile("Field_Awareness/scripts/mods/Field_Awareness/gas_contours")
  local self={records={},closed=false,failures=0,tiles={}}
@@ -58,6 +66,7 @@ function Gas.install(mod,enabled)
  if type(mod.hook_require)=="function" then mod:hook_require("scripts/components/toxic_gas_fog",attach)
  else self.unavailable=true end
  local function bounds(r)
+  if not has_native_volume(r.unit) then return end
   if r.bounds then return r.bounds end
   local ok,vertices=pcall(Unit.volume_points,r.unit,"volume")
   if not ok or type(vertices)~="table" or not vertices[1] then return end
@@ -104,7 +113,7 @@ function Gas.install(mod,enabled)
    -- Trace the union: crossing into a neighboring gas volume is not an exit.
    for _,volume in ipairs(self.volumes or {}) do
     local b=bounds(volume)
-    if (not b or (v.x>=b.minx and v.x<=b.maxx and v.y>=b.miny and v.y<=b.maxy))
+    if b and v.x>=b.minx and v.x<=b.maxx and v.y>=b.miny and v.y<=b.maxy
      and Unit.is_point_inside_volume(volume.unit,"volume",probe) then return true end
    end
    return false
@@ -152,6 +161,11 @@ function Gas.install(mod,enabled)
    if not Unit.alive(r.unit) or not c._volume_registered then
     clear_particles(r);self.records[c]=nil
    elseif not want_low and not want_marks then restore(c,r)
+   elseif not has_native_volume(r.unit) then
+    -- Leave unsupported fog's native visual warning intact and discard any
+    -- previous footprint. Never substitute visual mesh bounds for damage area.
+    restore(c,r)
+    r.bounds=nil;r.focus=nil;r.cells={};r.queue=nil;r.cursor=nil
    else
     records[#records+1]={c=c,r=r,d=distance(point(Unit.world_position(r.unit,1)),focus)}
    end
