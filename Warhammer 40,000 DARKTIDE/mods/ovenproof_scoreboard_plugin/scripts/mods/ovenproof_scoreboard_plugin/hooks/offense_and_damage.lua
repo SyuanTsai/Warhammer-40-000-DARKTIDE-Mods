@@ -225,11 +225,40 @@ mod:hook(CLASS.AttackReportManager, "add_attack_result", function(func, self, da
                 -- Splitting damage into subtypes (melee, ranged, etc.)
                 -- ------------------------
                 -- @Backup158: There is so much copy pasted code here lmao. But I think just leaving it as-is is better for performance and clarity, so refactoring would be a bit of waste of time.
+                -- ------
+                --	Electrocution
+                -- ------
+                -- Handle explicit electrocution profiles before the overlapping attack categories.
+                if mod_electrocution_damage_profiles[damage_profile.name] then
+                    -- self._electrocution_rate = (self._electrocution_rate or {})
+                    -- self._electrocution_rate[account_id] = (self._electrocution_rate[account_id] or {})
+                    -- self._electrocution_rate[account_id].hits = (self._electrocution_rate[account_id].hits or 0) + 1
+                    -- self._electrocution_rate[account_id].crits = (self._electrocution_rate[account_id].crits or 0)
+
+                    --if is_critical_strike then
+                    --	self._electrocution_rate[account_id].crits = self._electrocution_rate[account_id].crits + 1
+                    --end
+
+                    --self._electrocution_rate[account_id].cr = self._electrocution_rate[account_id].crits / self._electrocution_rate[account_id].hits * 100
+
+                    --mod:replace_key_to_edit("electrocution_cr", account_id, self._electrocution_rate[account_id].cr)
+
+                    if mod:get("show_dot_row_electrocution") then
+                        scoreboard:update_stat("total_electrocution_damage", account_id, actual_damage)
+                        if attack_result == "died" then
+                            scoreboard:update_stat("total_electrocution_kills", account_id, 1)
+                        end
+                    elseif mod:get("show_dot_row_dot_consolidate_disabled") then
+                        scoreboard:update_stat("total_dot_consolidated_disabled_damage", account_id, actual_damage)
+                        if attack_result == "died" then
+                            scoreboard:update_stat("total_dot_consolidated_disabled_kills", account_id, 1)
+                        end
+                    end
                 -- ------------
                 --	Melee
                 -- ------------
                 -- manual exception for companion, due to shared damage profile
-                if mod_melee_attack_types[attack_type] or (mod_melee_damage_profiles[damage_profile.name] and not mod_companion_attack_types[attack_type]) then
+                elseif mod_melee_attack_types[attack_type] or (mod_melee_damage_profiles[damage_profile.name] and not mod_companion_attack_types[attack_type]) then
                     self._melee_rate = (self._melee_rate or {})
                     self._melee_rate[account_id] = self._melee_rate[account_id] or {}
                     self._melee_rate[account_id].hits = self._melee_rate[account_id].hits or 0
@@ -318,7 +347,7 @@ mod:hook(CLASS.AttackReportManager, "add_attack_result", function(func, self, da
                     self._ranged_rate[account_id].hits = self._ranged_rate[account_id].hits +1
                     -- Reverting the hit added if it's an explosion and we set that to not happen
                     --	I'm pretty sure explosions don't crit so this should be fine
-                    if need_to_revert_explosion_hitrate(mod.explosions_affect_ranged_hitrate, damage_profile.name) then
+                    if need_to_revert_explosion_hitrate(mod:get("explosions_affect_ranged_hitrate"), damage_profile.name) then
                         self._ranged_rate[account_id].hits = self._ranged_rate[account_id].hits - 1
                         --mod:echo(damage_profile.name.." is an explosion and hitrate was reverted")
                         --mod:echo("weakspot: "..tostring(hit_weakspot))
@@ -400,34 +429,6 @@ mod:hook(CLASS.AttackReportManager, "add_attack_result", function(func, self, da
                         scoreboard:update_stat("total_burning_damage", account_id, actual_damage)
                         if attack_result == "died" then
                             scoreboard:update_stat("total_burning_kills", account_id, 1)
-                        end
-                    elseif mod:get("show_dot_row_dot_consolidate_disabled") then
-                        scoreboard:update_stat("total_dot_consolidated_disabled_damage", account_id, actual_damage)
-                        if attack_result == "died" then
-                            scoreboard:update_stat("total_dot_consolidated_disabled_kills", account_id, 1)
-                        end
-                    end
-                -- ------
-                --	Electrocution
-                -- ------
-                elseif mod_electrocution_damage_profiles[damage_profile.name] then
-                    -- self._electrocution_rate = (self._electrocution_rate or {})
-                    -- self._electrocution_rate[account_id] = (self._electrocution_rate[account_id] or {})
-                    -- self._electrocution_rate[account_id].hits = (self._electrocution_rate[account_id].hits or 0) + 1
-                    -- self._electrocution_rate[account_id].crits = (self._electrocution_rate[account_id].crits or 0)
-                    
-                    --if is_critical_strike then
-                    --	self._electrocution_rate[account_id].crits = self._electrocution_rate[account_id].crits + 1
-                    --end
-                    
-                    --self._electrocution_rate[account_id].cr = self._electrocution_rate[account_id].crits / self._electrocution_rate[account_id].hits * 100
-                    
-                    --mod:replace_key_to_edit("electrocution_cr", account_id, self._electrocution_rate[account_id].cr)
-
-                    if mod:get("show_dot_row_electrocution") then
-                        scoreboard:update_stat("total_electrocution_damage", account_id, actual_damage)
-                        if attack_result == "died" then
-                            scoreboard:update_stat("total_electrocution_kills", account_id, 1)
                         end
                     elseif mod:get("show_dot_row_dot_consolidate_disabled") then
                         scoreboard:update_stat("total_dot_consolidated_disabled_damage", account_id, actual_damage)
