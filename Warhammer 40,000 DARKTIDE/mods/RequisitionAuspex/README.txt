@@ -1,8 +1,22 @@
-CURIOS AUSPEX v2.4
-====================
+CURIOS AUSPEX v2.5
+==================
 
 Curios Auspex turns Character Select into a compact Curio shopping dashboard for every operative. It tracks owned Curios, scans the Armoury Exchange and Sire Melk, and shows which characters still have useful Curios available.
 
+
+v2.5 - UPGRADE AWARENESS & MOURNINGSTAR EXPANSION
+------------------------------------------------
+Tested on Darktide 1.14.0-b840071 (December 11, 2026).
+
+Mod Options > Curios Auspex > Curio Wishlist:
+- Upgrade Awareness (off by default): once a stat goal is met, find offers strictly better than the weakest roll in your best target-sized set of qualifying owned Curios. Supports Toughness, Health and Stamina. Set a minimum below the maximum if you want to collect lower rolls and improve them later. Desired Quantity 0 disables that stat; Wounds are unchanged.
+- Show All Matching Offers (off by default): expose every distinct eligible offer, even if only one more Curio is needed. Open VIEW MATCHES in Character Select or hold the Mourningstar interaction key. Both panels show four offers per page. The Character Select rail retains up to two BUY buttons per vendor.
+
+Character Select: automatic left/right positioning based on native geometry, synchronized native-list scrolling, fixed rotation strip, aligned matches inbox, and BUY buttons clipped to the visible list area. Upgrade details are highlighted.
+
+Mourningstar: compact timers and roster-wide match/upgrade counts; hold your assigned interaction key for the expanded list. Filter All / Upgrades / Wishlist, use PREV/NEXT, and release the key to collapse. Purchase feedback indicates buying, verifying, verified, incomplete verification or failure. Custom HUD positioning remains optional.
+
+Upgrade-aware notifications report counts and prioritize upgrade-bearing entries. The shared manual BUY / CONFIRM path revalidates the exact offer, current eligibility, price, currency and wallet. A per-operative verification guard prevents overlapping purchases while an earlier one settles. No automatic buying, retries, bulk purchases or new backend request paths.
 
 v2.4 RELEASE
 ------------
@@ -29,11 +43,11 @@ FEATURES
 - Plain-English store results beside each operative, including exact matches or FOUND counts.
 - Safe per-offer BUY -> CONFIRM purchasing from Character Select and actionable Mourningstar widget rows across monitored operatives.
 - Multiple qualifying offers remain separate purchases; there is no bulk-buy path.
-- Before currency is spent, the exact offer is fetched again and revalidated for availability, Curio type/roll, remaining target need, price, and wallet balance.
+- Before currency is spent, the exact offer is fetched again and revalidated for availability, Curio type/roll, remaining target need or enabled upgrade eligibility, price, and wallet balance.
 - Inventory and the affected store refresh after a successful purchase.
 - Store-refresh notifications appear in the Mourningstar after a confirmed backend rotation. If a store refreshes during a mission, the notification waits until you return.
 - Refresh notifications report the matching operative name, store, and Curio stat/roll across monitored operatives.
-- Optional Mourningstar Store Widget for the active operative, showing both store countdowns and current matching Curio results.
+- Optional compact Mourningstar Store Widget showing current operative store countdowns, roster-wide match counts and a hold-to-expand matching offer panel.
 - Widget scale from 50% to 150%.
 - Optional Custom HUD positioning integration, with built-in X/Y positioning as a fallback.
 - One-shot Store Refresh Notification test plus optional detailed diagnostics.
@@ -43,6 +57,8 @@ DEFAULTS
 Armoury scanning: On
 Sire Melk scanning: On
 Store refresh notifications: On
+Upgrade Awareness: Off
+Show All Matching Offers: Off
 Mourningstar Store Widget: On
 Custom HUD Positioning: On
 Widget Scale: 100%
@@ -58,7 +74,7 @@ Minimum Roll is inclusive. For example, a 15% Toughness minimum accepts 15%, 16%
 
 MOURNINGSTAR WIDGET
 -------------------
-The compact widget is drawn only in the Mourningstar. The active operative keeps the Armoury and Sire Melk rows at the top, including BUY / CONFIRM when an actionable Curio exists. If other monitored operatives also have actionable Curios, Curios Auspex expands the panel and lists every operative/store pair below with its exact Curio and purchase button. Temporary REFRESH RESULT mode likewise shows all available result rows at once instead of paging only two at a time.
+The compact widget is drawn only in the Mourningstar. It keeps both current operative store countdowns visible and shows counts of eligible offers and upgrades across the monitored roster. When matches are available, hold the interaction key to open a four-offer-per-page panel. Filter All, Upgrades or Wishlist; use PREV/NEXT to access more offers. Each row identifies its operative, vendor, roll, price and exact offer. Release the key to collapse. Refresh notifications no longer replace the countdowns; the compact status line reports the refresh.
 
 To interact with purchase buttons, bind Hold to Interact with Widget in Mod Options. Hold that key to push Darktide's interactive HUD cursor, click BUY and CONFIRM, then release the key to immediately return to normal camera control. The key is unbound by default; Left Ctrl is a convenient test binding if it does not conflict with your controls.
 
@@ -71,13 +87,13 @@ The Auspex side rail follows the native operative rows; it is not an independent
 
 STORE REFRESH NOTIFICATIONS
 ---------------------------
-Notifications are sent only after Darktide's backend confirms that a tracked store has advanced to a new rotation. The countdown reaching zero by itself does not trigger a notification. If the refresh occurs while you are away from the Mourningstar, Auspex refreshes relevant data and reports it after you return.
+Live notifications are sent only after Darktide's backend confirms that a tracked store has advanced to a new rotation. The countdown reaching zero by itself does not trigger a notification. If the refresh occurs while you are away from the Mourningstar, Auspex refreshes relevant data and reports it after you return. Eligible upgrades are counted explicitly and upgrade-bearing operative entries are listed first within each vendor.
 
 For troubleshooting, Advanced / Diagnostics contains a one-shot Test Store Refresh Notification control that uses live Auspex data and the same notification path as a real refresh.
 
 PURCHASE SAFETY
 ---------------
-A BUY press arms one exact offer. The same button must be pressed again as CONFIRM within four seconds. This safety contract is shared by Character Select and the Mourningstar refresh-result BUY controls. Before purchase, Auspex re-fetches the target operative's store and revalidates that exact offer, including its offer id, Curio type, exact roll, remaining wishlist need, currency, price, and wallet balance. If any of those checks change or cannot be verified, nothing is purchased and the store is refreshed. Failed purchases are not automatically retried.
+A BUY press arms one exact offer. The same button must be pressed again as CONFIRM within four seconds. This safety contract is shared by Character Select and the Mourningstar expanded panel BUY controls. Before purchase, Auspex re-fetches the target operative's store and revalidates that exact offer, including its offer id, Curio type, exact roll, remaining wishlist need or enabled upgrade eligibility, currency, price, and wallet balance. If any of those checks change or cannot be verified, nothing is purchased and the store is refreshed. Failed purchases are not automatically retried.
 
 INSTALLATION / UPDATE
 ---------------------

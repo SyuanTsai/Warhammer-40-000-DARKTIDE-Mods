@@ -1,3 +1,50 @@
+v2.5 - Upgrade Awareness & Mourningstar Expansion
+--------------------------------------------------
+- Added optional Upgrade Awareness for Toughness, Health and Stamina; find strictly better rolls after reaching the desired inventory quantity.
+- Added optional Show All Matching Offers; browse distinct eligible offers in the paginated Character Select inbox and Mourningstar panel.
+- Improved Character Select resolution-aware rail placement, synchronized scrolling, fixed rotation timers, inbox alignment and BUY-button clipping.
+- Expanded the Mourningstar widget with compact roster-wide match/upgrade counts, hold-to-expand interaction, four offers per page, and All / Upgrades / Wishlist filters.
+- Improved refresh notifications with upgrade counts and prioritized upgrade entries.
+- Added purchase progress and verification feedback; retain exact-offer BUY / CONFIRM, stale-click checks and per-operative verification protection.
+- Preserved optional Custom HUD positioning and scaling, the Compatibility Sentinel, and existing inventory and targeted store refresh paths. No new backend request paths, automatic buying or retries.
+- Both new matching options default to Off to preserve existing wishlist behavior.
+- Community feature suggestion: RainyIsTaken. Thanks for the feedback!
+- Test3 validated on Darktide 1.14.0-b840071: 8/8 inventories, 16/16 adapters and payloads, zero unknown traits, successful purchases through both interfaces, and manual notification delivery. Earlier v2.5 tests verified real upgrade purchases. Natural rollover upgrade notification and prolonged AFK coverage remain unverified in these test sessions.
+- Promoted test3 with a version-only runtime change; documentation updated for public release.
+
+Development history (private test builds; historical notes below)
+==================================================================
+
+v2.5-test3 - Mourningstar Integration (private test)
+---------------------------------------------------
+- Compact countdown widget now reports roster-wide eligible offer and upgrade counts.
+- Hold the existing interaction key to expand; release to collapse and restore normal camera control. Four offers per page; All / Upgrades / Wishlist filters.
+- Exact offer rows show operative, vendor, roll and price; upgrade details highlighted. Existing per-offer BUY / CONFIRM path retained.
+- Reject clicks if the drawn row, price, upgrade cutoff or confirmation state has changed. Reuse existing per-operative verification guard.
+- Compact status reports buying, verifying, verified purchase, incomplete verification or failure. Countdown remains visible during refresh results.
+- Upgrade-aware refresh notification heading and counts; existing rotation deduplication retained.
+- Preserve Custom HUD root position; expanded visual passes are constrained to screen bounds when geometry is available. Manual positioning accounts for expanded height.
+- Read cached match data at up to five snapshots/second; no added backend call sites or automatic purchases/retries.
+- Offline Lua syntax and 43 mock assertions passed. Actual Darktide rendering, input, purchases and natural rollover still require live validation.
+
+v2.5-test2 - Character Select UI polish (private test)
+-----------------------------------------------------
+- Prevent root BUY buttons from drawing or accepting clicks outside the native list viewport. Recheck current slot, offer identity and position on clicks.
+- Align the open matches inbox with the rail width; improve text spacing and highlight upgrade details.
+- Keep four offers per page and stable navigation positions. Compact fallback unchanged in size.
+- Test1 live log: four verified purchases, including an 18% to 19% Health upgrade; 8/8 inventories and 16/16 store adapters/payloads; no mod warnings/errors.
+- No change to matching, spending validation, or backend requests. Test2 live rendering still needs verification.
+
+v2.5-test1 - Upgrade Awareness and Multiple Offer Choices (private test)
+-----------------------------------------------------------------------
+- Based on the uploaded 2.4.1-wallet-trim-test8 build; existing rail trim, resolution layout, and paginated inbox retained.
+- Optional Upgrade Awareness uses the Nth-best qualifying owned roll as the strict upgrade cutoff; zero goals remain disabled.
+- Optional Show All Matching Offers exposes every eligible distinct offer in View Matches, even when only one slot remains. Both options default off.
+- Shared eligibility for store summaries, notifications, inbox, and fresh-offer purchase validation. Upgrades are labeled in notifications and inbox.
+- Same-operative purchases wait for existing purchase verification; stale/inactive/duplicate offers are excluded. No automatic purchase or retry.
+- No new backend invocation paths; normal inventory refresh and targeted store rescan remain in use.
+- Pending live test; not a public release.
+
 v2.4 - Compatibility and Purchase Verification
 ------------------------------------------------
 - Tested on Darktide 1.14.0 (build 837429); both stores for the new dauntless archetype resolved and scanned successfully.
