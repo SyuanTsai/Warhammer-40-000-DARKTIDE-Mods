@@ -41,6 +41,8 @@ class PrivateFixTests(unittest.TestCase):
         self.github.commit_pulls.return_value = []
         self.github.write_pr.return_value = {"number": 7, "head": {"sha": HEAD},
                                              "labels": [], "draft": False}
+        self.github.pull_review_state.return_value = ("", frozenset())
+        self.github.main_readme.return_value = "# Active\n"
         self.changes = [f"{MOD}/Example.mod"]
         self.expected = ""
         self.before = BEFORE
@@ -97,9 +99,14 @@ class PrivateFixTests(unittest.TestCase):
             return self.old_hash
         if args[0] == "hash-object":
             return HEAD
+        if args == ("cat-file", "blob", f"{AFTER}:README.md"):
+            return self.base_readme
+        if args == ("cat-file", "blob", ":README.md"):
+            return (self.root / "README.md").read_bytes()
         return ""
 
     def run_detection(self, *, drive=True, dry_run=False, mode="manual"):
+        self.base_readme = (self.root / "README.md").read_bytes()
         with patch("scripts.mod_update_orchestrate.private_fix.commit_tree", return_value=HEAD):
             private_fix(self.root, self.git, self.github, self.drive if drive else None,
                         "processed", self.before, AFTER, self.scratch / "skill", self.scratch,

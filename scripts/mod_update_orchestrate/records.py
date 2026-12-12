@@ -1,5 +1,6 @@
 """維持既有 README 與 .hash 紀錄格式。"""
 
+import json
 import re
 from html import escape, unescape
 
@@ -7,6 +8,7 @@ from scripts.mod_update_watch.nexus import GAME_DOMAIN
 from scripts.mod_update_watch.registry import README_MOD, README_REMOVED, TAIPEI, _readme_entries, parse_uploaded
 
 from .base import digest
+from .tree import TreeError
 
 README_FIELDS = {
     "MOD 網站最後更新日期": "nexus_last_updated",
@@ -28,6 +30,127 @@ OFFICIAL_SOURCE = SOURCE_TYPE + "Nexus 正式主檔（Main file ID {file_id}，M
 OFFICIAL_TYPE = re.compile(OFFICIAL_SOURCE.format(
     file_id=r"[1-9][0-9]*", uploaded=r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z"))
 SECTION = re.compile(r"^# (?P<name>.+?)\s*$")
+REMOVED_ENTRY_REQUIRED = "BLOCKED：README 已有相同 Nexus ID（C1：須為唯一移除區條目）"
+UPDATE_BRANCH_PREFIX = "Update/"
+REMOVED_MANUAL_MERGE = "移除區 PR 需人工合併"
+REMOVED_REVIEW_NOTICE = "移除區還原 PR，需人工合併"
+REMOVED_ROUTE_LINE = re.compile(
+    r"^\s*(?:[>`*_]\s*|[-+]\s+|[0-9]+[.)]\s+)*removedRoute\s*[`*_]*\s*:\s*[`*_]*",
+    re.IGNORECASE,
+)
+REMOVED_ROUTE_MENTION = re.compile(r"(?<![a-z0-9])removedRoute(?![a-z0-9])", re.IGNORECASE)
+
+
+def removed_route_lines(body, *, include_mentions=False):
+    match = REMOVED_ROUTE_MENTION.search if include_mentions else REMOVED_ROUTE_LINE.match
+    return tuple(line for line in body.splitlines() if match(line))
+
+
+def mentions_removed_route(body):
+    return bool(REMOVED_ROUTE_MENTION.search(body))
+
+
+def removed_entry(readme_text, nexus_id, *, if_listed=False):
+    """Return the unique removed heading, without changing registry membership."""
+    removed = False
+    entries = []
+    for line in readme_text.splitlines():
+        if README_REMOVED.match(line):
+            removed = True
+        if (match := README_MOD.match(line)) and int(match[2]) == nexus_id:
+            entries.append((removed, match[1]))
+    if if_listed and not any(is_removed for is_removed, _ in entries):
+        return None
+    if len(entries) != 1 or not entries[0][0]:
+        raise TreeError(REMOVED_ENTRY_REQUIRED)
+    return entries[0][1]
+
+
+def removed_readme_entry(root, nexus_id):
+    try:
+        text = (root / "README.md").read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        return None
+    return removed_entry(text, nexus_id, if_listed=True)
+
+
+def has_removed_route_receipt(body):
+    """Validate the removed-update baseline receipt before publication."""
+    lines = removed_route_lines(body, include_mentions=True)
+    if len(lines) != 1:
+        return False
+    line = lines[0]
+    if not (marker := REMOVED_ROUTE_LINE.match(line)):
+        return False
+    payload = line[marker.end():].strip()
+    if any(char in marker[0] for char in "`*_"):
+        payload = payload.rstrip("`*_ \t")
+    try:
+        receipt = json.loads(payload)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(receipt, dict) or receipt.get("readmeSection") != "移除的MOD":
+        return False
+    for field in ("deletionCommit", "baselineCommit"):
+        oid = receipt.get(field)
+        if not isinstance(oid, str) or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", oid):
+            return False
+    files = receipt.get("baselineFiles")
+    return (isinstance(files, dict) and bool(files)
+            and all(path and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+                    for path, digest in files.items()))
+
+
+def validate_removed_readme(before, after, nexus_id):
+    """Only the four target value lines may differ, including their original EOL."""
+    old = before.decode("utf-8-sig").splitlines(keepends=True)
+    new = after.decode("utf-8-sig").splitlines(keepends=True)
+    removed_entry("".join(old), nexus_id)
+    active, allowed, seen = False, set(), set()
+    for index, line in enumerate(old):
+        if line.startswith("#"):
+            match = README_MOD.match(line.rstrip("\r\n"))
+            active = bool(match and int(match[2]) == nexus_id)
+        if active and (field := re.match(r"^- ([^：]+)：", line)) and field[1] in README_FIELDS:
+            if field[1] in seen:
+                raise TreeError("BLOCKED：README 已有相同 Nexus ID（C7：更新欄位重複）")
+            seen.add(field[1])
+            allowed.add(index)
+    valid = (before.startswith(b"\xef\xbb\xbf") == after.startswith(b"\xef\xbb\xbf")
+             and len(old) == len(new) and seen == README_FIELDS.keys())
+    if valid:
+        for index, (left, right) in enumerate(zip(old, new)):
+            if index in allowed:
+                prefix = left[:left.index("：") + 1]
+                valid &= (right.startswith(prefix) and left[len(left.rstrip("\r\n")):] ==
+                          right[len(right.rstrip("\r\n")):])
+            else:
+                valid &= left == right
+    if not valid:
+        raise TreeError("BLOCKED：README 已有相同 Nexus ID（C7：README 僅可更新原位四欄）")
+
+
+def validate_staged_removed_readme(git, base_oid, nexus_id):
+    try:
+        before = git("cat-file", "blob", f"{base_oid}:README.md", raw=True)
+        after = git("cat-file", "blob", ":README.md", raw=True)
+        validate_removed_readme(before, after, nexus_id)
+    except TreeError:
+        raise
+    except ValueError as error:
+        raise TreeError(f"BLOCKED：README 已有相同 Nexus ID（C7：無法核對 README blob：{error}）") from error
+
+
+def readme_blob(git, revision):
+    try:
+        return git("cat-file", "blob", f"{revision}:README.md", raw=True)
+    except ValueError as error:
+        raise TreeError(f"BLOCKED：README（C7：無法核對 README blob：{error}）") from error
+
+
+def validate_staged_readme(git, expected):
+    if readme_blob(git, "") != expected:
+        raise TreeError("BLOCKED：README（C7：暫存內容與基準上的預期 MOD 條目異動不符）")
 
 
 def _utc(moment):
@@ -126,7 +249,9 @@ def _readme_values(values):
 
 
 def _write_readme(path, raw, lines):
-    path.write_bytes("".join(lines).encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"))
+    updated = "".join(lines).encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8")
+    path.write_bytes(updated)
+    return updated
 
 
 def _sections(lines):
@@ -149,8 +274,8 @@ def readme_sections(path):
     return [name for name, _ in _sections(path.read_bytes().decode("utf-8-sig").splitlines(keepends=True))]
 
 
-def mark_private_readme(path, nexus_id):
-    raw = path.read_bytes()
+def mark_private_readme(path, nexus_id, *, raw=None):
+    raw = path.read_bytes() if raw is None else raw
     lines = raw.decode("utf-8-sig").splitlines(keepends=True)
     headings = []
     for index, line in enumerate(lines):
@@ -164,18 +289,19 @@ def mark_private_readme(path, nexus_id):
     end = next((index for index in range(start + 1, len(lines)) if lines[index].startswith("#")), len(lines))
     label = "- 私人修正（非官方）："
     if any(line.startswith(label) for line in lines[start + 1:end]):
-        return
+        path.write_bytes(raw)
+        return raw
     while end > start + 1 and not lines[end - 1].strip():
         end -= 1
     newline = "\r\n" if lines[start].endswith("\r\n") else "\n"
     if not lines[end - 1].endswith(("\r", "\n")):
         lines[end - 1] += newline
     lines.insert(end, label + "（待補說明）" + newline)
-    _write_readme(path, raw, lines)
+    return _write_readme(path, raw, lines)
 
 
-def insert_readme(path, section, name, summary, values):
-    raw = path.read_bytes()
+def insert_readme(path, section, name, summary, values, *, raw=None):
+    raw = path.read_bytes() if raw is None else raw
     lines = raw.decode("utf-8-sig").splitlines(keepends=True)
     positions = [position for heading, position in _sections(lines) if heading == section]
     if len(positions) != 1:
@@ -192,7 +318,7 @@ def insert_readme(path, section, name, summary, values):
     lines[position:position] = [newline, *(line + newline for line in entry)]
     if position + len(entry) + 1 < len(lines) and lines[position + len(entry) + 1].strip():
         lines.insert(position + len(entry) + 1, newline)
-    _write_readme(path, raw, lines)
+    return _write_readme(path, raw, lines)
 
 
 def _sync_readme_sources(lines, source_lines, insert_at, values):
@@ -228,10 +354,16 @@ def _sync_readme_sources(lines, source_lines, insert_at, values):
                                      f"{HOTFIX_FIELDS[1]}<{hotfix_url}>" + newline]
 
 
-def update_readme(path, nexus_id, values):
-    raw = path.read_bytes()
+def update_readme(path, nexus_id, values, *, raw=None):
+    raw = path.read_bytes() if raw is None else raw
     lines = raw.decode("utf-8-sig").splitlines(keepends=True)
     readme_values = _readme_values(values)
+    in_removed = False
+    try:
+        removed_entry(raw.decode("utf-8-sig"), nexus_id)
+        in_removed = True
+    except TreeError:
+        pass
 
     found = 0
     active = False
@@ -241,7 +373,7 @@ def update_readme(path, nexus_id, values):
     for index, line in enumerate(lines):
         bare = line.rstrip("\r\n")
         if line.startswith("#"):
-            if README_REMOVED.match(bare):
+            if README_REMOVED.match(bare) and not in_removed:
                 break
             match = README_MOD.match(bare)
             active = bool(match and int(match[2]) == nexus_id)
@@ -260,5 +392,6 @@ def update_readme(path, nexus_id, values):
             source_lines[index] = bare
     if found != 1 or seen != README_FIELDS.keys():
         raise ValueError("README 須有唯一的 MOD 條目及四個更新欄位")
-    _sync_readme_sources(lines, source_lines, insert_at, values)
-    _write_readme(path, raw, lines)
+    if not in_removed:
+        _sync_readme_sources(lines, source_lines, insert_at, values)
+    return _write_readme(path, raw, lines)
