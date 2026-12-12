@@ -20,7 +20,6 @@ local localization = {
 	open = {
 		en = "Open",
 		["zh-cn"] = "打开",
-		["zh-tw"] = "開啟",
 	},
 	default_text = {
 		en = "Default",
@@ -72,7 +71,6 @@ local localization = {
 	mission_brief_enabled = {
 		en = "Mission Brief",
 		["zh-cn"] = "任务简报",
-		["zh-tw"] = "任務簡報",
 	},
 	friendly_fire_enabled = {
 		en = "Friendly fire",
@@ -155,13 +153,13 @@ local localization = {
 		en = "Side Mission",
 		["zh-cn"] = "次要目标",
 		ru = "Дополнительная миссия",
-		["zh-tw"] = "次要目標",
+		["zh-tw"] = "次要任務",
 	},
 	label_circumstance = {
 		en = "Special Condition",
 		["zh-cn"] = "特殊状况",
 		ru = "Особое условие",
-		["zh-tw"] = "特殊條件",
+		["zh-tw"] = "特殊狀況",
 	},
 	label_havoc_conditions = {
 		en = "Havoc Conditions",
@@ -205,13 +203,13 @@ local localization = {
 			.. "Official games cannot be fully reproduced from a seed.",
 		["zh-cn"] = "留空将使用随机种子。不支持死灵试炼模式。\n"
 			.. "无法通过种子完全重现官方游戏流程。",
-		["zh-tw"] = "留空將使用隨機種子。不支援死神試煉模式。\n"
+		["zh-tw"] = "留空將使用隨機種子。不支援死靈試煉模式。\n"
 			.. "無法透過種子完全重現官方遊戲流程。",
 	},
 	mission_seed_command_desc = {
 		en = "Show mission seed",
 		["zh-cn"] = "获取任务种子",
-		["zh-tw"] = "顯示任務種子",
+		["zh-tw"] = "取得任務種子",
 	},
 	mission_seed_unavailable = {
 		en = "Mission seed is currently unavailable.",
@@ -221,12 +219,12 @@ local localization = {
 	button_start_mortis = {
 		en = "Start Mortis Trials",
 		["zh-cn"] = "开始死灵试炼",
-		["zh-tw"] = "開始死神試煉",
+		["zh-tw"] = "開始死靈試煉",
 	},
 	button_start_expedition = {
 		en = "Start Expedition",
 		["zh-cn"] = "开始探险游戏",
-		["zh-tw"] = "開始遠征",
+		["zh-tw"] = "開始探險遊戲",
 	},
 	selected_count = {
 		en = "%d selected",
@@ -256,12 +254,12 @@ local localization = {
 	exp_auspex = {
 		en = "Auspex navigation",
 		["zh-cn"] = "鸟卜仪导航",
-		["zh-tw"] = "占卜儀導航",
+		["zh-tw"] = "鳥卜儀導航",
 	},
 	exp_auspex_tip = {
 		en = "Turn this off to start without an auspex map.",
 		["zh-cn"] = "关闭后，开局不发放鸟卜仪地图。",
-		["zh-tw"] = "關閉後，開局不發放占卜儀地圖。",
+		["zh-tw"] = "關閉後，開局不發放鳥卜儀地圖。",
 	},
 	exp_timing = {
 		en = "Timing",
@@ -311,7 +309,7 @@ local localization = {
 	exp_offline_note = {
 		en = "Local games cannot provide the exact same Expedition experience as online games.",
 		["zh-cn"] = "本地游戏无法提供与在线游戏完全一致的探险体验。",
-		["zh-tw"] = "本機遊戲無法提供與線上遊戲完全一致的遠征體驗。",
+		["zh-tw"] = "本機遊戲無法提供與線上遊戲完全一致的探險體驗。",
 	},
 	label_mission_giver = {
 		en = "Mission Giver",
@@ -406,7 +404,7 @@ local localization = {
 		en = "Monstrosity Amount +%d\nMonstrosity Health +%d%%",
 		["zh-cn"] = "怪物数量 +%d\n怪物生命值 +%d%%",
 		ru = "Количество монстров: +%d\nЗдоровье монстров: +%d%%",
-		["zh-tw"] = "巨獸數量 +%d\n巨獸生命值 +%d%%",
+		["zh-tw"] = "怪物數量 +%d\n怪物生命值 +%d%%",
 	},
 	havoc_modifier_buff_horde = {
 		en = "Horde Hit Mass +%d%%\nHorde Health +%d%%",
@@ -442,7 +440,7 @@ local localization = {
 		en = "Enemy Melee Corruption Damage %d%%",
 		["zh-cn"] = "敌人近战腐化伤害 %d%%",
 		ru = "Урон порчей от вражеских атак ближнего боя: %d%%",
-		["zh-tw"] = "敵人近戰腐敗傷害 %d%%",
+		["zh-tw"] = "敵人近戰腐化傷害 %d%%",
 	},
 	havoc_modifier_ammo_pickup_modifier = {
 		en = "Player Ammo Gained -%d%%",
@@ -506,13 +504,13 @@ local localization = {
 		en = "Player Grenade Amount +%d\nBrain Burst Peril -%d%%",
 		["zh-cn"] = "玩家手雷 +%d\n大脑爆裂危机值 -%d%%",
 		ru = "Количество гранат у игрока: +%d\nОпасность от Разрыва мозга: -%d%%",
-		["zh-tw"] = "玩家手榴彈數量 +%d\n顱腦爆裂反噬 -%d%%",
+		["zh-tw"] = "玩家手榴彈數量 +%d\n大腦爆裂危險值 -%d%%",
 	},
 	havoc_modifier_positive_stamina_modifier = {
 		en = "Player Stamina +%d",
 		["zh-cn"] = "玩家体力 +%d",
 		ru = "Выносливость игрока: +%d",
-		["zh-tw"] = "玩家耐力 +%d",
+		["zh-tw"] = "玩家體力 +%d",
 	},
 	havoc_modifier_positive_weakspot_damage_bonus = {
 		en = "Player Weakspot Damage +%d%%",
@@ -536,7 +534,7 @@ local localization = {
 		en = "Player Crit Chance +%d%%",
 		["zh-cn"] = "玩家暴击率 +%d%%",
 		ru = "Шанс критического удара игрока: +%d%%",
-		["zh-tw"] = "玩家暴擊機率 +%d%%",
+		["zh-tw"] = "玩家暴擊率 +%d%%",
 	},
 	havoc_modifier_positive_movement_speed = {
 		en = "Player Movement Speed +%d%%",
