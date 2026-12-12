@@ -1,4 +1,6 @@
 local localizations = {
+	nurgle_flies = { en = "Disable Nurgle fly screen effect", ["zh-tw"] = "停用納垢蒼蠅畫面特效" },
+	blight_mark_misc = { en = "Disable extra Blight Mark effects", ["zh-tw"] = "停用瘟疫印記的額外特效" },
 	mod_name = {
 		en = "VFX Swapper",
 		["zh-cn"] = "视觉特效替换器",
@@ -185,33 +187,40 @@ local localizations = {
 		["zh-tw"] = "電磁雷",
 	},
 	sis_group = {
+		en = "Sister Options",
+		["zh-cn"] = "见习修女选项",
 		["zh-tw"] = "戰鬥修女選項",
-		en = "Sister Options"
 	},
 	sis_sanctification_vfx = {
 		en = "Sanctification steam on enemies",
+		["zh-cn"] = "敌人身上的圣化蒸汽",
 		["zh-tw"] = "敵人受到聖化時的蒸氣特效",
 	},
 	empty = {
 		en = "No VFX (use with Danger Zone mod)",
 		["zh-cn"] = "无特效（配合危险区域圆圈使用）",
 		["zh-tw"] = "無特效（搭配 Danger Zone MOD 使用）",
+															 
 	},
 	sis_icon_vfx = {
 		en = "Noviate Icon VFX",
+		["zh-cn"] = "见习修女圣像特效",
 		["zh-tw"] = "見習修女聖徽特效",
 	},
 	sis_icon_tt = {
 		en = "Removes Icon's beam and screenspace effects.",
+		["zh-cn"] = "移除圣像光束和屏幕特效。",
 		["zh-tw"] = "移除聖徽的光束和畫面特效。",
 	},
 	sis_sanc_tt = {
+		en = "Removes 'smoking' effect when enemies receive sanctification.",
+		["zh-cn"] = "移除敌人被圣洁化时的冒烟效果。",
 		["zh-tw"] = "移除敵人受到聖化時冒出的煙霧特效。",
-		en = "Removes 'smoking' effect when enemies receive sanctification." 
 	},
 	blight_mark_tt = {
+		en = "Removes various 'extra' effects from blight marked bosses - WIP, FX to be added.",
+		["zh-cn"] = "移除畸变标记Boss的各类额外特效，开发中，后续会新增更多特效。",
 		["zh-tw"] = "移除帶有瘟疫印記的首領身上多種額外特效。仍在開發中，後續將支援更多特效。",
-		en = "Removes various 'extra' effects from blight marked bosses - WIP, FX to be added."
 	},
 	SMOKE = {
 		en = "Short Gray Smoke",
@@ -492,14 +501,6 @@ local localizations = {
 		["zh-cn"] = "禁用血痂陷阱手的电网效果",
 		["zh-tw"] = "停用陷阱兵的電網效果"
 	},
-	nurgle_flies = {
-		en = "Disable Nurgle fly screen effect",
-		["zh-tw"] = "停用納垢蒼蠅畫面特效",
-	},
-	blight_mark_misc = {
-		en = "Disable extra Blight Mark effects",
-		["zh-tw"] = "停用瘟疫印記的額外特效",
-	},
 	netgunner_vfx = {
 		en = "Disable Netgunner muzzle flash",
 		["zh-cn"] = "禁用血痂陷阱手的开火特效",
@@ -582,10 +583,12 @@ local localizations = {
 	},
 	environmental_px = {
 		en = "Disable Environment Particles",
+		["zh-cn"] = "禁用环境粒子",
 		["zh-tw"] = "停用環境粒子",
 	},
 	env_px_tt = {
-		en = "GPU 'mites', braziers, snow, etc. - doesn't remove fog or any volumetric FX.",	
+		en = "GPU 'mites', braziers, snow, etc. - doesn't remove fog or any volumetric FX.",
+		["zh-cn"] = "GPU小虫、火盆、飘雪等，不会移除雾或体积特效。",
 		["zh-tw"] = "停用由 GPU 渲染的環境粒子，例如「小蟲」、火盆和飄雪。此選項不會移除霧氣或任何體積特效。",
 	},
 	replace_shock_mine_vfx = {
@@ -686,7 +689,7 @@ local localizations = {
 	},
 	ring_erode_on_tt = {
 		en = "Negative values INCREASE the rings' maximum brightness, positive values DECREASE it. Vanilla setting is 0.",
-		["zh-cn"] = "负值会增加光环的",
+		["zh-cn"] = "负值会增加光环的最大亮度，正值降低亮度，原版默认值为0。",
 		["zh-tw"] = "負值會提高光環的最大亮度，正值則會降低。遊戲原始設定為 0。",
 	},
 	alt_decal = {
@@ -726,10 +729,12 @@ local MoodSettings = require("scripts/settings/camera/mood/mood_settings")
 
 localizations.mood_vfx_group = {
 	en = "Mood VFX - 'Disable Screen Effects', but keeps any audio.",
+	["zh-cn"] = "氛围特效 - 禁用屏幕特效，保留音效",
 	["zh-tw"] = "氛圍特效（停用畫面特效，保留音效）",
 }
 localizations.mood_vfx_tt = {
 	en = "Removes the screen particles/colour grading for the selected moods. Sounds are unaffected. Requires restart.",
+	["zh-cn"] = "移除选中氛围的屏幕粒子与色彩分级，音效不受影响，需要重启。",
 	["zh-tw"] = "移除所選氛圍的畫面粒子與調色效果。音效不受影響。需重新啟動。",
 }
 
@@ -782,6 +787,7 @@ for mood_type, _ in pairs(MoodSettings.mood_types) do
 	local label = string.gsub(mood_type, "_", " ")
 	localizations["hide_mood_vfx_" .. mood_type] = {
 		en = "Disable " .. label,
+		["zh-cn"] = "禁用" .. label,
 		["zh-tw"] = "停用 " .. (mood_names_zh_tw[mood_type] or label),
 	}
 end

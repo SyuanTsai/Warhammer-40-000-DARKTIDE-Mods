@@ -577,20 +577,20 @@
 
 ### [VFX Swapper](https://www.nexusmods.com/warhammer40kdarktide/mods/678)
     修改特效的顯示方式
-- MOD 網站最後更新日期：Last updated 11 December 2026, 03:13AM
-- MOD 版本：1.3.5
-- MOD 檔案名稱：Vfx Swapper 678 1.3.5 2026-12-10T19-13Z Z1K0I19OY.zip
-- 手動維護最後下載日期：2026-12-11
+- MOD 網站最後更新日期：Last updated 11 December 2026, 11:43AM
+- MOD 版本：1.3.6
+- MOD 檔案名稱：Vfx Swapper 678 1.3.6 2026-12-11T03-41Z H3Uny3B7X.zip
+- 手動維護最後下載日期：2026-12-12
 - Nexus MOD ID: 678
 - Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/678
-- Nexus page version: 1.3.5
-- Nexus last updated: 2026-12-10T19:13:46.0000000+00:00
-- Main file ID: 10593
-- Main file version: 1.3.5
-- Main file uploaded at UTC: 2026-12-10T19:13:46.0000000+00:00
-- Archive filename: Vfx Swapper 678 1.3.5 2026-12-10T19-13Z Z1K0I19OY.zip
-- Archive size bytes: 31409
-- Archive SHA-256: 9f7883054f63da99f3a21d3464fd97ea2cd676765e664805482dc9ea79028b51
+- Nexus page version: 1.3.6
+- Nexus last updated: 2026-12-11T03:43:31.0000000+00:00
+- Main file ID: 10622
+- Main file version: 1.3.6
+- Main file uploaded at UTC: 2026-12-11T03:41:30.0000000+00:00
+- Archive filename: Vfx Swapper 678 1.3.6 2026-12-11T03-41Z H3Uny3B7X.zip
+- Archive size bytes: 31667
+- Archive SHA-256: 504b02574cdd66adde9c1b548523322813c1e4abe93c59acea88195f02f68905
 - Acquisition method: manual-queue
 
 ### [CombatStats](https://www.nexusmods.com/warhammer40kdarktide/mods/661)
