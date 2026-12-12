@@ -20,3 +20,5 @@ size_bytes=45854
 filename=OvenProof's Scoreboard Plugin - Community Patch 514 1.15.1 2026-12-10T11-49Z Ci3ojiVzi.zip
 acquisition_method=manual-queue
 drive_intake_md5=1e11faa2e8b958886a35de3ec2b20c30
+private_fix=true
+private_fix_commit=4c155a90e92ad7dcacf8f6c46e616cca3d0ef422

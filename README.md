@@ -477,6 +477,7 @@
 - GitHub :
 - Source=>  https://github.com/Backup158/DarktideOvenproofScoreboardPluginPatch
 - Fork  =>  https://github.com/SyuanTsai/Darktide-Mods-OvenproofScoreboardPluginPatch
+- 私人修正（非官方）：（待補說明）
 
 ### [Scoreboard Explosive](https://www.nexusmods.com/warhammer40kdarktide/mods/113)
     爆桶爆炸
