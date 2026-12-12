@@ -726,6 +726,24 @@
 - 私人修正（非官方）：保留 `AnotherScoreboard_enemies.lua` 的 15 筆特殊與精英敵人舊譯，並由 `AnotherScoreboard_localization.lua` 載入。2.4.1 更新移除了這兩處繁中欄位。兩個檔案以相對 MOD 根目錄的路徑登記在 `.hash/AnotherScoreboard.hash` 的 `private_fix_paths`。更新候選若改動或移除任一登記檔案，編排會暫停，並在更新 Issue 列出檔案供人工覆核。
 
 ---
+### [Replays](https://www.nexusmods.com/warhammer40kdarktide/mods/1365)
+    在遊戲內錄製及觀看任務重播。
+- MOD 網站最後更新日期：Last updated 08 December 2026, 07:53AM
+- MOD 版本：1.0.0
+- MOD 檔案名稱：Replays 1365 1.0.0 2026-12-07T23-53Z gqGMtqhqF.zip
+- 手動維護最後下載日期：2026-12-12
+- Nexus MOD ID: 1365
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1365
+- Nexus page version: 1.0.0
+- Nexus last updated: 2026-12-07T23:53:50.0000000+00:00
+- Main file ID: 10362
+- Main file version: 1.0.0
+- Main file uploaded at UTC: 2026-12-07T23:53:50.0000000+00:00
+- Archive filename: Replays 1365 1.0.0 2026-12-07T23-53Z gqGMtqhqF.zip
+- Archive size bytes: 366365
+- Archive SHA-256: 79440703a2362f7fd8e35c63604977a1736912cdfb7111dd316212da1ff55c73
+- Acquisition method: manual-queue
+
 # 遊戲內操作相關MOD
 
 ### [Talent Tree UX Improvements](https://www.nexusmods.com/warhammer40kdarktide/mods/216)

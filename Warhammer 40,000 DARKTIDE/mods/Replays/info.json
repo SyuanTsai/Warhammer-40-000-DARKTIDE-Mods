@@ -1,0 +1,11 @@
+{
+	"name": "Replays",
+	"author": "justaguy125",
+	"version": "1.0.0",
+	"description": "An entire replay system built into the game itself with many features to let you navigate through your past matches.",
+	"dependencies": {
+		"required": [
+			"dmf"
+		]
+	}
+}
