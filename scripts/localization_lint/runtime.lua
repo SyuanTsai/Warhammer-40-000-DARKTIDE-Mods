@@ -140,6 +140,11 @@ local function require_stub(name)
         -- renderer. This does not supply or validate any translated text.
         return fallback({text_size = function(_, text) return #text end}, 'UIRenderer')
     end
+    if name == 'scripts/ui/hud/elements/combat_feed/hud_element_combat_feed_settings' then
+        -- Game settings supply concrete ARGB components for the ammo pickup highlight.
+        local colors = fallback({elite = {255, 238, 221, 136}}, 'HudElementCombatFeedSettings.colors_by_enemy_type')
+        return fallback({colors_by_enemy_type = colors}, 'HudElementCombatFeedSettings')
+    end
     return proxy('require(' .. describe(name) .. ')')
 end
 local safe_table = fallback(copy(table), 'table')

@@ -284,10 +284,21 @@
 
 ### [Numeric UI](https://www.nexusmods.com/warhammer40kdarktide/mods/14)
     UI改善
-- MOD 網站最後更新日期：Last updated 08 December 2026, 08:38AM
-- MOD 版本：26.12.08
-- MOD 檔案名稱：NumericUI 14 26.12.08 2026-12-08T00-38Z VWLqrWjWp
+- MOD 網站最後更新日期：Last updated 10 December 2026, 07:09AM
+- MOD 版本：26.12.09.1
+- MOD 檔案名稱：NumericUI 14 26.12.09.1 2026-12-09T20-17Z 5gEeTgPXH.zip
 - 手動維護最後下載日期：2026-12-10
+- Nexus MOD ID: 14
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/14
+- Nexus page version: 26.12.09.1
+- Nexus last updated: 2026-12-09T23:09:38.0000000+00:00
+- Main file ID: 10507
+- Main file version: 26.12.09.1
+- Main file uploaded at UTC: 2026-12-09T20:17:55.0000000+00:00
+- Archive filename: NumericUI 14 26.12.09.1 2026-12-09T20-17Z 5gEeTgPXH.zip
+- Archive size bytes: 99944
+- Archive SHA-256: 1ae2881c18b477d1e3f2a5dac2b50cf6aeb12ac5f5db3258f69168efb470f86d
+- Acquisition method: manual-queue
 
 ### [Spidey Sense](https://www.nexusmods.com/warhammer40kdarktide/mods/268)
     蜘蛛感應 - 畫面顯示特定敵人位置
