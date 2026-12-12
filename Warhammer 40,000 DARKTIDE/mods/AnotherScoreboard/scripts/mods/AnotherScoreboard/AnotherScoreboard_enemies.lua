@@ -63,6 +63,15 @@ return {
             breeds = { "chaos_poxwalker_bomber" },
         },
         {
+            stat_id = "special_spewer_killed",
+            label = "row_special_spewer",
+            name = {
+                en = "Poxwalker Spewers",
+                ["zh-tw"] = "瘟疫行屍噴吐者",
+            },
+            breeds = { "chaos_poxwalker_spewer" },
+        },
+        {
             stat_id = "special_bomber_killed",
             label = "row_special_bomber",
             name = {

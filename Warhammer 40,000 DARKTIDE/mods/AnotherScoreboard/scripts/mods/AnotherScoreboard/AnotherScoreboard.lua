@@ -1671,6 +1671,11 @@ function mod.scoreboard_detail_available(detail)
     return false
 end
 
+-- The names of a boss's Grudge Marks from their saved text (Stats.boss_marks_names).
+function mod.boss_marks_names(marks)
+    return _Stats and _Stats.boss_marks_names(marks) or {}
+end
+
 function mod.get_scoreboard_hint_text(show_enemy_details, show_dot_details, show_boss_details, show_survival_details, history)
     local parts = {}
 
@@ -1773,6 +1778,35 @@ local function _sort_scoreboard_detail_rows(rows)
 
         for index, row_index in ipairs(indices) do
             rows[row_index] = detail_rows[index]
+        end
+    end
+
+    -- A boss's Grudge Marks rows follow their boss row, which the sort above may have moved.
+    local marks_by_parent = nil
+    for i = 1, #rows do
+        local row = rows[i]
+        if row.boss_marks and row.parent then
+            marks_by_parent = marks_by_parent or {}
+            local list = marks_by_parent[row.parent] or {}
+            marks_by_parent[row.parent] = list
+            list[#list + 1] = row
+        end
+    end
+
+    if marks_by_parent then
+        local ordered = {}
+        for i = 1, #rows do
+            local row = rows[i]
+            if not row.boss_marks then
+                ordered[#ordered + 1] = row
+                local list = marks_by_parent[row.id]
+                for j = 1, list and #list or 0 do
+                    ordered[#ordered + 1] = list[j]
+                end
+            end
+        end
+        for i = 1, #ordered do
+            rows[i] = ordered[i]
         end
     end
 end
@@ -3701,6 +3735,7 @@ function mod.on_setting_changed(setting_id)
             display_name = "Boss Damage Preview",
             total_damage = 12345,
             max_health = 50000,
+            marks = "loc_grudge_marks_life_steal|loc_grudge_marks_cursed_aura",
             players = {
                 { aid = "You", damage = 5000, pct = 40 },
                 { aid = "Teammate A", damage = 3500, pct = 28 },

@@ -107,6 +107,12 @@ end
 local function _row_label(row, player_data)
     local text
 
+    if row.boss_marks then
+        text = table.concat(mod.boss_marks_names(row.boss_marks), ", ")
+
+        return row.boss_marks_index and string_format("%d: %s", row.boss_marks_index, text) or text
+    end
+
     if row.engine_localization_key then
         local ok, localized = pcall(Localize, row.engine_localization_key)
         if ok and localized and localized ~= "" then
@@ -409,6 +415,11 @@ local function _add_row_passes(passes, row, row_key, row_y, layout, label_x, lab
     local text_x, text_w, fit_w, halign
     if full_width then
         text_x, text_w, fit_w, halign = ox, layout.w, layout.w - _scaled(4), "center"
+    elseif row.boss_marks then
+        -- A boss's Grudge Marks: no values, so the text runs across the player columns.
+        local indent = (C.simple and 0 or _scaled(6)) + _dim.sub_indent * depth
+        text_x, text_w, halign = label_x + indent, layout.w - gap * 2 - indent, "left"
+        fit_w = text_w - _scaled(2)
     elseif row.no_values then
         local inset = C.simple and 0 or _scaled(6)
         text_x, text_w, fit_w, halign = label_x + inset, label_w - inset, label_w - _scaled(2), "left"
