@@ -11,7 +11,7 @@ return {
 		["pt-br"] = "Replays",
 		ru = "Replays",
 		["zh-cn"] = "Replays",
-		["zh-tw"] = "Replays",
+		["zh-tw"] = "重播",
 	},
 	mod_description = {
 		en = "A feature-rich replay system for Darktide.",
@@ -426,7 +426,7 @@ return {
 		["pt-br"] = "Do nothing",
 		ru = "Do nothing",
 		["zh-cn"] = "Do nothing",
-		["zh-tw"] = "Do nothing",
+		["zh-tw"] = "不做任何事",
 	},
 
 	toggle_cursor_keybind = {
@@ -1147,7 +1147,7 @@ return {
 		["pt-br"] = "DPS",
 		ru = "DPS",
 		["zh-cn"] = "DPS",
-		["zh-tw"] = "DPS",
+		["zh-tw"] = "每秒傷害",
 	},
 	browser_stat_revives = {
 		en = "Revives",
@@ -2044,7 +2044,7 @@ return {
 		["pt-br"] = "HUD",
 		ru = "HUD",
 		["zh-cn"] = "HUD",
-		["zh-tw"] = "HUD",
+		["zh-tw"] = "抬頭顯示介面",
 	},
 	bar_third_person = {
 		en = "THIRD PERSON",
@@ -2344,7 +2344,7 @@ return {
 		["pt-br"] = "0MB",
 		ru = "0MB",
 		["zh-cn"] = "0MB",
-		["zh-tw"] = "0MB",
+		["zh-tw"] = "0 MB",
 	},
 
 	error = {
