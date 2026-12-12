@@ -924,10 +924,21 @@
 
 ### [Curios Auspex](https://www.nexusmods.com/warhammer40kdarktide/mods/1226)
     飾品助手
-- MOD 網站最後更新日期：Last updated 08 December 2026, 11:24AM
-- MOD 版本：2.4
-- MOD 檔案名稱：Curios Auspex 1226 2.4 2026-12-08T03-24Z xc7NGcncr
-- 手動維護最後下載日期：2026-12-09
+- MOD 網站最後更新日期：Last updated 12 December 2026, 08:15AM
+- MOD 版本：2.5
+- MOD 檔案名稱：Curios Auspex 1226 2.5 2026-12-12T00-15Z 29Sw89OkE.zip
+- 手動維護最後下載日期：2026-12-12
+- Nexus MOD ID: 1226
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1226
+- Nexus page version: 2.5
+- Nexus last updated: 2026-12-12T00:15:23.0000000+00:00
+- Main file ID: 10683
+- Main file version: 2.5
+- Main file uploaded at UTC: 2026-12-12T00:15:23.0000000+00:00
+- Archive filename: Curios Auspex 1226 2.5 2026-12-12T00-15Z 29Sw89OkE.zip
+- Archive size bytes: 78150
+- Archive SHA-256: d254991646b5c34f68a09c0c63d9989d4c63a4bde32eceea1b54eab16c0b3892
+- Acquisition method: manual-queue
 - 移除原因：目前與Character Screen Contracts (aka Better Melk)嚴重衝突
 
 ### [FullAuto](https://www.nexusmods.com/warhammer40kdarktide/mods/87)
