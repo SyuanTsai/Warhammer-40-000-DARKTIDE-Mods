@@ -257,13 +257,16 @@ function LoadoutRender.build(host, scenegraph_id, players, selected_player, show
     text(loc("readonly"), 25, 40, 520, 22, 11, text_dim)
 
     -- View switch: segmented control, toggled with T or by clicking.
-    local modes = { { key = "equipment", active = not show_tree }, { key = "tree", active = show_tree } }
+    local modes = settings.enable_talent_tree
+        and { { key = "equipment", active = not show_tree }, { key = "tree", active = show_tree } } or {}
     local seg_w, seg_h = 190, 30
     local seg_x = W - 24 - seg_w * 2
     local seg_y = 15
-    keycap(seg_x - 34, seg_y + 4, "T")
-    rect(seg_x, seg_y, seg_w * 2, seg_h, opaque(C.panel), 102)
-    outline(seg_x, seg_y, seg_w * 2, seg_h, border, 104)
+    if settings.enable_talent_tree then
+        keycap(seg_x - 34, seg_y + 4, "T")
+        rect(seg_x, seg_y, seg_w * 2, seg_h, opaque(C.panel), 102)
+        outline(seg_x, seg_y, seg_w * 2, seg_h, border, 104)
+    end
     for i, entry in ipairs(modes) do
         local x = seg_x + (i - 1) * seg_w
         local hotspot_id = "loadout_mode_" .. i
@@ -295,7 +298,8 @@ function LoadoutRender.build(host, scenegraph_id, players, selected_player, show
         end
         outline(x, tab_y, 256, tab_h, chosen and alpha(color, 150) or border, 104)
         keycap(x + 10, tab_y + 13, tostring(i))
-        local name = type(players[i].name) == "function" and players[i]:name() or players[i].name
+        local name = host._share_names and host._share_names[i]
+            or type(players[i].name) == "function" and players[i]:name() or players[i].name
         text(players[i].string_symbol or "", x + 40, tab_y + 9, 30, 30, 22, chosen and color or alpha(color, 170), true, "center")
         text(name or "-", x + 76, tab_y + 14, 170, 24, 17, chosen and text_main or text_sub)
         hotspot(hotspot_id, x, tab_y, 256, tab_h, { pressed_callback = function() host:_select_loadout_player(i) end })
@@ -491,7 +495,8 @@ function LoadoutRender.build(host, scenegraph_id, players, selected_player, show
                 local talent = talent_by_id[id]
                 names[#names + 1] = talent and talent.name or id
                 descriptions[#descriptions + 1] = talent and talent.description or loc("no_description")
-                if talent and talent.icon then icons[#icons + 1] = talent.icon end
+                local icon = talent and mod._loadout and mod._loadout.talent_icon(snapshot.archetype, id, talent.icon)
+                if icon then icons[#icons + 1] = icon end
             end
             local icon_count = math.min(#icons, 3)
             local node_settings = TalentSettings.settings_by_node_type[SIGNATURE_NODE_TYPES[category]]

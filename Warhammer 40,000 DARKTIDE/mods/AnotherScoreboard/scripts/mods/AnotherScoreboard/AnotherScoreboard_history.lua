@@ -100,14 +100,21 @@ local function recover_backup(path)
     return file_exists(path)
 end
 
+-- Second return: the rename error when the folder was not found, for the history diagnostics.
+-- The trailing separator is dropped: on some PCs rename fails on "folder/" with EINVAL (22).
 local function directory_exists(path)
-    local ok, _, code = _os.rename(path, path)
+    local folder = path:gsub("[/\\]+$", "")
+    local ok, err, code = _os.rename(folder, folder)
     if ok or code == 13 then
         return true
     end
 
-    return false
+    return false, err
 end
+
+-- os.execute starts cmd.exe on the main thread, which can block the game for seconds, so mkdir runs
+-- at most once per load and never when an index file shows the folder is there.
+local directory_ready = false
 
 local function ensure_directory()
     local path = appdata_path()
@@ -115,8 +122,13 @@ local function ensure_directory()
         return nil
     end
 
-    if not directory_exists(path) then
-        _os.execute('mkdir "' .. path .. '"')
+    if not directory_ready then
+        if not directory_exists(path)
+            and not file_exists(path .. INDEX_FILE)
+            and not file_exists(path .. SAVED_INDEX_FILE) then
+            _os.execute('mkdir "' .. path .. '"')
+        end
+        directory_ready = true
     end
 
     return path
@@ -565,6 +577,7 @@ local function load_index(path, index_file, prefix)
 
     local entries = {}
     local seen_ids = {}
+    local missing = 0
     for i = 1, #data.entries do
         local entry = data.entries[i]
         local expected_id = type(entry) == "table" and type(entry.file_name) == "string"
@@ -574,13 +587,15 @@ local function load_index(path, index_file, prefix)
             if file_exists(entry.file_path) then
                 entries[#entries + 1] = entry
                 seen_ids[entry.id] = true
+            else
+                missing = missing + 1
             end
         end
     end
 
     table.sort(entries, summary_sort)
 
-    return entries
+    return entries, missing
 end
 
 local function write_serialized(path, value)
@@ -925,15 +940,31 @@ function History.refresh_cache(rebuild_from_files)
     local capacity = History.recent_capacity()
     local entries
     local saved_entries
+    local found, folder_error
+    if path then
+        found, folder_error = directory_exists(path)
+        -- The folder check renames the folder onto itself; trust the index files too if that fails.
+        found = found or file_exists(path .. INDEX_FILE) or file_exists(path .. SAVED_INDEX_FILE)
+    end
 
-    if path and directory_exists(path) then
-        entries = load_index(path)
+    if not path then
+        mod:warning("History unavailable: APPDATA is not set for the game process")
+    elseif not found then
+        mod:info("History folder not found: %s (%s)", path, tostring(folder_error))
+    end
+
+    if found then
+        local missing, saved_missing
+        entries, missing = load_index(path)
+        local recent_source = entries and "index" or "none"
 
         if not entries and rebuild_from_files then
             entries = build_index_from_files(path)
+            recent_source = "rebuilt"
         end
 
-        saved_entries = load_index(path, SAVED_INDEX_FILE, SAVED_FILE_PREFIX)
+        saved_entries, saved_missing = load_index(path, SAVED_INDEX_FILE, SAVED_FILE_PREFIX)
+        local saved_source = saved_entries and "index" or "rebuilt"
         if not saved_entries then
             if file_exists(saved_marker_path(path)) then
                 saved_entries = build_index_from_files(path, SAVED_INDEX_FILE, SAVED_FILE_PREFIX)
@@ -943,6 +974,10 @@ function History.refresh_cache(rebuild_from_files)
                 write_saved_marker(path)
             end
         end
+
+        mod:info("History loaded from %s: %d recent (%s, %d missing files), %d saved (%s, %d missing files)",
+            path, entries and #entries or 0, recent_source, missing or 0,
+            #saved_entries, saved_source, saved_missing or 0)
     end
 
     cached_entries = entries or {}

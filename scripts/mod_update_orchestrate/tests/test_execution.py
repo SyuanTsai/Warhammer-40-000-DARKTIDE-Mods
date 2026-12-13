@@ -50,6 +50,8 @@ class ExecutionTests(unittest.TestCase):
         self.root = self.scratch / "repo"
         (self.root / MOD).mkdir(parents=True)
         self.github = Mock()
+        self.github.pull_review_state.return_value = ("", frozenset())
+        self.github.main_readme.return_value = "# Active\n"
         self.github.issue.return_value = ISSUE
         self.github.comments.return_value = []
         self.github.pulls.return_value = []
@@ -60,10 +62,16 @@ class ExecutionTests(unittest.TestCase):
         self.mod = SimpleNamespace(nexus_id=123, directory="Example", name="範例", baseline_version="1",
                                    hash_file=None)
         self.git = Mock()
-        self.git.side_effect = lambda *args: "" if args[0] == "status" else "a" * 40
+        self.git.side_effect = lambda command, *args, raw=False: (
+            self.readme_bytes() if command == "cat-file"
+            else "" if command == "status" else "a" * 40)
         self.baseline = self.enterContext(patch("scripts.mod_update_orchestrate.process.read_repo_tree",
                                                 return_value={}))
         self.emit = Mock()
+
+    def readme_bytes(self):
+        path = self.root / "README.md"
+        return path.read_bytes() if path.is_file() else b""
 
     def build_candidate(self, *, dry_run=False):
         return candidate(
@@ -104,7 +112,7 @@ class ExecutionTests(unittest.TestCase):
               patch("scripts.mod_update_orchestrate.process.validate_paths"),
               patch("scripts.mod_update_orchestrate.process.validate_git"),
               patch("scripts.mod_update_orchestrate.process.stage_raw"),
-              patch("scripts.mod_update_orchestrate.process.update_readme"),
+              patch("scripts.mod_update_orchestrate.process.update_readme", return_value=b""),
               patch("scripts.mod_update_orchestrate.process.update_hash"),
               patch("scripts.mod_update_orchestrate.process.updates", return_value={
                   "filename": "new.zip", "nexus_last_updated": "2026-11-25T00:00:00Z",
@@ -153,7 +161,7 @@ class ExecutionTests(unittest.TestCase):
               patch("scripts.mod_update_orchestrate.process.validate_paths"),
               patch("scripts.mod_update_orchestrate.process.validate_git"),
               patch("scripts.mod_update_orchestrate.process.stage_raw"),
-              patch("scripts.mod_update_orchestrate.process.update_readme"),
+              patch("scripts.mod_update_orchestrate.process.update_readme", return_value=b""),
               patch("scripts.mod_update_orchestrate.process.update_hash"),
               patch("scripts.mod_update_orchestrate.process.updates", return_value={
                   "filename": "new.zip", "nexus_last_updated": "2026-11-25T00:00:00Z",
@@ -478,9 +486,12 @@ class ExecutionTests(unittest.TestCase):
         }
         self.github.write_pr.side_effect = lambda previous, branch, title, body, draft: {
             **self.github.write_pr.return_value, "body": body}
-        self.git.side_effect = lambda command, *args: {
-            "rev-parse": "a" * 40, "diff": "README.md\0",
-        }.get(command, "")
+        def git_update(command, *args, raw=False):
+            if command == "cat-file":
+                return self.readme_bytes()
+            return {"rev-parse": "a" * 40, "diff": "README.md\0"}.get(command, "")
+
+        self.git.side_effect = git_update
         if reviewed_args:
             previous_head, publication_head = "b" * 40, "a" * 40
             ref = "refs/heads/" + branch
@@ -493,17 +504,18 @@ class ExecutionTests(unittest.TestCase):
             self.github.pulls.side_effect = lambda queried: [previous] if queried in (None, branch) else []
             live = {**previous, "head": {"sha": publication_head, "ref": branch}}
             self.github.pull.return_value = live
+            self.github.pull_review_state.return_value = (previous["body"], frozenset())
             self.github.write_pr.side_effect = lambda prev, branch, title, body, draft: {**live, "body": body}
             git_default = self.git.side_effect
             remote = previous_head
 
-            def reviewed_git(command, *args):
+            def reviewed_git(command, *args, **kwargs):
                 nonlocal remote
                 if command == "push":
                     remote = publication_head
                 if command == "ls-remote":
                     return remote + "\t" + ref
-                return git_default(command, *args)
+                return git_default(command, *args, **kwargs)
             self.git.side_effect = reviewed_git
         values = {"filename": "new.zip", "nexus_last_updated": "2026-11-25T00:00:00Z",
                   "version": "2", "downloaded": "2026-11-25", "acquisition_method": "drive-intake"}
@@ -523,7 +535,8 @@ class ExecutionTests(unittest.TestCase):
         env = {"SKILL_ROOT": str(skill), "RUNNER_TEMP": str(self.scratch), "MOD_UPDATE_CACHE_DIR": "",
                "GDRIVE_PROCESSED_FOLDER_ID": "processed", "GOOGLE_ACCESS_TOKEN": "fake"}
         with (patch.dict(os.environ, env),
-              patch("scripts.mod_update_orchestrate.main.run_git", side_effect=lambda _, *args: self.git(*args)),
+              patch("scripts.mod_update_orchestrate.main.run_git",
+                    side_effect=lambda _, *args, **kwargs: self.git(*args, **kwargs)),
               patch("scripts.mod_update_orchestrate.main.GitHub", return_value=self.github),
               patch("scripts.mod_update_orchestrate.main.DriveClient", return_value=drive),
               patch("scripts.mod_update_orchestrate.main.emit", self.emit),
@@ -532,7 +545,7 @@ class ExecutionTests(unittest.TestCase):
               patch("scripts.mod_update_orchestrate.process.folder_id", return_value=None),
               patch("scripts.mod_update_orchestrate.process.matches_issue", return_value=True),
               patch("scripts.mod_update_orchestrate.process.updates", return_value=values),
-              patch("scripts.mod_update_orchestrate.process.update_readme"),
+              patch("scripts.mod_update_orchestrate.process.update_readme", return_value=b""),
               patch("scripts.mod_update_orchestrate.process.stage_raw"),
               patch("scripts.mod_update_orchestrate.process.lint_changes", side_effect=lint_error)):
             args = ["process", "--nexus-id", "123", "--issue", "7", "--file-id", "9001", "--review-mode", mode]
@@ -1065,7 +1078,7 @@ class ExecutionTests(unittest.TestCase):
         self.enterContext(patch("scripts.mod_update_orchestrate.process.updates", return_value=values))
         # When
         localized_source_keys_by_path = {}
-        _, body, conflicts = candidate(
+        _, body, conflicts, _ = candidate(
             self.root, self.git, self.github, Mock(), "processed", ISSUE, 7, RECEIPT,
             self.mod, PATHS, archive, {"Example.mod": b"upstream", self.loc.relative: b"new"},
             self.scratch, self.scratch / "cache", self.scratch / "skill", "a" * 40,

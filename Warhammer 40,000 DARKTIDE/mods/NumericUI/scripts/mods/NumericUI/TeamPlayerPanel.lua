@@ -1,6 +1,7 @@
 local mod = get_mod("NumericUI")
 local TEAM_HUD_DEF_PATH = "scripts/ui/hud/elements/team_player_panel/hud_element_team_player_panel_definitions"
 local Ammo = require("scripts/utilities/ammo")
+local MasterItems = require("scripts/backend/master_items")
 
 local backups = mod:persistent_table("team_hud_backups")
 backups.team_hud_definitions = backups.team_hud_definitions or mod:original_require(TEAM_HUD_DEF_PATH)
@@ -47,6 +48,20 @@ local tough_text_style = {
 	offset = { 0, -6, 2 },
 }
 
+-- shared with the peril percent, which takes this slot for a Psyker with no ammo text to show
+local ammo_text_style = {
+	default_font_size = 16,
+	font_size = 16,
+	text_vertical_alignment = "center",
+	text_horizontal_alignment = "left",
+	vertical_alignment = "center",
+	offset = { 80, -16, 3 },
+	size = { bar_size[1] * 1.5, bar_size[2] },
+	font_type = hud_body_font_settings.font_type,
+	text_color = UIHudSettings.color_tint_main_2,
+	default_text_color = UIHudSettings.color_tint_main_2,
+}
+
 local ability_bar_cooldown_color = Color.terminal_background_gradient_selected(255, true)
 local ABILITY_TYPE = "combat_ability"
 
@@ -66,6 +81,156 @@ for i = 1, ABILITY_BAR_MAX_SEGMENTS do
 end
 
 local AMMO_UPDATE_INTERVAL = 0.1
+
+-- U+E021, the peril skull in Darktide's private-use glyph range, escaped so editors can't strip it again
+local PERIL_ICON = "\238\128\161"
+
+-- while the ammo text shows a gun's ammo, a smaller percent sits above the skull's column at the end of the bar,
+-- over a smaller skull, so neither runs into the ammo text on the same line. Text wraps to its box, so the
+-- percent gets a box wide enough for "100%", centred on the column
+local PERIL_STACK_WIDTH = 20
+local PERIL_STACK_TEXT_WIDTH = 60
+local PERIL_STACK_LINE_HEIGHT = 12
+local PERIL_STACK_TEXT_Y = -26
+local PERIL_STACK_ICON_Y = -14
+local PERIL_STACK_TEXT_FONT_SIZE = 12
+local PERIL_STACK_ICON_FONT_SIZE = 14
+
+-- The percent and skull colour for each peril threshold, set from the settings whenever the peril widget is defined.
+-- Vanilla's colours until then, and for a setting that isn't an ARGB table
+local peril_color_low = UIHudSettings.color_tint_main_2
+local peril_color_moderate = UIHudSettings.color_tint_ammo_low
+local peril_color_high = UIHudSettings.color_tint_ammo_medium
+local peril_color_critical = UIHudSettings.color_tint_ammo_high
+
+-- mod.setting keeps one copy of a colour setting until settings change, so the update can compare colours by table
+local function peril_setting_color(setting_id, fallback_color)
+	local color = mod.setting(setting_id)
+
+	if type(color) ~= "table" then
+		return fallback_color
+	end
+
+	for i = 1, 4 do
+		if type(color[i]) ~= "number" then
+			return fallback_color
+		end
+	end
+
+	return color
+end
+
+local GRENADE_ABILITY_TYPE = "grenade_ability"
+local GRENADE_SLOT_NAME = "slot_grenade_ability"
+local BLITZ_ICON_PACKAGE_REFERENCE = "NumericUI_team_blitz_icon"
+-- the team panel definitions' own Blitz icon, loaded with the team panel's package
+local THROWABLE_DEFAULT_ICON = "content/ui/materials/hud/icons/party_throwable"
+
+-- A Sister Novitiate has no Blitz. Her Acts of Faith take the ability and Blitz slots, any two of six or none, and all
+-- spend one Faith pool, the ability slot's. Her panel shows that pool as one bar and, in place of the Blitz icon, a half
+-- circle of six segments, one per Act in the order they sit on the talent tree's arc, left to right. A picked Act's
+-- segment is lit in its slot's colour and the others are dimmed, so Faith never changes it
+local SISTER_ARCHETYPE_NAME = "dauntless"
+local ACT_NUMBERS = {
+	dauntless_holy_grenade = 1,
+	dauntless_whip = 2,
+	dauntless_banner = 3,
+	dauntless_buff_drone = 4,
+	dauntless_prayer = 5,
+	dauntless_syringe = 6,
+}
+local NUM_ACTS = 6
+-- The segments are squares rotated to point away from the arc's centre, on a half ring as wide as the Blitz icon and
+-- centred on its row. The arc's centre is measured from the Blitz icon's top left, the radius to a segment's middle
+local ACT_ARC_MATERIAL = "content/ui/materials/backgrounds/default_square"
+local ACT_ARC_CENTER_X = 8
+local ACT_ARC_CENTER_Y = 11.5
+local ACT_ARC_RADIUS = 5.5
+local ACT_ARC_SEGMENT_LENGTH = 5
+local ACT_ARC_SEGMENT_WIDTH = 2.3
+-- the Ability slot's Act takes the yellow of the panel's ability bar and number and of her Faith bar, the Blitz slot's
+-- Act the white of the Blitz icon and Blitz count
+local ACT_ARC_ABILITY_COLOR = UIHudSettings.color_tint_secondary_1
+local ACT_ARC_BLITZ_COLOR = UIHudSettings.color_tint_main_1
+local ACT_ARC_EMPTY_COLOR = {
+	150,
+	UIHudSettings.color_tint_main_3[2],
+	UIHudSettings.color_tint_main_3[3],
+	UIHudSettings.color_tint_main_3[4],
+}
+-- every segment casts a dark copy 1px down and right, as vanilla's HUD icons do, so the dimmed ones still show on a
+-- bright background
+local ACT_ARC_SHADOW_OFFSET = 1
+local ACT_ARC_SHADOW_COLOR = { 170, 0, 0, 0 }
+local act_arc_style_ids = {}
+
+for i = 1, NUM_ACTS do
+	act_arc_style_ids[i] = "act_" .. i
+end
+
+local FAITH_BAR_COLOR = UIHudSettings.color_tint_secondary_1
+
+-- the Blitz charge count sits in the bottom-right corner of vanilla's 16px Blitz icon. It is right-aligned to end
+-- in the gap before the ammo icon, so a two-digit count (Assail, throwing knives) grows over the Blitz icon instead
+local BLITZ_CHARGES_RIGHT_X = 20
+local BLITZ_CHARGES_WIDTH = 24
+
+-- The count sits on the icon's strokes, and the engine's text only has a single drop shadow, so a dark copy is drawn
+-- 1px off in each of the eight directions behind it, outlining every digit. A detailed Blitz icon gets the same outline
+local OUTLINE_OFFSETS = {
+	{ -1, -1 },
+	{ 0, -1 },
+	{ 1, -1 },
+	{ -1, 0 },
+	{ 1, 0 },
+	{ -1, 1 },
+	{ 0, 1 },
+	{ 1, 1 },
+}
+local BLITZ_CHARGES_OUTLINE_COLOR = { 120, 0, 0, 0 }
+local BLITZ_ICON_OUTLINE_COLOR = { 120, 0, 0, 0 }
+-- Detailed icons are drawn for the weapon HUD's 84px slot and lose fine detail at vanilla's 16px, like the burst inside
+-- the frag grenade, so they're drawn a little bigger, centred on vanilla's icon. Vanilla's own icons keep their size
+local BLITZ_ICON_DETAILED_SIZE = 20
+-- a two-digit count ends where vanilla's ammo icon starts, and the ammo icon has room before the pickup icons
+local BLITZ_CHARGES_AMMO_ICON_SHIFT = 3
+
+-- The upgrade icon on an improved Ammo or Medical Crate looks like the Blitz charge count does on the Blitz icon: in
+-- the bottom-right corner of vanilla's 16px pocketable icon, its chevrons as tall as a digit and ending where a digit
+-- ends, in the icon's colour and with the same dark outline. Its 12px box is the count's box, 6px below the icon's top;
+-- the chevrons fill 48 x 78 of the icon's 128 x 128, centred, and a digit ends 0.5px inside the count's box (measured
+-- in game). X is from the pocketable icon's left edge, as the count's is from the Blitz icon's.
+local POCKETABLE_SLOT_NAME = "slot_pocketable"
+local POCKETABLE_UPGRADE_ICON_SIZE = 12
+local POCKETABLE_UPGRADE_ICON_X = BLITZ_CHARGES_RIGHT_X - 0.5 - POCKETABLE_UPGRADE_ICON_SIZE * (128 - 40) / 128
+local POCKETABLE_UPGRADE_ICON_Y = 6
+local POCKETABLE_UPGRADE_ICON_OUTLINE_COLOR = { 120, 0, 0, 0 }
+
+-- Golden health ("+N") sits on the health number's row, past the coherency icon, which ends 54px past the bar while
+-- health text is on. Vanilla fills it in, and on every change moves its number to 68 (below 10) or 76 (10 and up) past
+-- the end of the bar. Centred in a fixed box, that step keeps the number's left edge within half a digit from 1 to 100,
+-- so it never runs into the "+". The whole widget is shifted, since vanilla owns the number's offset
+local GOLDEN_HEALTH_TEXT_X = 24
+local GOLDEN_HEALTH_NUMBER_WIDTH = 40
+local GOLDEN_HEALTH_PLUS_X = 42
+
+-- Copies a colour's channels from first_channel on (1 with alpha, 2 without), returning whether any changed
+local function set_color_channels(target, color, first_channel)
+	local changed = false
+
+	for i = first_channel, 4 do
+		if target[i] ~= color[i] then
+			target[i] = color[i]
+			changed = true
+		end
+	end
+
+	return changed
+end
+
+-- NumericUI's team panel numbers that vanilla's _set_dead doesn't hide. The ability cooldown widgets hide
+-- themselves in update_numericui_ability_cd
+local COMBAT_WIDGET_NAMES = { "health_text", "toughness_text", "numeric_ui_ammo_text", "numeric_ui_peril_icon" }
 
 mod:hook_require(TEAM_HUD_DEF_PATH, function(instance)
 	if mod.setting("health_text") or mod.setting("toughness_text") then
@@ -146,7 +311,43 @@ mod:hook_require(TEAM_HUD_DEF_PATH, function(instance)
 		instance.widget_definitions.ability_bar = nil
 	end
 
-	if mod.setting("ammo_text") or mod.setting("peril_icon") then
+	if mod.setting("peril_text") or mod.setting("peril_icon") then
+		peril_color_low = peril_setting_color("peril_color_low", UIHudSettings.color_tint_main_2)
+		peril_color_moderate = peril_setting_color("peril_color_moderate", UIHudSettings.color_tint_ammo_low)
+		peril_color_high = peril_setting_color("peril_color_high", UIHudSettings.color_tint_ammo_medium)
+		peril_color_critical = peril_setting_color("peril_color_critical", UIHudSettings.color_tint_ammo_high)
+
+		local peril_icon_style = {
+			font_size = 18,
+			text_vertical_alignment = "center",
+			text_horizontal_alignment = "right",
+			vertical_alignment = "top",
+			horizontal_alignment = "left",
+			offset = { 0, -22, 3 },
+			size = { bar_size[1], 18 },
+			font_type = "machine_medium",
+			text_color = UIHudSettings.color_tint_alert_2,
+		}
+		local column_x = bar_size[1] - PERIL_STACK_WIDTH
+		local peril_icon_stacked_style = table_merge_recursive(table_clone(peril_icon_style), {
+			font_size = PERIL_STACK_ICON_FONT_SIZE,
+			text_horizontal_alignment = "center",
+			offset = { column_x, PERIL_STACK_ICON_Y },
+			size = { PERIL_STACK_WIDTH, PERIL_STACK_LINE_HEIGHT },
+		})
+		local peril_text_style = {
+			font_size = PERIL_STACK_TEXT_FONT_SIZE,
+			text_vertical_alignment = "center",
+			text_horizontal_alignment = "center",
+			vertical_alignment = "top",
+			horizontal_alignment = "left",
+			offset = { column_x + (PERIL_STACK_WIDTH - PERIL_STACK_TEXT_WIDTH) / 2, PERIL_STACK_TEXT_Y, 3 },
+			size = { PERIL_STACK_TEXT_WIDTH, PERIL_STACK_LINE_HEIGHT },
+			font_type = hud_body_font_settings.font_type,
+			text_color = UIHudSettings.color_tint_main_2,
+		}
+
+		-- the update fills in whichever passes match the current layout and leaves the others empty
 		instance.widget_definitions.numeric_ui_peril_icon = UIWidget.create_definition({
 			{
 				value_id = "icon_text",
@@ -154,18 +355,28 @@ mod:hook_require(TEAM_HUD_DEF_PATH, function(instance)
 				pass_type = "text",
 				value = "",
 				visible = false,
-				style = {
-					font_size = 18,
-					text_vertical_alignment = "center",
-					text_horizontal_alignment = "right",
-					vertical_alignment = "top",
-					horizontal_alignment = "left",
-					offset = { 0, -22, 3 },
-					size = { bar_size[1], 18 },
-					font_type = "machine_medium",
-					text_color = UIHudSettings.color_tint_alert_2,
-					default_text_color = UIHudSettings.color_tint_main_2,
-				},
+				style = peril_icon_style,
+			},
+			{
+				value_id = "icon_text_stacked",
+				style_id = "icon_text_stacked",
+				pass_type = "text",
+				value = "",
+				style = peril_icon_stacked_style,
+			},
+			{
+				value_id = "peril_text",
+				style_id = "peril_text",
+				pass_type = "text",
+				value = "",
+				style = peril_text_style,
+			},
+			{
+				value_id = "peril_ammo_slot_text",
+				style_id = "peril_ammo_slot_text",
+				pass_type = "text",
+				value = "",
+				style = table_clone(ammo_text_style),
 			},
 		}, "toughness_bar")
 	else
@@ -178,23 +389,191 @@ mod:hook_require(TEAM_HUD_DEF_PATH, function(instance)
 				value_id = "text",
 				style_id = "text",
 				pass_type = "text",
-				value = "<ammo_count>",
-				style = {
-					default_font_size = 16,
-					font_size = 16,
-					text_vertical_alignment = "center",
-					text_horizontal_alignment = "left",
-					vertical_alignment = "center",
-					offset = { 80, -16, 3 },
-					size = { bar_size[1] * 1.5, bar_size[2] },
-					font_type = hud_body_font_settings.font_type,
-					text_color = UIHudSettings.color_tint_main_2,
-					default_text_color = UIHudSettings.color_tint_main_2,
-				},
+				value = "",
+				style = table_clone(ammo_text_style),
 			},
 		}, "toughness_bar")
 	else
 		instance.widget_definitions.numeric_ui_ammo_text = nil
+	end
+
+	if mod.setting("blitz_charges_text") then
+		local text_style = {
+			font_size = 11,
+			text_vertical_alignment = "center",
+			text_horizontal_alignment = "right",
+			vertical_alignment = "top",
+			horizontal_alignment = "left",
+			offset = { BLITZ_CHARGES_RIGHT_X - BLITZ_CHARGES_WIDTH, -16, 5 },
+			size = { BLITZ_CHARGES_WIDTH, 12 },
+			font_type = hud_body_font_settings.font_type,
+			text_color = UIHudSettings.color_tint_main_1,
+		}
+		local passes = {}
+
+		-- every pass shows the same content.text
+		for i = 1, #OUTLINE_OFFSETS do
+			local outline_offset = OUTLINE_OFFSETS[i]
+
+			passes[i] = {
+				value_id = "text",
+				style_id = "outline_" .. i,
+				pass_type = "text",
+				value = "",
+				style = table_merge_recursive(table_clone(text_style), {
+					offset = { text_style.offset[1] + outline_offset[1], text_style.offset[2] + outline_offset[2], 4 },
+					text_color = BLITZ_CHARGES_OUTLINE_COLOR,
+				}),
+			}
+		end
+
+		passes[#passes + 1] = {
+			value_id = "text",
+			style_id = "text",
+			pass_type = "text",
+			value = "",
+			style = text_style,
+		}
+
+		instance.widget_definitions.numeric_ui_blitz_charges = UIWidget.create_definition(passes, "toughness_bar")
+	else
+		instance.widget_definitions.numeric_ui_blitz_charges = nil
+	end
+
+	if mod.setting("blitz_hud_icon") then
+		-- dark copies of the Blitz icon around and below vanilla's, sized for the detailed icons they outline
+		local icon_style = instance.widget_definitions.throwable.style.texture
+		local icon_x, icon_y, icon_z = unpack(icon_style.offset)
+		local grow_x = (BLITZ_ICON_DETAILED_SIZE - icon_style.size[1]) / 2
+		local grow_y = (BLITZ_ICON_DETAILED_SIZE - icon_style.size[2]) / 2
+		local passes = {}
+
+		for i = 1, #OUTLINE_OFFSETS do
+			local outline_offset = OUTLINE_OFFSETS[i]
+
+			passes[i] = {
+				value_id = "texture",
+				style_id = "outline_" .. i,
+				pass_type = "texture",
+				value = THROWABLE_DEFAULT_ICON,
+				style = {
+					horizontal_alignment = icon_style.horizontal_alignment,
+					vertical_alignment = icon_style.vertical_alignment,
+					size = { BLITZ_ICON_DETAILED_SIZE, BLITZ_ICON_DETAILED_SIZE },
+					offset = { icon_x - grow_x + outline_offset[1], icon_y - grow_y + outline_offset[2], icon_z - 1 },
+					color = BLITZ_ICON_OUTLINE_COLOR,
+				},
+			}
+		end
+
+		instance.widget_definitions.numeric_ui_blitz_icon_outline = UIWidget.create_definition(passes, "toughness_bar")
+	else
+		instance.widget_definitions.numeric_ui_blitz_icon_outline = nil
+	end
+
+	-- A Sister Novitiate's Act arc, hidden until a Sister's panel shows it. The engine turns a rotated texture counter-
+	-- clockwise around its pivot, so a segment turned by its angle on the arc points away from the arc's centre
+	if mod.setting("acts_of_faith_arc") then
+		local icon_style = instance.widget_definitions.throwable.style.texture
+		local center_x = icon_style.offset[1] + ACT_ARC_CENTER_X
+		local center_y = icon_style.offset[2] + ACT_ARC_CENTER_Y
+		local half_length = ACT_ARC_SEGMENT_LENGTH / 2
+		local half_width = ACT_ARC_SEGMENT_WIDTH / 2
+		local passes = {}
+
+		for i = 1, NUM_ACTS do
+			-- the middle of the i-th of six equal parts of the half circle, from the left
+			local angle = math.pi * (1 - (i - 0.5) / NUM_ACTS)
+			local x = center_x + ACT_ARC_RADIUS * math.cos(angle) - half_length
+			local y = center_y - ACT_ARC_RADIUS * math.sin(angle) - half_width
+
+			passes[i] = {
+				value = ACT_ARC_MATERIAL,
+				style_id = act_arc_style_ids[i],
+				pass_type = "rotated_texture",
+				style = {
+					horizontal_alignment = icon_style.horizontal_alignment,
+					vertical_alignment = icon_style.vertical_alignment,
+					size = { ACT_ARC_SEGMENT_LENGTH, ACT_ARC_SEGMENT_WIDTH },
+					offset = { x, y, icon_style.offset[3] },
+					pivot = { half_length, half_width },
+					angle = angle,
+					color = ACT_ARC_EMPTY_COLOR,
+				},
+			}
+			passes[NUM_ACTS + i] = {
+				value = ACT_ARC_MATERIAL,
+				style_id = "act_shadow_" .. i,
+				pass_type = "rotated_texture",
+				style = {
+					horizontal_alignment = icon_style.horizontal_alignment,
+					vertical_alignment = icon_style.vertical_alignment,
+					size = { ACT_ARC_SEGMENT_LENGTH, ACT_ARC_SEGMENT_WIDTH },
+					offset = { x + ACT_ARC_SHADOW_OFFSET, y + ACT_ARC_SHADOW_OFFSET, icon_style.offset[3] - 1 },
+					pivot = { half_length, half_width },
+					angle = angle,
+					color = ACT_ARC_SHADOW_COLOR,
+				},
+			}
+		end
+
+		instance.widget_definitions.numeric_ui_act_arc =
+			UIWidget.create_definition(passes, "toughness_bar", { visible = false })
+	else
+		instance.widget_definitions.numeric_ui_act_arc = nil
+	end
+
+	local pocketable_definition = instance.widget_definitions.pocketable
+	local pocketable_style = pocketable_definition and pocketable_definition.style.texture
+
+	if
+		pocketable_style
+		and mod.setting("highlight_improved_deployables")
+		and mod.setting("improved_deployables_team_panels")
+		and mod.setting("improved_deployables_annotation")
+	then
+		local icon_x, icon_y, icon_z = unpack(pocketable_style.offset)
+		local x = icon_x + POCKETABLE_UPGRADE_ICON_X
+		local y = icon_y + POCKETABLE_UPGRADE_ICON_Y
+		local passes = {}
+
+		-- every pass shows the same content.texture, the outline behind the icon
+		for i = 1, #OUTLINE_OFFSETS do
+			local outline_offset = OUTLINE_OFFSETS[i]
+
+			passes[i] = {
+				value_id = "texture",
+				style_id = "outline_" .. i,
+				pass_type = "texture",
+				style = {
+					horizontal_alignment = pocketable_style.horizontal_alignment,
+					vertical_alignment = pocketable_style.vertical_alignment,
+					size = { POCKETABLE_UPGRADE_ICON_SIZE, POCKETABLE_UPGRADE_ICON_SIZE },
+					offset = { x + outline_offset[1], y + outline_offset[2], icon_z + 1 },
+					color = POCKETABLE_UPGRADE_ICON_OUTLINE_COLOR,
+				},
+			}
+		end
+
+		passes[#passes + 1] = {
+			value_id = "texture",
+			style_id = "texture",
+			pass_type = "texture",
+			style = {
+				horizontal_alignment = pocketable_style.horizontal_alignment,
+				vertical_alignment = pocketable_style.vertical_alignment,
+				size = { POCKETABLE_UPGRADE_ICON_SIZE, POCKETABLE_UPGRADE_ICON_SIZE },
+				offset = { x, y, icon_z + 2 },
+				-- the update gives it the pocketable icon's colour
+				color = { 255, 255, 255, 255 },
+			},
+		}
+
+		-- hidden until the update shows it: a texture pass without a value draws the engine's placeholder texture
+		instance.widget_definitions.numeric_ui_pocketable_upgrade_icon =
+			UIWidget.create_definition(passes, "toughness_bar", { visible = false })
+	else
+		instance.widget_definitions.numeric_ui_pocketable_upgrade_icon = nil
 	end
 
 	if mod.setting("health_text") then
@@ -239,8 +618,45 @@ mod:hook_require(TEAM_HUD_DEF_PATH, function(instance)
 				}),
 			},
 		}, "bar")
+
+		-- Vanilla shows a teammate's golden health only by colouring the bar. Its own panel's widget is filled in for
+		-- team panels too once they support the feature: it writes text_1 and plus_sign, and rewrites the offset of
+		-- the text_1 style
+		instance.widget_definitions.golden_health_text = UIWidget.create_definition(
+			{
+				{
+					value_id = "plus_sign",
+					style_id = "plus_sign",
+					pass_type = "text",
+					value = "+",
+					style = table_merge_recursive(table_clone(health_text_style), {
+						text_color = UIHudSettings.color_tint_10,
+						offset = { GOLDEN_HEALTH_PLUS_X },
+					}),
+				},
+				{
+					value_id = "text_1",
+					style_id = "text_1",
+					pass_type = "text",
+					value = "0",
+					style = table_merge_recursive(table_clone(health_text_style), {
+						horizontal_alignment = "right",
+						text_horizontal_alignment = "center",
+						size = { GOLDEN_HEALTH_NUMBER_WIDTH, bar_size[2] },
+						text_color = UIHudSettings.color_tint_10,
+						offset = { 68 },
+					}),
+				},
+			},
+			"bar",
+			{ visible = false },
+			nil,
+			nil,
+			{ offset = { GOLDEN_HEALTH_TEXT_X, 0, 0 } }
+		)
 	else
 		instance.widget_definitions.health_text = nil
+		instance.widget_definitions.golden_health_text = nil
 	end
 
 	if mod.setting("toughness_text") then
@@ -380,7 +796,98 @@ local function ability_charge_regen_progress(ability_extension, regen_progress_f
 	return math_clamp(charge_resource / cost_per_charge, 0, 1)
 end
 
-local function update_numericui_ability_cd(self, ability_extension, ability_bar_widget, ability_text_widget)
+-- A Sister Novitiate's Faith as one bar, whatever her Acts cost: Faith is a pool every Act and several talents spend, not
+-- charges or a cooldown
+local function update_numericui_faith_bar(ability_bar_widget, faith_fraction)
+	local content = ability_bar_widget.content
+
+	if content._numericui_num_segments ~= 1 then
+		layout_numericui_ability_bar(ability_bar_widget, 1)
+	end
+
+	local segment_style = ability_bar_widget.style[ability_bar_segment_ids[1]]
+	local segment_size = segment_style.size
+	-- quantize to whole pixels so the retained bar only re-renders when it visibly changes
+	local width = math_floor(content._numericui_segment_width * faith_fraction + 0.5)
+
+	if segment_size[1] ~= width or segment_style.color ~= FAITH_BAR_COLOR then
+		segment_size[1] = width
+		segment_style.color = FAITH_BAR_COLOR
+		ability_bar_widget.dirty = true
+	end
+end
+
+-- The bar shows a Sister Novitiate's Faith as a share of her max. The number shows her whole Faith, as her own HUD's
+-- Faith gauge does, which talents can raise to 200 and a Mortis Trials boon to 300, or with faith_as_absolute off that
+-- share in percent. Either fits the cooldown number's three-digit format. Both show at every level, empty included.
+-- A teammate's Faith is nil until their unit's synced data has arrived, and their max 0 until it has synced. The server
+-- syncs Faith every frame but the max only twice a second, so Faith briefly runs past an increased max
+local function update_numericui_faith(
+	ability_extension,
+	unit_data_extension,
+	ability_bar_widget,
+	ability_text_widget,
+	show_ability_text,
+	show_ability_bar
+)
+	local faith_component = unit_data_extension and unit_data_extension:read_component(ABILITY_TYPE)
+	local max_faith = faith_component and faith_component.resource and ability_extension:max_ability_resource(ABILITY_TYPE)
+
+	if not max_faith or max_faith <= 0 then
+		hide_numericui_ability_cd(ability_bar_widget, ability_text_widget, show_ability_text, show_ability_bar)
+
+		return
+	end
+
+	local faith = ability_extension:remaining_ability_resource(ABILITY_TYPE)
+	local faith_fraction = math_clamp(faith / max_faith, 0, 1)
+
+	if show_ability_text then
+		local content = ability_text_widget.content
+		local text_style = ability_text_widget.style.text
+		local value
+
+		if mod.setting("faith_as_absolute") then
+			value = math_floor(math_clamp(faith, 0, max_faith))
+		else
+			-- from the raw values, so whole Faith divides exactly: 57 / 100 * 100 would floor to 56
+			value = math_floor(math_clamp(faith * 100 / max_faith, 0, 100))
+		end
+
+		if not ability_text_widget.visible then
+			ability_text_widget.visible = true
+			ability_text_widget.dirty = true
+		end
+
+		if text_style.text_color ~= text_style.default_color then
+			text_style.text_color = text_style.default_color
+			ability_text_widget.dirty = true
+		end
+
+		if content._numericui_last_value ~= value then
+			content._numericui_last_value = value
+			content.text = string_format("%03d", value)
+			ability_text_widget.dirty = true
+		end
+	end
+
+	if show_ability_bar then
+		if not ability_bar_widget.visible then
+			ability_bar_widget.visible = true
+			ability_bar_widget.dirty = true
+		end
+
+		update_numericui_faith_bar(ability_bar_widget, faith_fraction)
+	end
+end
+
+local function update_numericui_ability_cd(
+	self,
+	ability_extension,
+	unit_data_extension,
+	ability_bar_widget,
+	ability_text_widget
+)
 	local hide_widgets = (self._show_as_dead or self._dead or self._hogtied)
 	local show_ability_text = (mod.setting("ability_cd_text") and ability_text_widget)
 	local show_ability_bar = (mod.setting("ability_cd_bar") and ability_bar_widget)
@@ -390,8 +897,22 @@ local function update_numericui_ability_cd(self, ability_extension, ability_bar_
 		return
 	end
 
-	if hide_widgets then
+	-- a dead teammate has no unit, so no ability extension either
+	if hide_widgets or not ability_extension then
 		hide_numericui_ability_cd(ability_bar_widget, ability_text_widget, show_ability_text, show_ability_bar)
+
+		return
+	end
+
+	if self._numericui_is_sister then
+		update_numericui_faith(
+			ability_extension,
+			unit_data_extension,
+			ability_bar_widget,
+			ability_text_widget,
+			show_ability_text,
+			show_ability_bar
+		)
 
 		return
 	end
@@ -496,30 +1017,74 @@ mod:hook_safe("HudElementPlayerPanelBase", "destroy", function(self)
 	end
 end)
 
-local function update_numericui_ammo(self, unit_data_extension, ammo_text_widget, peril_icon_widget)
+local function update_numericui_peril(self, unit_data_extension, peril_icon_widget, total_max_ammo)
+	local warp_charge_component = unit_data_extension:read_component("warp_charge")
+	local warp_charge_level = warp_charge_component.current_percentage
+	local peril_style = peril_icon_widget.style
+	local show_icon = mod.setting("peril_icon")
 	local peril_color = nil
-	local warp_charge_level = nil
 
-	if peril_icon_widget and peril_icon_widget.visible then
-		local warp_charge_component = unit_data_extension:read_component("warp_charge")
-		warp_charge_level = warp_charge_component.current_percentage
-
-		if warp_charge_level > 0.98 then
-			peril_color = UIHudSettings.color_tint_ammo_high
-		elseif warp_charge_level > 0.75 then
-			peril_color = UIHudSettings.color_tint_ammo_medium
-		elseif warp_charge_level > 0.5 then
-			peril_color = UIHudSettings.color_tint_ammo_low
-		else
-			peril_color = peril_icon_widget.style.icon_text.default_text_color
-		end
-
-		if mod.setting("peril_icon") and peril_color ~= peril_icon_widget.style.icon_text.text_color then
-			peril_icon_widget.style.icon_text.text_color = peril_color
-			peril_icon_widget.dirty = true
-		end
+	if warp_charge_level > 0.98 then
+		peril_color = peril_color_critical
+	elseif warp_charge_level > 0.75 then
+		peril_color = peril_color_high
+	elseif warp_charge_level > 0.5 then
+		peril_color = peril_color_moderate
+	else
+		peril_color = peril_color_low
 	end
 
+	if show_icon and peril_color ~= peril_style.icon_text.text_color then
+		peril_style.icon_text.text_color = peril_color
+		peril_style.icon_text_stacked.text_color = peril_color
+		peril_icon_widget.dirty = true
+	end
+
+	if not mod.setting("peril_text") then
+		return
+	end
+
+	local peril_content = peril_icon_widget.content
+	local unavailable = self._show_as_dead or self._dead or self._hogtied
+	local peril_percent = not unavailable and math_round(warp_charge_level * 100) or nil
+	-- with no ammo text to show, the percent takes the ammo text's slot and the skull keeps its full size
+	local in_ammo_slot = total_max_ammo == 0 or not mod.setting("ammo_text")
+
+	-- only re-render the retained widget when the displayed percent or its place changes
+	if
+		peril_content._numericui_peril_percent ~= peril_percent
+		or peril_content._numericui_peril_in_ammo_slot ~= in_ammo_slot
+	then
+		local text = peril_percent and string_format("%1d%%", peril_percent) or ""
+
+		peril_content._numericui_peril_percent = peril_percent
+		peril_content._numericui_peril_in_ammo_slot = in_ammo_slot
+		peril_content.peril_ammo_slot_text = in_ammo_slot and text or ""
+		-- without the skull, the ammo text carries the percent after a gun's ammo count instead
+		peril_content.peril_text = (in_ammo_slot or not show_icon) and "" or text
+
+		if show_icon then
+			-- next to a gun's ammo text, the skull shrinks to stack under the percent
+			peril_content.icon_text = in_ammo_slot and PERIL_ICON or ""
+			peril_content.icon_text_stacked = in_ammo_slot and "" or PERIL_ICON
+		end
+
+		peril_icon_widget.dirty = true
+	end
+
+	-- checked on its own, as it steps on the unrounded peril and can change within one displayed percent
+	if peril_color ~= peril_style.peril_text.text_color then
+		peril_style.peril_text.text_color = peril_color
+		peril_style.peril_ammo_slot_text.text_color = peril_color
+		peril_icon_widget.dirty = true
+	end
+
+	if not in_ammo_slot and not show_icon then
+		return peril_percent, peril_color
+	end
+end
+
+local function update_numericui_ammo(self, unit_data_extension, ammo_text_widget, peril_icon_widget)
 	local weapon_slots = self._weapon_slots
 	local total_current_ammo = 0
 	local total_max_ammo = 0
@@ -538,6 +1103,18 @@ local function update_numericui_ammo(self, unit_data_extension, ammo_text_widget
 		end
 	end
 
+	-- the ammo totals also decide where the peril percent goes. It comes back when it follows the ammo count
+	local peril_percent = nil
+	local peril_color = nil
+
+	if peril_icon_widget and peril_icon_widget.visible then
+		peril_percent, peril_color = update_numericui_peril(self, unit_data_extension, peril_icon_widget, total_max_ammo)
+	end
+
+	if not ammo_text_widget then
+		return
+	end
+
 	local show_as_empty = total_max_ammo == 0 or self._show_as_dead or self._dead or self._hogtied
 
 	-- only re-render the retained widget when the displayed values change
@@ -545,40 +1122,484 @@ local function update_numericui_ammo(self, unit_data_extension, ammo_text_widget
 		total_current_ammo ~= self._numericui_ammo_current
 		or total_max_ammo ~= self._numericui_ammo_max
 		or show_as_empty ~= self._numericui_ammo_empty
+		or peril_percent ~= self._numericui_ammo_peril_percent
+		or peril_color ~= self._numericui_ammo_peril_color
 	then
 		self._numericui_ammo_current = total_current_ammo
 		self._numericui_ammo_max = total_max_ammo
 		self._numericui_ammo_empty = show_as_empty
+		self._numericui_ammo_peril_percent = peril_percent
+		self._numericui_ammo_peril_color = peril_color
 
 		if show_as_empty then
 			-- No ammo or dead
 			ammo_text_widget.content.text = ""
-		elseif total_max_ammo == 0 and (peril_icon_widget and peril_icon_widget.visible) and mod.setting("peril_text") then
-			-- Ammo text as peril percent
-			ammo_text_widget.content.text = string_format("%1d%%", math_round(warp_charge_level * 100))
-			ammo_text_widget.style.text.text_color = peril_color
 		else
 			-- Ammo
+			local text = nil
+
 			if mod.setting("ammo_as_percent") then
-				ammo_text_widget.content.text = string_format("%1d%%", (total_current_ammo / total_max_ammo) * 100)
+				text = string_format("%1d%%", (total_current_ammo / total_max_ammo) * 100)
 			else
-				ammo_text_widget.content.text = string_format("%1d/%1d", total_current_ammo, total_max_ammo)
+				text = string_format("%1d/%1d", total_current_ammo, total_max_ammo)
 			end
+
+			-- the peril percent follows in its own colour, on the same line and in the same font
+			if peril_percent then
+				text = string_format(
+					"%s {#color(%d,%d,%d)}%1d%%{#reset()}",
+					text,
+					peril_color[2],
+					peril_color[3],
+					peril_color[4],
+					peril_percent
+				)
+			end
+
+			ammo_text_widget.content.text = text
 			ammo_text_widget.style.text.text_color = self._widgets_by_name.ammo_status.style.ammo.color
 		end
 		ammo_text_widget.dirty = true
 	end
 end
 
+-- an item's material fields that ItemPackage loads as packages named after their value
+local ITEM_PACKAGE_MATERIAL_FIELDS = { "hud_icon", "icon", "icon_material", "material_resource" }
+
+local function item_loads_material(item, material)
+	for i = 1, #ITEM_PACKAGE_MATERIAL_FIELDS do
+		if item[ITEM_PACKAGE_MATERIAL_FIELDS[i]] == material then
+			return true
+		end
+	end
+
+	return false
+end
+
+-- The weapon HUD's Blitz icon, and whether it has to be held. Mostly it's an item's hud_icon, which loads with the
+-- teammate's loadout. Zealot knives, the Hive Scum flash grenade and the Skitarius force field put no item in the Blitz
+-- slot, but their ability names one, which loads the same way. When that item doesn't carry the ability's icon (force
+-- field), and for the Arbites whistle, which has no item at all, the icon can only come with the HUD's own packages,
+-- which stay loaded as long as the HUD
+local function blitz_hud_icon(extensions)
+	local visual_loadout_extension = extensions.visual_loadout
+	local item = visual_loadout_extension and visual_loadout_extension:item_from_slot(GRENADE_SLOT_NAME)
+	local item_icon = item and item.hud_icon
+
+	if item then
+		if item_icon and item_icon ~= "" then
+			return item_icon, true
+		end
+
+		return nil, false
+	end
+
+	local ability_extension = extensions.ability
+	local ability = ability_extension and ability_extension:equipped_abilities()[GRENADE_ABILITY_TYPE]
+
+	-- an item Blitz whose item hasn't synced yet only has a placeholder icon on its ability
+	if not ability or ability.inventory_item_name then
+		return nil, false
+	end
+
+	local icon = ability.hud_icon ~= "" and ability.hud_icon or nil
+	local item_reference = ability.inventory_item_reference
+	local referenced_item = item_reference
+		and MasterItems.item_exists(item_reference)
+		and MasterItems.get_item(item_reference)
+
+	if referenced_item then
+		local referenced_icon = referenced_item.hud_icon
+
+		if referenced_icon and referenced_icon ~= "" then
+			return referenced_icon, true
+		end
+
+		if icon and item_loads_material(referenced_item, icon) then
+			return icon, true
+		end
+	end
+
+	if icon and Application.can_get_resource("material", icon) then
+		return icon, false
+	end
+
+	return nil, false
+end
+
+-- Package references on the item icons the team panels show, per HUD: hud -> icon -> load id. PackageSynchronizer
+-- unloads a teammate's icons 3 seconds after they leave or a player takes over their bot, and the game crashes if the
+-- HUD's renderer still references one then. Letting go when the panel was destroyed wasn't enough, the renderer could
+-- still hold the icon. So an icon stays held until its HUD has destroyed its renderer
+local held_blitz_icons = {}
+
+local function hold_blitz_icon(hud, icon)
+	local icons = held_blitz_icons[hud]
+
+	if not icons then
+		icons = {}
+		held_blitz_icons[hud] = icons
+	end
+
+	local load_id = icons[icon]
+
+	if not load_id then
+		load_id = Managers.package:load(icon, BLITZ_ICON_PACKAGE_REFERENCE)
+		icons[icon] = load_id
+	end
+
+	return load_id
+end
+
+-- runs after the HUD destroyed its elements and its renderer, so nothing can draw the icons any more
+mod:hook_safe("UIHud", "destroy", function(self)
+	mod.release_upgrade_icon(self)
+
+	local icons = held_blitz_icons[self]
+
+	if not icons then
+		return
+	end
+
+	held_blitz_icons[self] = nil
+
+	for _, load_id in pairs(icons) do
+		Managers.package:release(load_id)
+	end
+end)
+
+-- Whether the panel's player is a Sister Novitiate, read again only when their profile changes, which gives a new table
+local function update_numericui_sister(self, player)
+	local profile = player:profile()
+
+	if profile == self._numericui_profile then
+		return
+	end
+
+	local archetype = profile and profile.archetype
+	local is_sister = archetype ~= nil and archetype.name == SISTER_ARCHETYPE_NAME
+
+	self._numericui_profile = profile
+
+	if is_sister ~= (self._numericui_is_sister or false) then
+		self._numericui_is_sister = is_sister
+		-- vanilla presents its Blitz icon again only on a change, which puts it back when the arc goes
+		self._grenade_ability_status = nil
+	end
+end
+
+-- The arc takes the place of vanilla's Blitz icon, which shows a Sister's Blitz slot Act with a generic icon, or none.
+-- Vanilla shows its icon again whenever it presents it, so it's hidden again before the panel draws, and before
+-- NumericUI's outline follows it. The arc shows where vanilla shows that icon: while the teammate is alive and not
+-- hogtied. A slot reads nil while its Act isn't known yet, as for a moment after a teammate's unit spawns, and then the
+-- arc stays hidden rather than showing a slot as empty. An Act missing from ACT_NUMBERS, as from a later game update,
+-- lights no segment
+local function update_numericui_act_arc(self, ability_extension, widget, ui_renderer)
+	local combat_ability, grenade_ability = nil, nil
+
+	if self._numericui_is_sister then
+		local icon_widget = self._widgets_by_name.throwable
+
+		if icon_widget.content.visible ~= false then
+			self:_set_widget_visible(icon_widget, false, ui_renderer)
+		end
+
+		if ability_extension and not self._dead and not self._hogtied then
+			combat_ability = ability_extension:ability_is_equipped(ABILITY_TYPE)
+			grenade_ability = ability_extension:ability_is_equipped(GRENADE_ABILITY_TYPE)
+		end
+	end
+
+	local visible = combat_ability ~= nil and grenade_ability ~= nil
+	local content = widget.content
+
+	if
+		visible
+		and (
+			content._numericui_combat_ability ~= combat_ability
+			or content._numericui_grenade_ability ~= grenade_ability
+		)
+	then
+		-- the empty slots' placeholder ability has no number
+		local combat_act = ACT_NUMBERS[combat_ability.name]
+		local grenade_act = ACT_NUMBERS[grenade_ability.name]
+		local style = widget.style
+
+		content._numericui_combat_ability = combat_ability
+		content._numericui_grenade_ability = grenade_ability
+
+		for i = 1, NUM_ACTS do
+			style[act_arc_style_ids[i]].color = i == combat_act and ACT_ARC_ABILITY_COLOR
+				or i == grenade_act and ACT_ARC_BLITZ_COLOR
+				or ACT_ARC_EMPTY_COLOR
+		end
+
+		widget.dirty = true
+	end
+
+	if content.visible ~= visible then
+		self:_set_widget_visible(widget, visible, ui_renderer)
+	end
+end
+
+-- vanilla only sets its icon here, when the Blitz's charge status, visibility or small icon changes
+mod:hook(
+	"HudElementTeamPlayerPanel",
+	"_update_grenade_ability_presentation",
+	function(func, self, status, visible, hud_icon, ui_renderer)
+		local detailed_icon = nil
+		local pending_icon, pending_load_id = nil, nil
+
+		if mod.setting("blitz_hud_icon") then
+			local extensions = self:_player_extensions(self._data.player)
+			local icon, held = nil, false
+
+			if extensions then
+				icon, held = blitz_hud_icon(extensions)
+			end
+
+			if held then
+				local load_id = hold_blitz_icon(self._parent, icon)
+
+				if Managers.package:has_loaded_id(load_id) then
+					detailed_icon = icon
+				else
+					pending_icon, pending_load_id = icon, load_id
+				end
+			else
+				detailed_icon = icon
+			end
+
+			hud_icon = detailed_icon or hud_icon
+		end
+
+		func(self, status, visible, hud_icon, ui_renderer)
+
+		self._numericui_blitz_detailed_icon = detailed_icon
+		-- vanilla only sets its icon again on a change, so the outline update puts this one in once it has loaded
+		self._numericui_blitz_pending_icon = pending_icon
+		self._numericui_blitz_pending_load_id = pending_load_id
+	end
+)
+
+-- Grows vanilla's icon to the detailed size around its centre, or puts it back. Every panel's style is its own copy
+local function resize_numericui_blitz_icon(self, icon_widget, detailed)
+	local style = icon_widget.style.texture
+	local offset = style.offset
+	local size = style.size
+	local base = self._numericui_blitz_icon_base
+
+	if not base then
+		base = { offset[1], offset[2], size[1], size[2] }
+		self._numericui_blitz_icon_base = base
+	end
+
+	local grow_x = detailed and (BLITZ_ICON_DETAILED_SIZE - base[3]) / 2 or 0
+	local grow_y = detailed and (BLITZ_ICON_DETAILED_SIZE - base[4]) / 2 or 0
+
+	offset[1] = base[1] - grow_x
+	offset[2] = base[2] - grow_y
+	size[1] = base[3] + grow_x * 2
+	size[2] = base[4] + grow_y * 2
+	icon_widget.dirty = true
+	self._numericui_blitz_icon_enlarged = detailed
+end
+
+-- Puts in a detailed icon that was still loading, sizes the icon for what it shows, and keeps the outline on it. The
+-- outline only shows while the icon shows a detailed one
+local function update_numericui_blitz_icon_outline(self, widget, ui_renderer)
+	local icon_widget = self._widgets_by_name.throwable
+	local icon_content = icon_widget.content
+	local pending_icon = self._numericui_blitz_pending_icon
+
+	if pending_icon and Managers.package:has_loaded_id(self._numericui_blitz_pending_load_id) then
+		self._numericui_blitz_pending_icon = nil
+		self._numericui_blitz_pending_load_id = nil
+		self._numericui_blitz_detailed_icon = pending_icon
+		icon_content.texture = pending_icon
+		icon_widget.dirty = true
+	end
+
+	local texture = icon_content.texture
+	local detailed = texture == self._numericui_blitz_detailed_icon
+
+	if self._numericui_blitz_icon_enlarged ~= detailed then
+		resize_numericui_blitz_icon(self, icon_widget, detailed)
+	end
+
+	local visible = detailed and icon_content.visible ~= false
+	local content = widget.content
+
+	if visible and content.texture ~= texture then
+		content.texture = texture
+		widget.dirty = true
+	end
+
+	if content.visible ~= visible then
+		self:_set_widget_visible(widget, visible, ui_renderer)
+	end
+
+	if not visible and content.texture ~= THROWABLE_DEFAULT_ICON then
+		content.texture = THROWABLE_DEFAULT_ICON
+	end
+end
+
+-- The count belongs to vanilla's Blitz icon, so it shows and hides with the icon and takes its colour. Bots and
+-- Blitzes without charges, like Smite, get no count, since vanilla doesn't track their charges either
+local function update_numericui_blitz_charges(self, player, ability_extension, widget, ui_renderer)
+	local count = nil
+
+	if
+		self._grenade_ability_visible
+		and ability_extension
+		and player:is_human_controlled()
+		and ability_extension:ability_is_equipped(GRENADE_ABILITY_TYPE)
+		and ability_extension:max_ability_charges(GRENADE_ABILITY_TYPE) > 0
+	then
+		count = ability_extension:remaining_ability_charges(GRENADE_ABILITY_TYPE)
+	end
+
+	local visible = count ~= nil
+	local content = widget.content
+
+	if content.visible ~= visible then
+		self:_set_widget_visible(widget, visible, ui_renderer)
+	end
+
+	if not visible then
+		return
+	end
+
+	local status = self._grenade_ability_status
+
+	-- only re-render the retained widget when the count or the icon's colour changes
+	if content._numericui_count ~= count or content._numericui_status ~= status then
+		content._numericui_count = count
+		content._numericui_status = status
+		content.text = string_format("%d", count)
+		-- vanilla recolours the icon's colour table in place, so the text shares it
+		widget.style.text.text_color = self._widgets_by_name.throwable.style.texture.color
+		widget.dirty = true
+	end
+end
+
+-- The peril widget's visible flag marks a Psyker. The archetype comes from the player's profile, which a bot replacing
+-- a leaving player already has while its unit hasn't spawned yet. Until the profile has synced, the widget stays
+-- hidden. Returns whether the archetype was known
+local function mark_numericui_peril_owner(self, player)
+	local peril_icon_widget = self._widgets_by_name.numeric_ui_peril_icon
+
+	if not peril_icon_widget then
+		return true
+	end
+
+	-- guarded like vanilla's name prefix: player:archetype_name() would index a profile without an archetype
+	local profile = player:profile()
+	local archetype = profile and profile.archetype
+	local archetype_name = archetype and archetype.name
+
+	peril_icon_widget.visible = archetype_name == "psyker"
+	peril_icon_widget.content.icon_text = mod.setting("peril_icon") and PERIL_ICON or ""
+
+	return archetype_name ~= nil
+end
+
+-- Marks a teammate's Ammo or Medical Crate while placing it would give its improved effect, as the weapon HUD marks
+-- your own: colours vanilla's pocketable icon and shows the upgrade icon on it, in the icon's colour. Both follow
+-- vanilla's icon, which only shows while the teammate is alive, not hogtied, and carries something in the slot.
+-- Vanilla never colours that icon after creating the panel, so its colour from before the first tint is the one to go
+-- back to
+local function update_numericui_improved_pocketable(self, extensions, upgrade_widget, t, ui_renderer)
+	local pocketable_widget = self._widgets_by_name.pocketable
+	local pocketable_style = pocketable_widget and pocketable_widget.style.texture
+
+	if not pocketable_style then
+		return
+	end
+
+	local pocketable_content = pocketable_widget.content
+	local keyword = nil
+	local improved = false
+
+	if pocketable_content.visible ~= false and pocketable_content.texture then
+		local visual_loadout_extension = extensions and extensions.visual_loadout
+		local weapon_template = visual_loadout_extension
+			and visual_loadout_extension:weapon_template_from_slot(POCKETABLE_SLOT_NAME)
+
+		keyword = mod.improved_deployable_keyword(POCKETABLE_SLOT_NAME, weapon_template)
+		improved = keyword and mod.is_deployable_improved(keyword, t) or false
+	end
+
+	if self._numericui_tint_improved_pocketable then
+		local color = pocketable_style.color
+		local base_color = self._numericui_pocketable_base_color
+		local tint = improved and mod.improved_deployable_tint(keyword)
+
+		if tint then
+			if not base_color then
+				self._numericui_pocketable_base_color = { color[1], color[2], color[3], color[4] }
+			end
+
+			-- only the RGB, like the weapon HUD
+			if set_color_channels(color, tint, 2) then
+				pocketable_widget.dirty = true
+			end
+		elseif base_color and set_color_channels(color, base_color, 2) then
+			pocketable_widget.dirty = true
+		end
+	end
+
+	if not upgrade_widget then
+		return
+	end
+
+	local upgrade_icon = nil
+
+	if improved then
+		upgrade_icon = mod.upgrade_icon(self._parent)
+	end
+
+	local visible = upgrade_icon ~= nil
+	local content = upgrade_widget.content
+
+	if visible and content.texture ~= upgrade_icon then
+		content.texture = upgrade_icon
+		upgrade_widget.dirty = true
+	end
+
+	if visible and set_color_channels(upgrade_widget.style.texture.color, pocketable_style.color, 1) then
+		upgrade_widget.dirty = true
+	end
+
+	if content.visible ~= visible then
+		self:_set_widget_visible(upgrade_widget, visible, ui_renderer)
+	end
+end
+
 local function update_numericui_player_features(func, self, dt, t, player, ui_renderer)
+	local widgets_by_name = self._widgets_by_name
+	-- only team panels have the Act arc and the ability cooldown widgets, which show a Sister's Faith in place of a
+	-- cooldown, and each of them can be turned off on its own
+	local act_arc_widget = widgets_by_name.numeric_ui_act_arc
+	local ability_bar_widget = widgets_by_name.ability_bar
+	local ability_text_widget = widgets_by_name.ability_text
+
+	if act_arc_widget or ability_bar_widget or ability_text_widget then
+		update_numericui_sister(self, player)
+	end
+
 	func(self, dt, t, player, ui_renderer)
 
-	local ammo_text_widget = self._widgets_by_name.numeric_ui_ammo_text
-	local peril_icon_widget = self._widgets_by_name.numeric_ui_peril_icon
+	if not self._numericui_peril_owner_known then
+		self._numericui_peril_owner_known = mark_numericui_peril_owner(self, player)
+	end
+
+	local ammo_text_widget = widgets_by_name.numeric_ui_ammo_text
+	local peril_icon_widget = widgets_by_name.numeric_ui_peril_icon
 	local extensions = self:_player_extensions(player)
 	local unit_data_extension = extensions and extensions.unit_data
 
-	if ammo_text_widget and unit_data_extension then
+	if (ammo_text_widget or peril_icon_widget) and unit_data_extension then
 		local elapsed = (self._numericui_ammo_t or AMMO_UPDATE_INTERVAL) + dt
 
 		if elapsed >= AMMO_UPDATE_INTERVAL then
@@ -591,41 +1612,83 @@ local function update_numericui_player_features(func, self, dt, t, player, ui_re
 
 	local ability_extension = extensions and extensions.ability
 
-	if ability_extension and (mod.setting("ability_cd_text") or mod.setting("ability_cd_bar")) then
+	-- runs without a unit too, so the cooldown widgets hide for a dead teammate
+	if mod.setting("ability_cd_text") or mod.setting("ability_cd_bar") then
 		update_numericui_ability_cd(
 			self,
 			ability_extension,
-			self._widgets_by_name.ability_bar,
-			self._widgets_by_name.ability_text
+			unit_data_extension,
+			ability_bar_widget,
+			ability_text_widget
 		)
+	end
+
+	if act_arc_widget then
+		update_numericui_act_arc(self, ability_extension, act_arc_widget, ui_renderer)
+	end
+
+	local blitz_icon_outline_widget = widgets_by_name.numeric_ui_blitz_icon_outline
+
+	if blitz_icon_outline_widget then
+		update_numericui_blitz_icon_outline(self, blitz_icon_outline_widget, ui_renderer)
+	end
+
+	local blitz_charges_widget = widgets_by_name.numeric_ui_blitz_charges
+
+	if blitz_charges_widget then
+		update_numericui_blitz_charges(self, player, ability_extension, blitz_charges_widget, ui_renderer)
+	end
+
+	local pocketable_upgrade_widget = widgets_by_name.numeric_ui_pocketable_upgrade_icon
+
+	if pocketable_upgrade_widget or self._numericui_tint_improved_pocketable then
+		update_numericui_improved_pocketable(self, extensions, pocketable_upgrade_widget, t, ui_renderer)
 	end
 end
 
 mod:hook("HudElementPersonalPlayerPanel", "_update_player_features", update_numericui_player_features)
 mod:hook("HudElementTeamPlayerPanel", "_update_player_features", update_numericui_player_features)
 
+-- vanilla hides its own toughness bars here for a dead or hogtied player. Its content.visible switch leaves
+-- widget.visible alone, which marks a Psyker on the peril widget
+mod:hook_safe("HudElementTeamPlayerPanel", "_set_dead", function(self, _is_dead, show_as_dead, ui_renderer)
+	local widgets_by_name = self._widgets_by_name
+	local visible = not show_as_dead
+
+	for i = 1, #COMBAT_WIDGET_NAMES do
+		local widget = widgets_by_name[COMBAT_WIDGET_NAMES[i]]
+
+		if widget then
+			self:_set_widget_visible(widget, visible, ui_renderer)
+		end
+	end
+
+	-- the ammo text refreshes on the frame the player comes back instead of up to an interval later
+	self._numericui_ammo_t = nil
+end)
+
 mod:hook("HudElementTeamPlayerPanel", "init", function(func, self, _parent, _draw_layer, _start_scale, data)
 	HudElementTeamPlayerPanelSettings.feature_list.health_text = mod.setting("health_text")
+	-- the golden health number comes with the health number
+	HudElementTeamPlayerPanelSettings.feature_list.golden_health_text = mod.setting("health_text")
 	HudElementTeamPlayerPanelSettings.feature_list.toughness_text = mod.setting("toughness_text")
 	HudElementTeamPlayerPanelSettings.feature_list.level = mod.setting("level")
 
 	func(self, _parent, _draw_layer, _start_scale, data)
 
-	local player_extensions = self:_player_extensions(data.player)
+	-- every panel's style is its own copy, so the shift can't add up. Bots get it too, keeping all rows aligned
+	if mod.setting("blitz_charges_text") then
+		local ammo_offset = self._widgets_by_name.ammo_status.style.ammo.offset
 
-	if player_extensions then
-		local unit_data_extension = player_extensions.unit_data
-		if unit_data_extension then
-			local archetype = unit_data_extension:archetype_name()
-			local peril_icon_widget = self._widgets_by_name.numeric_ui_peril_icon
-
-			if mod.setting("peril_icon") then
-				peril_icon_widget.content.icon_text = "" -- this boxed questionmark is the character for the peril icon
-				peril_icon_widget.visible = (archetype == "psyker")
-			elseif mod.setting("ammo_text") then
-				peril_icon_widget.content.icon_text = ""
-				peril_icon_widget.visible = (archetype == "psyker") -- I use the "visible" flag to determine if it's a psyker
-			end
-		end
+		ammo_offset[1] = ammo_offset[1] + BLITZ_CHARGES_AMMO_ICON_SHIFT
 	end
+
+	self._numericui_peril_owner_known = mark_numericui_peril_owner(self, data.player)
+
+	-- the upgrade icon has its own widget only while it's on, but the tint needs a flag. A settings change recreates
+	-- the HUD, so the panel keeps the settings it was created with
+	self._numericui_tint_improved_pocketable = mod.setting("highlight_improved_deployables")
+			and mod.setting("improved_deployables_team_panels")
+			and mod.setting("improved_deployables_recolor")
+		or false
 end)

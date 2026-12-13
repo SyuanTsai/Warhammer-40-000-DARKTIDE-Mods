@@ -70,6 +70,12 @@ local blocked_vfx = {
 	["content/fx/particles/impacts/weapons/force_sword/force_sword_stuck_looping"] = "forcesword_vfx",
 	["content/fx/particles/weapons/arc/arc_maul/arc_maul_weapon_special_01"] = "arc_maul_vfx",
 	["content/fx/particles/weapons/grenades/arc_grenade/arc_grenade_01"] = "arc_grenade_vfx",
+	["content/fx/particles/abilities/dauntless/dauntless_banner_beam"] = "sis_icon_vfx",
+	["content/fx/particles/abilities/dauntless/screenspace_dauntless_banner_holy_light"] = "sis_icon_vfx",
+	["content/fx/particles/screenspace/player_nurgle_flies_debuff"] = "nurgle_flies",
+	-- ["content/fx/particles/enemies/grudgemarks/grudge_mark_aura_rot_flies"] = "nurgle_flies",
+	["content/fx/particles/enemies/plague_ogryn/fuming_chimney_smoke"] = "blight_mark_misc",
+	["content/fx/particles/abilities/dauntless/dauntless_sanctification"] = "sis_sanctification_vfx",
 }
 local function refresh_blocked_vfx_cache()
 	_any_blocked = false

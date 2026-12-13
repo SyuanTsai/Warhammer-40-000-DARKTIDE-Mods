@@ -3,8 +3,10 @@ local Items = mod:original_require("scripts/utilities/items")
 local MasterItems = mod:original_require("scripts/backend/master_items")
 local WeaponTemplate = mod:original_require("scripts/utilities/weapon/weapon_template")
 local TalentLayoutParser = mod:original_require("scripts/ui/views/talent_builder_view/utilities/talent_layout_parser")
+local Archetypes = mod:original_require("scripts/settings/archetype/archetypes")
 
 local Loadout = {}
+local tree_icon_cache = {}
 local weapon_slots = { "slot_primary", "slot_secondary" }
 local curio_slots = { "slot_attachment_1", "slot_attachment_2", "slot_attachment_3" }
 local curio_types = {
@@ -26,7 +28,8 @@ local bot_weapon_names = {
     bot_zola_laspistol = "Laspistol",
 }
 
--- Game 1.13.0 stores profile talents as { tier = n, target_slot, node_name }; older builds store the tier.
+-- Profile talents are { tier = n, target_slot, node_name } since game 1.13.0, and selected nodes
+-- { tier = n, choice = n } since the Dauntless patch; older builds store the tier.
 local function talent_tier(value)
     if type(value) == "table" then
         value = value.tier
@@ -156,13 +159,16 @@ local function capture_profile(profile)
         snapshot.layouts[#snapshot.layouts + 1] = captured_layout
         for j = 1, #layout.nodes do
             local node = layout.nodes[j]
-            -- Some talent definitions (e.g. cryptic_chordclaw) have no icon; the tree node does.
+            -- The tree node's icon is what the game's talent view draws and what the class's
+            -- talent_builder_view package holds; a definition's own icon can be missing
+            -- (cryptic_chordclaw) or name a texture no package loads (Loadout.tree_icon).
             if node.talent and node.icon and not icon_by_talent[node.talent] then
                 icon_by_talent[node.talent] = node.icon
             end
             -- Talents also include granted base tiers; only node tiers prove tree selection.
-            local tier = selected_nodes and selected_nodes[node.widget_name]
-            if type(tier) == "number" and tier > 0 then
+            local selection = selected_nodes and selected_nodes[node.widget_name]
+            local tier = talent_tier(selection)
+            if tier and tier > 0 then
                 local definition = talent_definitions[node.talent]
                 local points = tier * (node.cost or 1)
                 if node.talent then
@@ -172,6 +178,7 @@ local function capture_profile(profile)
                     id = node.widget_name,
                     talent_id = node.talent,
                     tier = tier,
+                    choice = type(selection) == "table" and selection.choice or nil,
                     points_spent = points,
                     cost = node.cost,
                     type = node.type,
@@ -208,7 +215,7 @@ local function capture_profile(profile)
             tier = tier,
             name = definition and TalentLayoutParser.talent_title(definition, points) or id,
             description = definition and definition.description and TalentLayoutParser.talent_description(definition, points),
-            icon = definition and definition.icon or icon_by_talent[id],
+            icon = icon_by_talent[id] or definition and definition.icon,
         }
         local ability = definition and definition.player_ability
         local category = ability and (ability.ability_type == "grenade_ability" and "blitz"
@@ -235,6 +242,51 @@ function Loadout.capture(profile)
     end
 
     return snapshot
+end
+
+-- A talent's icon in its class's current talent tree, or nil when no node of the tree has it. A
+-- definition's or saved icon is drawn only after a texture check (Loadout.talent_icon): it can
+-- name a texture the class's talent_builder_view package does not hold (ogryn_melee_damage_coherency_improved names
+-- ogryn_2/ogryn_2_aura on Darktide 1.14.0, while its node shows ogryn_aura_intimidating_presence),
+-- and Material.set_texture raises on such a texture inside the view's draw.
+function Loadout.tree_icon(archetype_id, talent_id)
+    local icons = archetype_id and tree_icon_cache[archetype_id]
+    if archetype_id and not icons then
+        icons = {}
+        local archetype = Archetypes[archetype_id]
+        local layouts = archetype and TalentLayoutParser.archetype_layouts(archetype) or {}
+        for i = 1, #layouts do
+            for _, node in ipairs(layouts[i].nodes or {}) do
+                if node.talent and node.icon and not icons[node.talent] then
+                    icons[node.talent] = node.icon
+                end
+            end
+        end
+        tree_icon_cache[archetype_id] = icons
+    end
+
+    return icons and talent_id and icons[talent_id] or nil
+end
+
+-- The icon a signature card draws: the tree's, else (a talent no node has, like a class's granted
+-- base aura, dauntless_aura_base_02) the talent definition's or the saved one, when the texture is
+-- available (Application.can_get_resource is false for ogryn_2/ogryn_2_aura on 1.14.0, true for
+-- the icons the tree draws; checked in game 2026-12-08).
+function Loadout.talent_icon(archetype_id, talent_id, saved_icon)
+    local icon = Loadout.tree_icon(archetype_id, talent_id)
+    if icon then
+        return icon
+    end
+
+    local archetype = archetype_id and Archetypes[archetype_id]
+    local definition = archetype and archetype.talents and talent_id and archetype.talents[talent_id]
+    for _, candidate in ipairs({ definition and definition.icon or false, saved_icon or false }) do
+        if candidate and Application.can_get_resource("texture", candidate) then
+            return candidate
+        end
+    end
+
+    return nil
 end
 
 return Loadout

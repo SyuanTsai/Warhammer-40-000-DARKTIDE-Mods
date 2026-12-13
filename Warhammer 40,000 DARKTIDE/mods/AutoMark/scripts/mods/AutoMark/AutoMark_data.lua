@@ -83,9 +83,10 @@ boss_widget.sub_widgets = boss_priority_dropdown
 other_widget.sub_widgets = other_priority_dropdown
 
 local class_options = {
-    { text = "adamant_companion",    value = "adamant_companion" },
     { text = "veteran_focus_target", value = "veteran_focus_target" },
+    { text = "adamant_companion",    value = "adamant_companion" },
     { text = "cryptic_servo_skull",  value = "cryptic_servo_skull" },
+    { text = "dauntless_taunt",      value = "dauntless_taunt" },
 }
 
 for class_name, _ in pairs(Archetypes) do
@@ -169,6 +170,54 @@ local widgets = {
                 type          = "checkbox",
                 default_value = false
             },
+        }
+    },
+    {
+        setting_id  = "veteran_settings",
+        type        = "group",
+        sub_widgets = {
+            {
+                setting_id    = "focus_target_ignore_unaggroed",
+                type          = "checkbox",
+                title         = "ignore_unaggroed",
+                default_value = false,
+            },
+            {
+                setting_id    = "focus_target_overwrite",
+                type          = "checkbox",
+                default_value = false,
+                sub_widgets   = {
+                    {
+                        setting_id    = "focus_target_overwrite_delta",
+                        type          = "numeric",
+                        default_value = 5,
+                        range         = { 1, 10 },
+                        unit_text     = "stack",
+                    },
+                }
+            },
+            {
+                setting_id    = "focus_target_switch",
+                type          = "checkbox",
+                default_value = false,
+                sub_widgets   = {
+                    {
+                        setting_id    = "focus_target_switch_override_manual",
+                        type          = "checkbox",
+                        default_value = false,
+                    },
+                    {
+                        setting_id    = "focus_target_switch_melee",
+                        type          = "checkbox",
+                        default_value = false,
+                    },
+                    {
+                        setting_id    = "focus_target_switch_range",
+                        type          = "checkbox",
+                        default_value = false,
+                    },
+                }
+            }
         }
     },
     {
@@ -649,54 +698,6 @@ local widgets = {
                     },
                 }
             },
-        }
-    },
-    {
-        setting_id  = "veteran_settings",
-        type        = "group",
-        sub_widgets = {
-            {
-                setting_id    = "focus_target_ignore_unaggroed",
-                type          = "checkbox",
-                title         = "ignore_unaggroed",
-                default_value = false,
-            },
-            {
-                setting_id    = "focus_target_overwrite",
-                type          = "checkbox",
-                default_value = false,
-                sub_widgets   = {
-                    {
-                        setting_id    = "focus_target_overwrite_delta",
-                        type          = "numeric",
-                        default_value = 5,
-                        range         = { 1, 10 },
-                        unit_text     = "stack",
-                    },
-                }
-            },
-            {
-                setting_id    = "focus_target_switch",
-                type          = "checkbox",
-                default_value = false,
-                sub_widgets   = {
-                    {
-                        setting_id    = "focus_target_switch_override_manual",
-                        type          = "checkbox",
-                        default_value = false,
-                    },
-                    {
-                        setting_id    = "focus_target_switch_melee",
-                        type          = "checkbox",
-                        default_value = false,
-                    },
-                    {
-                        setting_id    = "focus_target_switch_range",
-                        type          = "checkbox",
-                        default_value = false,
-                    },
-                }
-            }
         }
     },
     {

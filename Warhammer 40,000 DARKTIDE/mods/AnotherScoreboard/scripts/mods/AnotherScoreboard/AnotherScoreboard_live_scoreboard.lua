@@ -114,19 +114,21 @@ end
 
 local HudElementLiveScoreboard = class("HudElementLiveScoreboard", "HudElementBase")
 
--- UIHud calls begin_update, end_update and draw only when they are set (ui_hud.lua:387-397,433).
--- update draws nothing, so it needs no render pass, and the retained passes stay on screen until
--- drawn again or destroyed: update puts draw_once on the element for a frame with something to draw.
+-- UIHud calls begin_update and end_update only when they are set (ui_hud.lua:387-397); update draws
+-- nothing, so it needs no render pass.
 HudElementLiveScoreboard.begin_update = false
 HudElementLiveScoreboard.end_update = false
-HudElementLiveScoreboard.draw = false
 
 -- While shown, values and layout are refreshed at most this often (seconds).
 HudElementLiveScoreboard.UPDATE_INTERVAL = 0.1
 
-local function draw_once(self, ...)
-    self.draw = nil
-    HudElementLiveScoreboard.super.draw(self, ...)
+-- The retained passes stay on screen until drawn again or destroyed, so draw returns at once unless
+-- update asked for a draw. It stays a real method: other mods hook an element's draw by name.
+function HudElementLiveScoreboard:draw(...)
+    if self._as_draw_pending then
+        self._as_draw_pending = nil
+        HudElementLiveScoreboard.super.draw(self, ...)
+    end
 end
 
 local function format_value(value, format)
@@ -336,7 +338,7 @@ local function hide(self, widget, ui_renderer)
         destroy_widgets(self, ui_renderer)
     end
 
-    self.draw = nil
+    self._as_draw_pending = nil
     for i = 1, 5 do
         self._widgets[i].visible = false
     end
@@ -512,7 +514,7 @@ function HudElementLiveScoreboard:update(dt, t, ui_renderer, render_settings, in
 
     for i = 1, 5 do
         if widgets[i].dirty then
-            self.draw = draw_once
+            self._as_draw_pending = true
             break
         end
     end
@@ -524,7 +526,7 @@ function HudElementLiveScoreboard:set_visible(visible, ui_renderer, use_retained
         self:set_dirty()
         self._as_wait = 0
     else
-        self.draw = nil
+        self._as_draw_pending = nil
         destroy_widgets(self, ui_renderer)
     end
 end

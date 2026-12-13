@@ -36,7 +36,7 @@ The sessions screen. Shows an overview of your recorded sessions.
 1. Reports tab. Press to transition to the report screen.
 2. Sessions list. Select a session to load it (will automatically transition you to the reports screen)
 3. Exit Power DI. Press to close the ui.
-4. Delete session (not shown in image). To delete the currently selected session press and hold the key assigned to "discard item".
+4. Delete session (not shown in image). Hover over a session card and hold the key assigned to "discard item" for one second. Moving the pointer off the card cancels the hold.
 
 # Edit screen
 ![Edit screen](https://i.imgur.com/BzzdjD3.png "Edit screen")
@@ -120,8 +120,14 @@ Mod settings screen
 * Toggle force report generation. When enabled will force Power DI to always generate the report, bypassing the cache.
 * Clear user reports templates. Create a keybinding used to delete all user reports.
 * Development testing. Keybinding used during development, shouldn't be used.
-* Auto save. Enable to periodical saving of the recorded data during a mission. Can have a performance impact.
+* Auto save. Saves new mission events in small chunks over several updates. A checkpoint becomes recoverable only after all of its chunks are saved; an interrupted write leaves the previous checkpoint available. Completed missions still use the standard archive.
+  Checkpoint files are reused after the completed archive and its index update succeed, or when you delete an unfinished session. If the pool is full, Power DI keeps existing recovery data instead of overwriting it. Older checkpoint files are not deleted.
+  When you move on to a different mission, Power DI can save an abandoned checkpoint as a regular, still-unfinished archive and free its bank. It does this during mission initialization or on a results/menu screen, deferring work if gameplay starts first. Rejoining the same mission leaves its checkpoint in place.
+  On startup, Power DI restores missing Sessions entries for committed checkpoints left by older versions and frees unindexed banks that have no committed checkpoint. It does not reuse an unreadable bank.
 * Auto save interval. Interval between auto saves, in seconds.
+* Save timing. Off by default. When enabled, search the Darktide console log for `Save timing`. Compare snapshot cloning, index preparation, and native start/poll/close costs (milliseconds). `token_wait` is elapsed time, not time spent blocking the game; `update_dt_peak` is the longest update interval observed while polling.
+  For chunked autosaves, compare `prepare` (assembling a chunk) with `native_start` (submitting it to Stingray).
+  `payload_entries` counts all table entries in the submitted snapshot. `payload_scalar_bytes` estimates its scalar data size (string bytes, 8 bytes per number, 1 per boolean, including keys); it is not the encoded file size. `size_scan` is the diagnostic counting pass, timed separately after the save completes.
 * Maximum cycles. Maximum number of loops the calculations will be allowed to do per frame. Higher numbers could impact fps.
 * Debug mode. Enable to print additional info to the console.
 * Date format. Select the date format used when displaying dates.
@@ -129,3 +135,5 @@ Mod settings screen
 # API
 For information regarding the API please check the wiki:<br />
 [Power DI Wiki](https://github.com/OvenProofMars/Power_DI/wiki/2.-API).
+
+Dataset transforms must call `data:complete_dataset()` when their work succeeds. Return the full promise chain so Power DI can report async errors, or handle rejections in any async work you don't return. Returning from the transform alone does not complete it.

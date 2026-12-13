@@ -10,7 +10,7 @@
 --     hidden when you're already in cover or close to a pillar,
 --   * shows a "PUSH IN x.x" countdown.
 --
--- Where the information comes from (all client-side, Darktide 1.13.1):
+-- Where the information comes from (all client-side, Darktide 1.13.3):
 --   * Pillar units: SpillwayBossTooth component (init/destroy). is_raised() is
 --     true as soon as the server picks the pillar, ~1.5 s before it rises.
 --   * Reshuffles: after each push the server re-sends the raised state of every

@@ -153,6 +153,8 @@ class SkillTests(unittest.TestCase):
             return pull
 
         github.write_pr.side_effect = write_pr
+        # Live PR reads used by the removed-route review guard return the last written body.
+        github.pull_review_state.side_effect = lambda number: (published[-1]["body"], frozenset())
         transport = self.FakeTransport([self.respond, self.respond])
         bases = []
         translate = Localization.translate

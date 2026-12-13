@@ -58,7 +58,7 @@ locr = {
 		en = generate_notable_talents_description("Notable talents"),
 		["zh-cn"] = generate_notable_talents_description("特别天赋"),
 		["zh-tw"] = generate_notable_talents_description("特殊天賦"),
-		},
+	},
 	lobby_exhibition = {
 		en = "In lobby",
 		["zh-cn"] = "准备大厅",
@@ -221,7 +221,7 @@ locr = {
 	},
 	user_weapon_name_lenghth = {
 		en = "Name lenghth thresh",
-		["zh-cn"] = "武器名称长度限制",
+		["zh-cn"] = "名称长度限制",
 		["zh-tw"] = "名稱長度閾值",
 	},
 	user_weapon_name_lenghth_tip = {
@@ -709,19 +709,31 @@ for i = 1,4 do
 	}
 end
 local common = {
-	in_game_group = {"In Game","游戏中"},
-	in_hub_group = {"In Mourningstar","哀星号"},
-	setting_display_feats = {"Talents","天赋"},
-	tooltip_expandcollapseswitch = {"Expand / Collapse options","展开 / 折叠 设置"},
-	custom_char_Ability = {"Ability","技能"},
-	custom_char_Blitz = {"Blitz","闪击"},
-	custom_char_Aura = {"Aura","光环"},
-	custom_char_Keystone = {"Keystone","基石"},
-	custom_char_Keystone_dog = {"Dog","狗"},
-	setting_reset = {"Reset","重置"},
-	id_reset_abb = {"Reset abbreviations","重置指代字符"},
-	display_feat_order = {"Display feats order","显示天赋顺序"},
-	tooltip_display_feat_order = {"Auto-hide when feat slot settings are set to default","天赋槽位均为默认设定时自动隐藏"},
+	in_game_group = {"In Game","游戏中","遊戲中"},
+	in_hub_group = {"In Mourningstar","哀星号","哀星號"},
+	setting_display_feats = {"Talents","天赋","天賦"},
+	tooltip_expandcollapseswitch = {"Expand / Collapse options","展开 / 折叠 设置","展開／收合選項"},
+	custom_char_Ability = {"Ability","技能","戰鬥技能"},
+	custom_char_Blitz = {"Blitz","闪击","閃擊"},
+	custom_char_Aura = {"Aura","光环","光環"},
+	custom_char_Keystone = {"Keystone","基石","鑰石"},
+	custom_char_Keystone_dog = {"Dog","狗","電子獒犬"},
+	custom_char_sphere_shield = {"Dome Shield abbr","圆盾专属字符","穹頂縮寫"},
+	setting_reset = {"Reset","重置","重設"},
+	id_reset_abb = {"Reset abbreviations","重置指代字符","重設縮寫"},
+	display_feat_order = {"Display feats order","显示天赋顺序","顯示天賦順序"},
+	tooltip_display_feat_order = {"Auto-hide when feat slot settings are set to default","天赋槽位均为默认设定时自动隐藏","天賦欄位皆為預設設定時自動隱藏"},
+	toggle_force_intel_active = {"Force intel display","强制显示信息","強制顯示資訊"},
+	toggle_force_intel_active_tooltip = {"Press to show/hide","按键切换显示/隐藏","按下以顯示／隱藏"},
+	setting_intel_mask_group = {"Mask","遮罩","遮罩"},
+	user_weapon_name_gap = {"Line spacing","行距","行距"},
+	setting_intel_mask_width = {"Width","宽度","寬度"},
+	setting_intel_mask_height = {"Height","高度","高度"},
+	setting_alpha = {"Alpha","不透明度","不透明度"},
+	setting_intel_mask_team_multiplier = {"Team panel scale","队友面板缩放","隊友面板縮放"},
+	left_panel_hide_buffs = {"Hide buffs","隐藏Buff","隱藏增益"},
+	left_panel_hide_buffs_tip = {"Hide left panel buffs","隐藏左侧Buff","隱藏左側面板增益"},
+	
 }
 local def_abb = {
 	--veteran
@@ -761,6 +773,7 @@ local def_abb = {
 	psyker_shout_vent_warp_charge = {"VS","尖啸","推",},
 	psyker_combat_ability_force_field = {"TS","护盾","盾",},
 	psyker_combat_ability_stance = {"SG","占卜","凝",},
+	psyker_sphere_shield = {"Sph","圆盾","穹"},
 	
 	psyker_brain_burst_improved = {"B","脑爆","腦",},
 	psyker_grenade_chain_lightning = {"S","电手","電",},
@@ -850,29 +863,29 @@ local highlights = {
 }
 
 local groupfinder = {
-	groupfinder_request = {"Group finder", "组队查找"},
-	setting_name_font_size = {"Name font size","名称字体大小"},
-	groupfinder_request_toggle = {"Toggle", "开关"},
-	groupfinder_request_talent = {"Talent", "天赋"},
-	groupfinder_request_weapon = {"Weapon", "武器"},
-	setting_weapon_font_size = {"Weapon font size","武器字体大小"},
-	setting_weapon_spacing = {"Weapon spacing", "武器行距"},
-	setting_pt_font_size = {"P&B font size","专长祝福字体大小"},
-	setting_blessing_gap = {"X:Blessing", "祝福距离"},
-	setting_perk_gap = {"X:Perk", "专长距离"},
-	groupfinder_perk_rule = {"Display perk by", "专长显示方式"},
-	groupfinder_trait_rule = {"Display blessing by", "祝福显示方式"},
-	setting_line_spacing = {"Line spacing", "行距"},
+	groupfinder_request = {"Group finder", "组队查找", "組隊搜尋"},
+	setting_name_font_size = {"Name font size","名称字体大小","名稱字體大小"},
+	groupfinder_request_toggle = {"Toggle", "开关", "開關"},
+	groupfinder_request_talent = {"Talent", "天赋", "天賦"},
+	groupfinder_request_weapon = {"Weapon", "武器", "武器"},
+	setting_weapon_font_size = {"Weapon font size","武器字体大小","武器字體大小"},
+	setting_weapon_spacing = {"Weapon spacing", "武器行距", "武器間距"},
+	setting_pt_font_size = {"P&B font size","专长祝福字体大小","專長與祝福字體大小"},
+	setting_blessing_gap = {"X:Blessing", "祝福距离", "X:祝福"},
+	setting_perk_gap = {"X:Perk", "专长距离", "X:專長"},
+	groupfinder_perk_rule = {"Display perk by", "专长显示方式", "專長顯示模式"},
+	groupfinder_trait_rule = {"Display blessing by", "祝福显示方式", "祝福顯示模式"},
+	setting_line_spacing = {"Line spacing", "行距", "行距"},
 }
 local FI = {
-	FI_crate_toggle = {"FI crate","临场发挥箱"},
-	FI_color = {"Crate color","箱子图标颜色"},
+	FI_crate_toggle = {"FI crate","临场发挥箱","臨場發揮箱"},
+	FI_color = {"Crate color","箱子图标颜色","箱子圖示顏色"},
 }
 generate_translation(def_abb,"def_","",{"en","zh-cn","zh-tw"})
 generate_translation(highlights,"highlight_","",{"en","zh-cn","zh-tw"})
-generate_translation(groupfinder,"","",default_lid_order)
-generate_translation(common,nil,nil,default_lid_order)
-generate_translation(FI,nil,nil,default_lid_order)
+generate_translation(groupfinder,"","",{"en","zh-cn","zh-tw"})
+generate_translation(common,nil,nil,{"en","zh-cn","zh-tw"})
+generate_translation(FI,nil,nil,{"en","zh-cn","zh-tw"})
 for _,class in pairs(datalookup.class_index) do
 	locr["game_class_name_"..class] = locr["game_class_name_"..class] or {}
 	locr["game_class_name_"..class][lid] = Localize("loc_class_"..class.."_name")
@@ -886,7 +899,7 @@ if lid and type(lid) == "string" then
 		my_lid = mod:io_dofile(my_lid)
 		if my_lid.common then
 			local myl_nt = my_lid.common.player_notable_talents or my_lid.common.setting_player_notable_talents
-			if my_nt then
+			if myl_nt then
 				my_lid.common.mod_description = generate_notable_talents_description(myl_nt)
 			end
 			generate_translation(my_lid.common,nil,nil,lid)			

@@ -173,6 +173,14 @@ return {
             numeric("end_scoreboard_vertical_offset", 180, -300, 300),
             numeric("end_scoreboard_horizontal_offset", 0, -300, 300),
         }),
+        group("scoreboard_features_header", {
+            checkbox("enable_squad_loadouts", true),
+            checkbox("enable_talent_tree", true),
+            checkbox("enable_copy_build", true),
+            checkbox("enable_social_icons", true),
+            checkbox("enable_share_mode", true),
+            checkbox("enable_copy_picture", true),
+        }),
         group("live_scoreboard_header", {
             checkbox("show_live_scoreboard", true),
             dropdown("live_scoreboard_archetype", "veteran", archetype_options()),

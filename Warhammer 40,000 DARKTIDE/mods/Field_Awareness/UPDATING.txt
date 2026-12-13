@@ -1,19 +1,12 @@
-FIELD AWARENESS 1.7.0 - INSTALL / UPDATE
-Creator: joERodman. Accepted for upload on October 23, 2026.
+Field Awareness 1.8.1 — INSTALL / UPDATE
+Creator: joERodman
 
+Requires Darktide Mod Loader (DML) and Darktide Mod Framework (DMF).
 1. Close Darktide and back up your current mod folder and saved preferences.
-2. Extract this ZIP. Copy its mods/Field_Awareness folder into your game's mods
-   folder and choose Copy and Replace. You can also extract into the game
-   root so the lowercase mods folder merges with the existing folder.
-3. Keep Field_Awareness enabled exactly once in your existing mod_load_order.txt.
-   Preserve entries for your other mods. DML and DMF are required.
+2. Extract this archive into the Darktide game root so its lowercase mods folder merges with the existing mods folder. Alternatively, copy the inner Field_Awareness folder into the game's mods folder. Choose Copy and Replace when prompted.
+3. Keep Field_Awareness enabled exactly once in mod_load_order.txt. Preserve your other mod entries.
+4. Keep your saved preferences; this download does not include a personal user_settings.config. We are attempting to preserve your settings for future updates. Defaults apply to new or reset settings.
 
-When switching from a versioned testing folder, retire that older folder
-outside the game's mods folder and replace its load-order entry with
-Field_Awareness. Do not load both copies. The public folder and manifest use
-the stable Field_Awareness name for subsequent Copy and Replace updates.
-
-We're attempting to preserve your settings for future updates. DMF stores
-preferences separately, and retaining your choices is the intended workflow;
-this is not a guarantee for every future release. Keep a backup before updating.
-This archive contains no personal saved settings or private load order.
+Do not nest this archive's mods folder inside the game's existing mods folder.
+Do not install a second versioned copy of the same mod beside the stable folder.
+Each of joERodman's mods is independently usable; the other two are optional.

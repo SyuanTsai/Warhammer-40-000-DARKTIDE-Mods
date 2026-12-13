@@ -26,6 +26,8 @@ local TITLE_Y = 14
 local TITLE_H = 34
 local TITLE_FONT = 26
 local ROWS_Y = 55
+local MARKS_H = 24
+local MARKS_FONT = 16
 local ROW_H = 36
 local ROW_FONT = 21
 local PLAYER_ICON_W = 24
@@ -94,13 +96,15 @@ local function _popup_width(settings)
     return POPUP_W_NAMES
 end
 
-local function _apply_popup_layout(self, scale, settings, player_count)
+-- has_marks: the boss carried Grudge Marks; their line sits between the title and the rows.
+local function _apply_popup_layout(self, scale, settings, player_count, has_marks)
     local widget = self._widget
     scale = math_max(scale, 0.1)
     player_count = math_max(math.min(player_count, MAX_PLAYERS), 1)
 
     local popup_w = _popup_width(settings)
-    local rows_bottom = ROWS_Y + player_count * ROW_H
+    local rows_y = ROWS_Y + (has_marks and MARKS_H or 0)
+    local rows_bottom = rows_y + player_count * ROW_H
     local footer_y = rows_bottom + FOOTER_GAP
     local popup_h = settings.show_boss_popup_total_damage and footer_y + FOOTER_H or rows_bottom
     local popup_size = self._ui_scenegraph.popup.size
@@ -112,6 +116,11 @@ local function _apply_popup_layout(self, scale, settings, player_count)
     local style = widget.style
     _set_rect_style(style.background, 0, 0, popup_w, popup_h, scale, BASE_Z)
     _set_text_style(style.title, PADDING_X, TITLE_Y, popup_w - PADDING_X * 2, TITLE_H, TITLE_FONT, scale)
+    if has_marks then
+        _set_text_style(style.marks, PADDING_X, TITLE_Y + TITLE_H, popup_w - PADDING_X * 2, MARKS_H, MARKS_FONT, scale)
+    else
+        _hide_style(style.marks)
+    end
 
     local right_x = popup_w - PADDING_X
     local percent_x = right_x
@@ -129,7 +138,7 @@ local function _apply_popup_layout(self, scale, settings, player_count)
     end
 
     for i = 1, MAX_PLAYERS do
-        local row_y = ROWS_Y + (i - 1) * ROW_H
+        local row_y = rows_y + (i - 1) * ROW_H
         local player_icon_style = style["player_icon_" .. i]
         local player_style = style["player_" .. i]
         local damage_style = style["damage_" .. i]
@@ -218,6 +227,7 @@ end
 
 local function _set_popup_content(widget, data, settings)
     widget.content.title = data.display_name or data.breed_name or "Boss"
+    widget.content.marks = data.marks and table.concat(mod.boss_marks_names(data.marks), ", ") or ""
 
     -- Rows past the players are blanked.
     local players = data.players or {}
@@ -309,6 +319,7 @@ local function _apply_theme(self, theme_id)
     style.footer_bg.color = _color_copy(C.footer_bg)
     style.footer_border.color = _color_copy(C.accent)
     style.title.text_color = C.title
+    style.marks.text_color = C.header
     style.total_label.text_color = C.header
     style.total_value.text_color = C.text
 
@@ -334,6 +345,8 @@ HudElementBossPopup.init = function(self, parent, draw_layer, start_scale, defin
         _rect_pass("footer_border", 0, POPUP_H - FOOTER_H, BASE_Z + 2, POPUP_W_BOTH, 2, C.accent),
         _text_pass("title", "", PADDING_X, TITLE_Y, POPUP_W_BOTH - PADDING_X * 2,
             TITLE_H, TITLE_FONT, C.title, "left"),
+        _text_pass("marks", "", PADDING_X, TITLE_Y + TITLE_H, POPUP_W_BOTH - PADDING_X * 2,
+            MARKS_H, MARKS_FONT, C.header, "left", "proxima_nova_bold"),
         _text_pass("total_label", "", PADDING_X, POPUP_H - FOOTER_H, 160, FOOTER_H,
             15, C.header, "left"),
         _text_pass("total_value", "", 180, POPUP_H - FOOTER_H, 320, FOOTER_H,
@@ -366,7 +379,7 @@ HudElementBossPopup.show = function(self, data, x_offset, y_offset, scale)
     local player_count = data and data.players and #data.players or 0
 
     _apply_theme(self, settings.scoreboard_theme)
-    _apply_popup_layout(self, scale, settings, player_count)
+    _apply_popup_layout(self, scale, settings, player_count, data and data.marks ~= nil)
 
     self._widget.offset[1] = x_offset or 0
     self._widget.offset[2] = -(y_offset or 0)

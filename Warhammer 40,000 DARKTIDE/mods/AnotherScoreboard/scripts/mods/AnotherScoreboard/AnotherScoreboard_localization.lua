@@ -202,20 +202,167 @@ local localization = {
         ["zh-cn"] = "[U] 配装  |  [点击社交图标] 社交",
         ["zh-tw"] = "[U] 裝備  |  [點擊社交圖示] 社交",
     },
+    loadout_hint_social = {
+        en = "[Click social icon] Social",
+        ["zh-cn"] = "[点击社交图标] 社交",
+        ["zh-tw"] = "[點擊社交圖示] 社交選單",
+    },
+    loadout_hint_equipment_start = {
+        en = "[U / Esc] Back  |  [1-4 / Wheel / Click player] Player",
+        ["zh-cn"] = "[U / Esc] 返回  |  [1-4 / 滚轮 / 点击玩家] 玩家",
+        ["zh-tw"] = "[U / Esc] 返回  |  [1-4 / 滾輪 / 點擊玩家] 切換玩家",
+    },
+    loadout_hint_equipment_end = {
+        en = "[Hover weapon / curio / talent] Details",
+        ["zh-cn"] = "[悬停武器/珍品/天赋] 详情",
+        ["zh-tw"] = "[滑鼠移到武器 / 珍品 / 天賦上] 詳細資料",
+    },
+    loadout_hint_tree_start = {
+        en = "[U / Esc] Back  |  [1-4 / Click player] Player",
+        ["zh-cn"] = "[U / Esc] 返回  |  [1-4 / 点击玩家] 玩家",
+        ["zh-tw"] = "[U / Esc] 返回  |  [1-4 / 點擊玩家] 切換玩家",
+    },
+    loadout_hint_tree_end = {
+        en = "[Wheel] Zoom  |  [Left drag] Pan  |  [Hover talent] Details",
+        ["zh-cn"] = "[滚轮] 缩放  |  [左键拖动] 平移  |  [悬停天赋] 详情",
+        ["zh-tw"] = "[滾輪] 縮放  |  [左鍵拖曳] 移動畫面  |  [滑鼠移到天賦上] 詳細資料",
+    },
+    loadout_hint_to_tree = {
+        en = "[T] Tree",
+        ["zh-cn"] = "[T] 天赋树",
+        ["zh-tw"] = "[T] 天賦樹",
+    },
+    loadout_hint_to_weapons = {
+        en = "[T] Weapons",
+        ["zh-cn"] = "[T] 武器",
+        ["zh-tw"] = "[T] 武器",
+    },
+    loadout_hint_copy_build = {
+        en = "[C] Copy build",
+        ["zh-cn"] = "[C] 复制配装",
+        ["zh-tw"] = "[C] 複製配置",
+    },
+    scoreboard_features_header = {
+        en = "Scoreboard Extras",
+        ["zh-cn"] = "记分板附加功能",
+        ["zh-tw"] = "記分板附加功能",
+    },
+    scoreboard_features_header_tooltip = {
+        en = "Turn the extra functions of the end-of-mission and history scoreboards on or off. A function that is off does nothing: its key is ignored, its hint is gone and it does no work in the background. The detail rows on E, R, T and Y always work.",
+        ["zh-tw"] = "開關任務結算及歷史記分板的附加功能。關閉後，對應快捷鍵會停用、提示會隱藏，功能也會停止在背景執行。E、R、T、Y 的詳細資料列仍可使用。",
+    },
+    enable_squad_loadouts = {
+        en = "Squad Loadouts (U)",
+        ["zh-cn"] = "小队配装 (U)",
+        ["zh-tw"] = "小隊配置（U）",
+    },
+    enable_squad_loadouts_tooltip = {
+        en = "Inspect each player's weapons, curios and talents with U. When off, U does nothing, loadouts are not recorded and their icons are not loaded, so missions played meanwhile have no loadouts in the history. The talent tree and Copy build are part of Squad Loadouts and are off with it.",
+        ["zh-tw"] = "按 U 查看每位玩家的武器、珍品與天賦。關閉後，U 鍵在此無效，也不會記錄配置或載入配置圖示。關閉期間遊玩的任務不會在歷史紀錄顯示配置。小隊配置內的天賦樹與複製配置也會一併停用。",
+    },
+    enable_talent_tree = {
+        en = "Talent Tree (T)",
+        ["zh-cn"] = "天赋树 (T)",
+        ["zh-tw"] = "天賦樹（T）",
+    },
+    enable_talent_tree_tooltip = {
+        en = "The talent tree page in Squad Loadouts, opened with T or its tab. When off, the page, the tab and the key are gone. T still shows boss details on the scoreboard itself.",
+        ["zh-tw"] = "在小隊配置按 T 或點選分頁可開啟天賦樹。關閉後，天賦樹頁面、分頁與快捷鍵都會停用。在記分板仍可按 T 查看首領詳細資料。",
+    },
+    enable_copy_build = {
+        en = "Copy Build (C)",
+        ["zh-cn"] = "复制配装 (C)",
+        ["zh-tw"] = "複製配置（C）",
+    },
+    enable_copy_build_tooltip = {
+        en = "Copy the shown player's build to your own character with C in Squad Loadouts. When off, C does nothing there.",
+        ["zh-tw"] = "在小隊配置按 C，可將目前查看的玩家配置複製到自己的角色。關閉後，C 鍵在此無效。",
+    },
+    enable_social_icons = {
+        en = "Social Icons",
+        ["zh-cn"] = "社交图标",
+        ["zh-tw"] = "社交圖示",
+    },
+    enable_social_icons_tooltip = {
+        en = "The icon beside each player's name in a history scoreboard that opens the game's social menu for that player. When off, the icons are not drawn and nothing can be clicked.",
+        ["zh-tw"] = "在歷史記分板點擊玩家名稱旁的圖示，可開啟該玩家的遊戲社交選單。關閉後，圖示會隱藏，也無法點擊。",
+    },
+    enable_share_mode = {
+        en = "Hide Names (N)",
+        ["zh-cn"] = "隐藏名字 (N)",
+        ["zh-tw"] = "隱藏名稱（N）",
+    },
+    enable_share_mode_tooltip = {
+        en = "Hide the other players' names with N on end-of-mission and history scoreboards. When off, N does nothing.",
+        ["zh-tw"] = "在任務結算或歷史記分板按 N，可隱藏其他玩家的名稱。關閉後，N 鍵在此無效。",
+    },
+    enable_copy_picture = {
+        en = "Copy Picture (C)",
+        ["zh-cn"] = "复制图片 (C)",
+        ["zh-tw"] = "複製圖片（C）",
+    },
+    enable_copy_picture_tooltip = {
+        en = "Copy a picture of the scoreboard to the clipboard with C on end-of-mission and history scoreboards. When off, C does nothing there.",
+        ["zh-tw"] = "在任務結算或歷史記分板按 C，可將記分板圖片複製到剪貼簿。關閉後，C 鍵在此無效。",
+    },
     loadout_hover_scroll = {
         en = "Mouse wheel: previous / next description page",
         ["zh-cn"] = "鼠标滚轮：上一页 / 下一页描述",
         ["zh-tw"] = "滑鼠滾輪：上一頁 / 下一頁說明",
     },
     loadout_hint_equipment = {
-        en = "[U / Esc] Back  |  [1-4 / Wheel / Click player] Player  |  [T] Tree  |  [Hover weapon / curio / talent] Details",
-        ["zh-cn"] = "[U / Esc] 返回  |  [1-4 / 滚轮 / 点击玩家] 玩家  |  [T] 天赋树  |  [悬停武器/珍品/天赋] 详情",
-        ["zh-tw"] = "[U / Esc] 返回  |  [1-4 / 滾輪 / 點擊玩家] 切換玩家  |  [T] 天賦樹  |  [滑鼠移到武器 / 珍品 / 天賦上] 詳細資料",
+        en = "[U / Esc] Back  |  [1-4 / Wheel / Click player] Player  |  [T] Tree  |  [C] Copy build  |  [Hover weapon / curio / talent] Details",
+        ["zh-cn"] = "[U / Esc] 返回  |  [1-4 / 滚轮 / 点击玩家] 玩家  |  [T] 天赋树  |  [C] 复制配装  |  [悬停武器/珍品/天赋] 详情",
+        ["zh-tw"] = "[U / Esc] 返回  |  [1-4 / 滾輪 / 點擊玩家] 切換玩家  |  [T] 天賦樹  |  [C] 複製配置  |  [滑鼠移到武器 / 珍品 / 天賦上] 詳細資料",
     },
     loadout_hint_tree = {
-        en = "[U / Esc] Back  |  [1-4 / Click player] Player  |  [T] Weapons  |  [Wheel] Zoom  |  [Left drag] Pan  |  [Hover talent] Details",
-        ["zh-cn"] = "[U / Esc] 返回  |  [1-4 / 点击玩家] 玩家  |  [T] 武器  |  [滚轮] 缩放  |  [左键拖动] 平移  |  [悬停天赋] 详情",
-        ["zh-tw"] = "[U / Esc] 返回  |  [1-4 / 點擊玩家] 切換玩家  |  [T] 武器  |  [滾輪] 縮放  |  [左鍵拖曳] 移動畫面  |  [滑鼠移到天賦上] 詳細資料",
+        en = "[U / Esc] Back  |  [1-4 / Click player] Player  |  [T] Weapons  |  [C] Copy build  |  [Wheel] Zoom  |  [Left drag] Pan  |  [Hover talent] Details",
+        ["zh-cn"] = "[U / Esc] 返回  |  [1-4 / 点击玩家] 玩家  |  [T] 武器  |  [C] 复制配装  |  [滚轮] 缩放  |  [左键拖动] 平移  |  [悬停天赋] 详情",
+        ["zh-tw"] = "[U / Esc] 返回  |  [1-4 / 點擊玩家] 切換玩家  |  [T] 武器  |  [C] 複製配置  |  [滾輪] 縮放  |  [左鍵拖曳] 移動畫面  |  [滑鼠移到天賦上] 詳細資料",
+    },
+    build_copy_done = {
+        en = "%s's build saved on %s as build preset %d. Select it in your inventory to equip it.",
+        ["zh-tw"] = "已將 %s 的配置存到 %s，成為預設配置 %d。請到庫存中選取它來裝備。",
+    },
+    build_copy_weapon_exact = {
+        en = "%s: same weapon, %d of %d blessings match.",
+        ["zh-tw"] = "%s：同一把武器，%d / %d 個祝福相符。",
+    },
+    build_copy_weapon_family = {
+        en = "%s: you own another mark of it, %d of %d blessings match.",
+        ["zh-tw"] = "%s：你擁有這把武器的其他型號，%d / %d 個祝福相符。",
+    },
+    build_copy_weapon_missing = {
+        en = "%s: you do not own it, your current weapon is kept.",
+        ["zh-tw"] = "%s：你沒有這把武器，將保留目前的武器。",
+    },
+    build_copy_curios = {
+        en = "Curios: %d of %d are of the same type.",
+        ["zh-tw"] = "珍品：%d / %d 個類型相同。",
+    },
+    build_copy_no_build = {
+        en = "This player has no build to copy.",
+        ["zh-tw"] = "這名玩家沒有可複製的配置。",
+    },
+    build_copy_already = {
+        en = "This build is already copied.",
+        ["zh-tw"] = "這套配置已經複製過了。",
+    },
+    build_copy_tree_changed = {
+        en = "The talent tree has changed since this mission, so the build cannot be copied.",
+        ["zh-tw"] = "這場任務之後天賦樹已經改版，無法複製這套配置。",
+    },
+    build_copy_no_character = {
+        en = "You have no %s character to copy this build to.",
+        ["zh-tw"] = "你沒有可套用這套配置的%s角色。",
+    },
+    build_copy_presets_full = {
+        en = "That character's build presets are full. Remove one in the inventory first.",
+        ["zh-tw"] = "該角色的預設配置已滿，請先到庫存中移除一個。",
+    },
+    build_copy_failed = {
+        en = "The build could not be copied.",
+        ["zh-tw"] = "無法複製這套配置。",
     },
 	mod_name = {
 	    en = "Another Scoreboard",
@@ -696,6 +843,11 @@ local localization = {
 	    ["zh-cn"] = "毒素伤害",
 	    ["zh-tw"] = "毒素傷害",
 	},
+	live_stat_holy_damage = {
+	    en = "Sanctification damage",
+	    ["zh-cn"] = "神圣伤害",
+	    ["zh-tw"] = "聖化傷害",
+	},
 	live_stat_companion_damage = {
 	    en = "Companion damage",
 	    ["zh-cn"] = "同伴伤害",
@@ -957,6 +1109,11 @@ local localization = {
 	    en = "Toxin",
 	    ["zh-cn"] = "毒素",
 	    ["zh-tw"] = "毒素",
+	},
+	live_header_holy_damage = {
+	    en = "Sanctif.",
+	    ["zh-cn"] = "神圣",
+	    ["zh-tw"] = "聖化",
 	},
 	live_header_companion_damage = {
 	    en = "Comp Dmg",
@@ -1383,6 +1540,11 @@ local localization = {
 	    en = "Toxin",
 	    ["zh-cn"] = "毒素",
 	    ["zh-tw"] = "毒素",
+	},
+	row_dot_holy_damage = {
+	    en = "Sanctification",
+	    ["zh-cn"] = "神圣",
+	    ["zh-tw"] = "聖化",
 	},
 	row_companion_damage = {
 	    en = "Companion damage",
@@ -1812,6 +1974,61 @@ local localization = {
 	    en = "ESC - Back",
 	    ["zh-cn"] = "ESC - 返回",
 	    ["zh-tw"] = "ESC - 返回",
+	},
+	scoreboard_hint_share_on = {
+	    en = "N - Hide names",
+	    ["zh-cn"] = "N - 隐藏名字",
+	    ["zh-tw"] = "N - 隱藏名稱",
+	},
+	scoreboard_hint_share_off = {
+	    en = "N - Show names",
+	    ["zh-cn"] = "N - 显示名字",
+	    ["zh-tw"] = "N - 顯示名稱",
+	},
+	scoreboard_outcome_won = {
+	    en = "Victory",
+	    ["zh-cn"] = "胜利",
+	    ["zh-tw"] = "勝利",
+	},
+	scoreboard_outcome_lost = {
+	    en = "Defeat",
+	    ["zh-cn"] = "失败",
+	    ["zh-tw"] = "失敗",
+	},
+	share_unknown_class = {
+	    en = "Player",
+	    ["zh-cn"] = "玩家",
+	    ["zh-tw"] = "玩家",
+	},
+	scoreboard_hint_copy_picture = {
+	    en = "C - Copy picture",
+	    ["zh-cn"] = "C - 复制图片",
+	    ["zh-tw"] = "C - 複製圖片",
+	},
+	scoreboard_picture_copied = {
+	    en = "Scoreboard picture copied to the clipboard.",
+	    ["zh-cn"] = "计分板图片已复制到剪贴板。",
+	    ["zh-tw"] = "記分板圖片已複製到剪貼簿。",
+	},
+	scoreboard_picture_black = {
+	    en = "The picture came out black. In exclusive fullscreen the game cannot be copied; use borderless windowed.",
+	    ["zh-cn"] = "图片为黑色。独占全屏下无法复制画面，请使用无边框窗口模式。",
+	    ["zh-tw"] = "圖片是全黑的。獨佔全螢幕模式下無法複製遊戲畫面，請改用無邊框視窗模式。",
+	},
+	scoreboard_picture_not_front = {
+	    en = "The game window must be in front to copy the scoreboard.",
+	    ["zh-cn"] = "游戏窗口必须在最前面才能复制计分板。",
+	    ["zh-tw"] = "遊戲視窗必須在最前面才能複製記分板。",
+	},
+	scoreboard_picture_unavailable = {
+	    en = "Copying a picture is not available here.",
+	    ["zh-cn"] = "此处无法复制图片。",
+	    ["zh-tw"] = "這裡無法複製圖片。",
+	},
+	scoreboard_picture_failed = {
+	    en = "The scoreboard picture could not be copied.",
+	    ["zh-cn"] = "无法复制计分板图片。",
+	    ["zh-tw"] = "無法複製記分板圖片。",
 	},
 	scoreboard_hint_specials_elites = {
 	    en = "E - Specials/Elites",

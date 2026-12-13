@@ -183,6 +183,8 @@ return {
         ["en"] = "Show a thin yellow 20-degree facing warning with a circular cutout and yellow ring around the feet using the native maximum net range (currently 14m). Visible through walls within 40m. This is an illustrative warning, not the net hit area or a prediction of its next target. On by default.",
         ["zh-tw"] = "依照遊戲設定的最大捕網射程（目前為 14 公尺），朝陷阱兵面向的方向畫出細黃色的 20 度錐形警示，中間留有圓形空隙，腳邊另有黃色圓圈。40 公尺內隔著牆也看得到。這只是警示示意圖，不代表捕網實際會打中的區域，也不會預測下一個目標。預設開啟。",
     },
+    horde_outline_recording_enabled={en="Record trash-mob outlines", ["zh-tw"] = "記錄雜兵輪廓",},
+    horde_outline_recording_enabled_description={en="Logs nearby trash-mob outlines. With the optional Windows recorder running, saves local horde and quiet comparison images for the after-mission outline report. This switch stays set across missions and works independently of performance diagnostics. Turn it off to stop capturing and keep earlier reports.", ["zh-tw"] = "記錄附近雜兵的輪廓。若有執行選用的 Windows 錄製程式，會在本機儲存群怪與安靜時的對照影像，供任務結束後的輪廓報告使用。此開關的設定會跨任務保留，且與效能診斷各自獨立運作。關閉後會停止擷取，並保留先前的報告。",},
 
     ["performance_diagnostics_enabled"] = {
         ["en"] = "Record performance diagnostics (developer only)",
@@ -360,8 +362,8 @@ return {
     },
 
     ["mod_name"] = {
-        ["en"] = "Field Awareness v1.7.0",
-        ["zh-tw"] = "戰場感知（Field Awareness）v1.7.0",
+        ["en"] = "Field Awareness v1.8.1",
+        ["zh-tw"] = "戰場感知（Field Awareness）v1.8.1",
     },
 
     ["color_renegade_radio_operator_g"] = {
@@ -1932,4 +1934,13 @@ return {
  customize_enemy_colors_description={en="Show or hide the compact enemy-color controls. Off hides the editor only; it keeps all saved custom colors active. On reveals the existing small RGB sliders and preview swatches. Use Reset to restore the default palette.", ["zh-tw"] = "顯示或隱藏精簡的敵人顏色控制項。關閉只會隱藏編輯器，已儲存的自訂顏色仍會維持生效。開啟會顯示現有的小型 RGB 滑桿和預覽色塊。使用「重設」可恢復預設配色。",},
  weakspot_trash_enabled={en="Trash-mob weak spot dots", ["zh-tw"] = "雜兵弱點圓點",},
  weakspot_trash_enabled_description={en="Turn On or Off to enable or disable weak-spot dots in all seven trash-enemy dropdowns, preserving each row's outline choice. This selector is On when any trash row has dots enabled. You can still customize each row independently. Health bars and other enemy types are unchanged.", ["zh-tw"] = "開啟或關閉，即可在全部七個雜兵敵人下拉選單中啟用或停用弱點圓點，並保留各列的輪廓選擇。只要有任一雜兵列啟用圓點，此選擇器就會是開啟狀態。你仍可獨立自訂每一列。血條和其他敵人類型不受影響。",},
+ weakspot_flame_range_mode={en="Flame weapon weak-spot range", ["zh-tw"] = "火焰武器弱點射程",},
+ weakspot_flame_range_mode_description={en="Flame staff and flamethrower only. Off keeps normal dots. Highlight when in range keeps the dot visible and shows its contrast border only within flame reach, even if High contrast weak spot dots is off. Hide when out of range hides the whole dot beyond flame reach. Uses your weapon's calculated range and the head marker position; aiming and obstructions still affect hits. Bosses, Monstrosities and Daemonhosts keep their existing markers. Other weapons are unchanged. Off by default.", ["zh-tw"] = "僅適用於火焰法杖與火焰噴射器。關閉時維持一般弱點圓點。範圍內醒目提示會讓圓點保持顯示，並僅在火焰射程內顯示其對比邊框，即使「高對比弱點圓點」已關閉也一樣。範圍外隱藏會在超出火焰射程時隱藏整個圓點。此功能使用你的武器計算射程與頭部標記位置；瞄準與障礙物仍會影響命中。Boss、怪獸與惡魔宿主維持既有標記。其他武器不受影響。預設為關閉。",},
+ flame_range_off={en="Off", ["zh-tw"] = "關閉",},
+ flame_range_highlight={en="Highlight when in range", ["zh-tw"] = "範圍內醒目提示",},
+ flame_range_hide={en="Hide when out of range", ["zh-tw"] = "範圍外隱藏",},
+    disrupt_destiny_target_enabled={en="Disrupt Destiny", ["zh-tw"] = "擾動命運",},
+    focus_target_highlight_enabled={en="Focus Target", ["zh-tw"] = "鎖定目標",},
+    focus_target_highlight_enabled_description={en="Keep the Veteran's yellow Focus Target highlight visible over Field Awareness body colors. Off lets your configured Field Awareness body outline color take priority where that outline is enabled. Does not disable tagging, its bonuses, native tag icons, or Input Mod automatic targeting. Other native marks keep their priority.", ["zh-tw"] = "讓老兵的黃色「鎖定目標」醒目提示顯示在戰場感知的身體顏色之上。關閉時，在已啟用身體輪廓的情況下，會優先採用你設定的戰場感知身體輪廓顏色。不會停用標記、其加成、原生標記圖示或輸入 MOD 的自動瞄準。其他原生標記維持其優先順序。",},
+    disrupt_destiny_target_enabled_description={en="Show the game's Disrupt Destiny target in purple with a matching diamond above its head. Follows your native mark and clears when it ends. Other class marks keep their native priority.", ["zh-tw"] = "以紫色顯示遊戲中的「擾動命運」目標，並在其頭頂顯示相配的菱形標記。跟隨你的原生標記，標記結束時一併清除。其他職業標記維持其原生優先順序。",},
 }

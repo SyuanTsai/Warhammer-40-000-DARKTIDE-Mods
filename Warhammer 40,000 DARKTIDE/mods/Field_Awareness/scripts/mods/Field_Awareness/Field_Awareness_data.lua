@@ -2250,6 +2250,10 @@ local function collapse_group(group_id, master_id)
 end
 
 local hostile = assert(find(data.options.widgets, "section_hostiles")).sub_widgets[1]
+local _,burster_index=find(hostile.sub_widgets,"burster_flash_enabled")
+assert(burster_index,"Poxburster color flashes menu row missing")
+table.insert(hostile.sub_widgets,burster_index+1,{type="checkbox",setting_id="disrupt_destiny_target_enabled",default_value=true})
+table.insert(hostile.sub_widgets,burster_index+2,{type="checkbox",setting_id="focus_target_highlight_enabled",default_value=true})
 collapse(hostile.sub_widgets, "enemy_outlines_enabled", {
     "trash_outlines_enabled", "enemy_outline_intensity", "occluded_outline_mode", "occluded_outline_intensity", "occluded_orange_glow"
 })
@@ -2271,6 +2275,13 @@ team.sub_widgets[#team.sub_widgets+1] = {type="checkbox", setting_id="teammate_s
 team.sub_widgets[#team.sub_widgets+1] = {type="checkbox", setting_id="teammate_friend_icon_enabled", default_value=true}
 -- Keep dot controls together; preserve the three existing boss style setting IDs.
 local dots = assert(find(hostile.sub_widgets, "empty_status_enabled"))
+dots.sub_widgets[#dots.sub_widgets+1]={
+ type="dropdown",setting_id="weakspot_flame_range_mode",default_value="off",options={
+  {text="flame_range_off",value="off"},
+  {text="flame_range_highlight",value="highlight"},
+  {text="flame_range_hide",value="hide"},
+ }
+}
 dots.sub_widgets[#dots.sub_widgets+1] = {type="checkbox", setting_id="weakspot_trash_enabled", default_value=true}
 local markers = assert(find(data.options.widgets, "section_markers"))
 for _, id in ipairs({"daemonhost_marker_style", "monstrosity_marker_style", "human_boss_marker_style"}) do
@@ -2311,4 +2322,7 @@ hostile.sub_widgets[#hostile.sub_widgets+1]={type="group",setting_id="section_en
 colors.sub_widgets=color_rows
 local _,diagnostics_index=find(data.options.widgets,"performance_diagnostics_enabled")
 table.insert(data.options.widgets,assert(diagnostics_index),colors)
+table.insert(data.options.widgets, diagnostics_index + 2, {
+    type = "checkbox", setting_id = "horde_outline_recording_enabled", default_value = false,
+})
 return data

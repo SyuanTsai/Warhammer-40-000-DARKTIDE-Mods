@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.7.4
+
+- Added a Default Tab option in Local Game Options (defaults to Last Opened)
+- Fixed missions registered after SoloPlay loads falling back to the Shooting Range
+
+## 2.7.3
+
+- Fixed a crash when loading into a mission with Mission Brief enabled
+
+## 2.7.2
+
+- Improved mission seed performance
+
+## 2.7.1
+
+- Added min and max Boss Blight Marks options to Havoc modifiers
+- Increased the maximum Expedition points of interest per zone to 7
+
+## 2.7.0
+
+- Refactored Solo Play UI
+- Supported multi-select Havoc conditions
+- Supported multiple Expedition options
+- Added a Mission Seed option for Normal / Havoc / Expeditions mode
+- Improved gamepad navigation experience
+
 ## 2.6.11
 
 - Fixed Spillway enemy replacements affecting later missions

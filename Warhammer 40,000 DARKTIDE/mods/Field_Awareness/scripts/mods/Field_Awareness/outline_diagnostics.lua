@@ -110,10 +110,10 @@ function M.new(mod)
  end
  local function details(record,budget)
   local rows,seen={},{}
-  local function add(unit,label,item,allowed)
+  local function add(unit,label,item,allowed,slot_visible)
    if not unit or seen[unit] then return end
    seen[unit]=true
-   rows[#rows+1]={unit=unit,label=label,item=item,allowed=allowed}
+   rows[#rows+1]={unit=unit,label=label,item=item,allowed=allowed,slot_visible=slot_visible}
   end
   add(record.unit,"root",nil,true)
   local loadout=safe(ScriptUnit and ScriptUnit.has_extension,record.unit,"visual_loadout_system")
@@ -131,12 +131,15 @@ function M.new(mod)
   for _,name in ipairs(names) do
    local slot=slots[name]
    local unit,err,attachments=safe(loadout.slot_unit,loadout,name)
-   local item=type(slot.item_data)=="table" and slot.item_data.name or slot.item_name
-   add(unit or slot.unit,text(name),item,slot.use_outline==true)
+   local spawned=safe(loadout.slot_item,loadout,name)
+   local item_data=type(spawned)=="table" and spawned.item_data
+   local item=type(item_data)=="table" and (item_data.name or item_data.item_name) or type(spawned)=="table" and spawned.item_name
+   local slot_visible=safe(loadout.is_slot_visible,loadout,name)
+   add(unit or slot.unit,text(name),item,slot.use_outline==true,slot_visible)
    local n=0
    for _,child in pairs(type(attachments)=="table" and attachments or {}) do
     n=n+1;if n>16 then slot_limited=true;break end
-    add(child,text(name).."/attachment"..n,item,slot.use_outline==true)
+    add(child,text(name).."/attachment"..n,item,slot.use_outline==true,slot_visible)
    end
    if err then slot_error=err end
   end
@@ -176,8 +179,8 @@ function M.new(mod)
      meshes[#meshes+1]=table.concat(values,",")
     end
    end
-   log(string.format("[FA_OUTLINE_PART] t=%.2f enemy=%s part=%s slot=%s item=%s asset_hint=%s allowed=%s repaired=%s alive=%s position=%s meshes=%s mesh_status=%s mesh_probe=%s budget_left=%d",
-    self.time,id(record.unit),id(row.unit),row.label,text(row.item),text(row.unit),tostring(row.allowed),tostring(record.material_targets and record.material_targets[row.unit]~=nil),text(alive),
+   log(string.format("[FA_OUTLINE_PART] t=%.2f enemy=%s part=%s slot=%s item=%s asset_hint=%s allowed=%s repaired=%s slot_visible=%s alive=%s position=%s meshes=%s mesh_status=%s mesh_probe=%s budget_left=%d",
+    self.time,id(record.unit),id(row.unit),row.label,text(row.item),text(row.unit),tostring(row.allowed),tostring(record.material_targets and record.material_targets[row.unit]~=nil),text(row.slot_visible),text(alive),
     x and string.format("%.3f/%.3f/%.3f",x,y,z) or "unavailable",text(mesh_count),mesh_error or "ok",#meshes>0 and table.concat(meshes,";") or "unavailable_or_budget",budget.left))
   end
  end

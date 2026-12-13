@@ -1,6 +1,8 @@
 # MOD Directory Map
 
-來源：`README.md`。只處理 `# 移除的MOD` 之前仍在維護的 MOD；`# 移除的MOD` 之後的項目不維護、不處理。
+來源：`README.md`。維護 active 區的 MOD；`# 移除的MOD` 區的 MOD 有新版 MAIN 收件時，通過 removed-update 檢查後恢復目錄並更新翻譯，條目留在移除區，不加回 active、啟用清單或 load order。
+
+上游改名由編排器的 rename 路線處理（詳見 `scripts/mod_update_orchestrate/RENAME.md`）：確認唯一登錄、目錄安全與無占用、DMF id／路徑及新舊唯一靜態本地化後，以舊目錄為 OLD，按鍵搬移 zh-TW。遺失的已翻譯鍵列入 `renameRoute.droppedKeys`，非空即阻擋。同一 PR 寫入新樹並完整移除舊樹；保留 `.hash` 檔名，更新目錄欄位，load order 只換唯一 token。README 只更新四欄與 Nexus 當期官方標題名稱，連結、中文描述及其他位元組不變。此路線不直接改動本表的實際 MOD 紀錄；合併後再依 README 與目錄對照維護。
 
 重要：`MOD 對應表` 中若有項目不在 `README.md` active 區塊，不能直接視為已移除。這類項目可能是非公開 MOD，必須保留在 `MOD 對應表` 並維持原狀；只有項目明確出現在 README 的 `# 移除的MOD` 區塊，或使用者明確要求移除時，才可移到 `已從 README 排除的 MOD`。
 
@@ -16,7 +18,7 @@
 | blocked | 有阻塞 | 先查看 Workspace Status 的 Blocked Items |
 | completed | 已完成 | 不重複處理，除非使用者改為 mod_updated |
 | not_scheduled | 仍維護但不在本次翻譯排程 | 不自動處理 |
-| removed | README 已移除 | 不維護、不處理 |
+| removed | README 移除區 | 新版通過檢查後更新翻譯；不加回 active 或 load order |
 
 `Status` 是第一欄，也是唯一的排程狀態來源。使用者可以隨時手動修改。若原始 MOD 更新，請把該列改成 `mod_updated`，下一輪作業必須只比對本地資訊：README、main 分支實際資料夾與本地內容。
 `Last compared at` 使用 ISO 8601 或人工可讀時間，例如 `2026-07-06 20:15 +08:00`。未比對時填 `not checked`。
@@ -132,7 +134,7 @@
 
 ## 已從 README 排除的 MOD
 
-以下項目位於 README 的 `# 移除的MOD` 區塊下，不維護、不處理 localization。不要把僅「不在 README active 區塊」的非公開 MOD 加入此表；除非該項目明確列在 README 的移除區塊，或使用者明確要求。
+以下項目位於 README 的 `# 移除的MOD` 區塊下。有新版 MAIN 收件時，以唯一刪除 commit 的父 commit 為 OLD 基準，通過檢查後恢復目錄並更新 localization；README 僅更新原位四個欄位，不加回 active、啟用清單或 load order。不要把僅「不在 README active 區塊」的非公開 MOD 加入此表；除非該項目明確列在 README 的移除區塊，或使用者明確要求。
 
 | Status | Last compared at | README MOD | Reason | Notes |
 | --- | --- | --- | --- | --- |

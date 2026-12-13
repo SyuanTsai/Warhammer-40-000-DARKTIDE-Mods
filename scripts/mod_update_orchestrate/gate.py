@@ -29,10 +29,22 @@ def validate_paths(paths, mod_path, hash_path):
             raise GateError(f"Gate 拒絕路徑：{path!r}")
 
 
-def validate_git(git, base_oid, mod_path, hash_path):
+def validate_git(git, base_oid, mod_path, hash_path, *, rename_from=None):
     changed = git("diff", "--name-only", "--no-renames", "-z", base_oid, "--").split("\0")
     untracked = git("ls-files", "-z", "--others", "--exclude-standard").split("\0")
-    validate_paths(filter(None, changed + untracked), mod_path, hash_path)
+    validate_candidate_paths(filter(None, changed + untracked), mod_path, hash_path, rename_from=rename_from)
+
+
+def validate_candidate_paths(paths, mod_path, hash_path, *, rename_from=None):
+    """A rename admits only OLD deletions and the one load-order record as extras."""
+    from .tree import MODS
+    for path in paths:
+        if rename_from and path == (MODS / "mod_load_order.txt").as_posix():
+            continue
+        if rename_from and path.startswith(rename_from + "/"):
+            validate_paths([path], rename_from, hash_path)
+            continue
+        validate_paths([path], mod_path, hash_path)
 
 
 def validate_upstream(paths, mod_path):

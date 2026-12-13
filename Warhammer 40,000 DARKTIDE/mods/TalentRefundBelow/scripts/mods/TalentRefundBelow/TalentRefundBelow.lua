@@ -25,12 +25,13 @@ local _click_mode_passes = function(key, widget)
 	return false
 end
 
-local _node_has_points = function(tree, node)
-	return (tree._node_widget_tiers[node.widget_name] or 0) > 0
-end
-
 local _node_to_widget = function(tree, node)
 	return tree._widgets_by_name[node.widget_name]
+end
+
+local _node_has_points = function(tree, node)
+	local points, _ = tree:_node_points_by_widget(_node_to_widget(tree, node))
+	return (points or 0) > 0
 end
 
 local _get_node_exclusive_blocker = function(tree, node)
