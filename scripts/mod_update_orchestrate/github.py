@@ -1,5 +1,6 @@
 """在既有 GitHub transport 上提供編排需要的操作。"""
 
+import base64
 import re
 import time
 from urllib.parse import quote, urlencode, urlsplit
@@ -149,6 +150,27 @@ class GitHub(GitHubClient):
 
     def pull(self, number):
         return self.api("GET", f"pulls/{number}", "重讀更新 PR")
+
+    def pull_review_state(self, number):
+        """Return validated review policy fields independently of head verification."""
+        pull = self.api("GET", f"pulls/{number}", "讀取即時 PR 審查狀態")
+        body, labels = pull.get("body"), pull.get("labels")
+        if (positive_id(pull.get("number")) != number or "body" not in pull
+                or body is not None and not isinstance(body, str)
+                or not isinstance(labels, list)
+                or any(not isinstance(label, dict) or not isinstance(label.get("name"), str) for label in labels)):
+            raise GitHubError("無法確認即時 PR 內文和標籤")
+        return body or "", frozenset(label["name"] for label in labels)
+
+    def main_readme(self):
+        file = self.api("GET", "contents/README.md?ref=main", "讀取 main 的 README")
+        content = file.get("content")
+        if file.get("type") != "file" or file.get("encoding") != "base64" or not isinstance(content, str):
+            raise GitHubError("無法確認 main 的 README 內容")
+        try:
+            return base64.b64decode("".join(content.split()), validate=True).decode("utf-8-sig")
+        except ValueError:
+            raise GitHubError("無法解碼 main 的 README") from None
 
     def commit_pulls(self, sha):
         return self.pages(f"commits/{sha}/pulls?per_page=100", "列出提交關聯的 PR")

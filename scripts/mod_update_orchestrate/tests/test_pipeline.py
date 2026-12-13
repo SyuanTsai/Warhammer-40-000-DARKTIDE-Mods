@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import io
 import json
@@ -489,8 +490,11 @@ class ArchiveTests(unittest.TestCase):
         github.pulls.side_effect = lambda branch: [previous] if branch == previous["head"]["ref"] else []
         github.write_pr.return_value = {**previous, "head": {**previous["head"], "sha": head}, "draft": False,
                                         "body": body.replace(" -->", f" verified_head={head} route=update -->")}
+        github.pull_review_state.return_value = (previous["body"], frozenset())
 
-        def git_response(*args):
+        expected_readme = b"Expected README\n"
+
+        def git_response(*args, raw=False):
             if args[:2] == ("rev-parse", "FETCH_HEAD"):
                 return base
             if args[:2] == ("rev-parse", "HEAD"):
@@ -499,6 +503,8 @@ class ArchiveTests(unittest.TestCase):
                 return f"{previous_head}\t{branch_ref}"
             if args[:2] == ("diff", "--cached"):
                 return "README.md\0"
+            if args == ("cat-file", "blob", ":README.md"):
+                return expected_readme
             return ""
 
         git = Mock(side_effect=git_response)
@@ -508,7 +514,8 @@ class ArchiveTests(unittest.TestCase):
                 "scripts.mod_update_orchestrate.process.download"), patch(
                 "scripts.mod_update_orchestrate.process.locate_mod"), patch(
                 "scripts.mod_update_orchestrate.process.read_tree"), patch(
-                "scripts.mod_update_orchestrate.process.candidate", return_value=("Title", body, [])) as rebuild:
+                "scripts.mod_update_orchestrate.process.candidate",
+                return_value=("Title", body, [], expected_readme)) as rebuild:
             root = Path(tmp)
             args = (root, git, github, Mock(), "processed", 7, 123, 9001, root, root, root)
             # When
@@ -750,6 +757,8 @@ class HumanAndPrTests(unittest.TestCase):
         github.write_pr.return_value = {**previous, "head": {"ref": branch, "sha": head}, "draft": False,
                                         "body": body.replace(" -->", f" verified_head={head} route=update -->")}
         github.discussions_resolved.return_value = True
+        github.pull_review_state.return_value = (body, frozenset())
+        github.main_readme.return_value = "# Active\n"
         git = Mock(side_effect=lambda *args: {"ls-remote": f"{expected}\t{ref}",
                          "rev-parse": head, "diff": "README.md\0"}.get(args[0], ""))
         # When
@@ -933,6 +942,8 @@ class PublishHeadTests(unittest.TestCase):
         self.github = Mock()
         self.github.write_pr.return_value = self.previous
         self.github.discussions_resolved.return_value = True
+        self.github.pull_review_state.return_value = (self.body, frozenset())
+        self.github.main_readme.return_value = "# Active\n"
         self.sleep = self.enterContext(patch("time.sleep"))
 
     def pull(self, sha, **fields):
@@ -1124,9 +1135,11 @@ class MergeCheckTests(unittest.TestCase):
         self.open_reviews = []
         self.closed_reviews = []
         self.review_comments = []
+        self.requests = []
 
     def transport(self, method, url, headers, data):
         path = url.split("/repos/owner/mods/")[-1]
+        self.requests.append((method, path))
         if path == "issues/7":
             response = issue()
         elif path.startswith("pulls?"):
@@ -1134,6 +1147,10 @@ class MergeCheckTests(unittest.TestCase):
         elif path == "pulls/8":
             self.assertEqual(method, "GET")
             response = self.pull
+        elif path == "contents/README.md?ref=main":
+            self.assertEqual(method, "GET")
+            response = {"type": "file", "encoding": "base64",
+                        "content": base64.b64encode(b"# Active\n").decode("ascii")}
         elif url.endswith("/graphql"):
             self.assertIn("reviewThreads", json.loads(data)["query"])
             response = {"data": {"node": {"reviewThreads": {
@@ -1157,6 +1174,9 @@ class MergeCheckTests(unittest.TestCase):
             self.writes.append((method, path, json.loads(data)))
             return self.review_status, {}, b'{"number": 31}'
         elif path == "pulls/8/merge" and method == "PUT":
+            self.assertEqual(self.requests[-3:], [
+                ("GET", "pulls/8"), ("GET", "contents/README.md?ref=main"), ("PUT", "pulls/8/merge"),
+            ])
             self.writes.append((method, path, json.loads(data)))
             response = {"merged": True}
         else:

@@ -79,6 +79,7 @@ class TerminologyBridgeTests(unittest.TestCase):
         self.pr_before = pull(marker())
         self.github.pulls.side_effect = lambda branch: [self.pr_before] if branch in (None, BRANCH) else []
         self.github.pull.side_effect = lambda number: pull(self.pr_before["body"], self.remote)
+        self.github.pull_review_state.side_effect = lambda number: (self.pr_before["body"], frozenset())
         self.github.write_pr.side_effect = lambda previous, branch, title, body, draft: pull(body, self.remote)
         stack.enter_context(patch("scripts.mod_update_orchestrate.main.DriveClient"))
         self.git = stack.enter_context(patch("scripts.mod_update_orchestrate.main.run_git", side_effect=self.run_git))
@@ -95,7 +96,7 @@ class TerminologyBridgeTests(unittest.TestCase):
         patch_process("already_recorded", return_value=False)
         patch_process("download", side_effect=self.download)
         patch_process("find_base", return_value=None)
-        self.readme = patch_process("update_readme")
+        self.readme = patch_process("update_readme", return_value=b"")
         patch_process("updates", return_value={})
         patch_process("update_hash")
         self.stage = patch_process("stage_raw", side_effect=self.capture_staged)
@@ -134,6 +135,9 @@ class TerminologyBridgeTests(unittest.TestCase):
         if command == "--literal-pathspecs":
             return f"100644 blob {OLD_BLOB}\t{LOCATION}\0"
         if command == "cat-file":
+            if args in (("blob", f"{BASE}:README.md"), ("blob", ":README.md")):
+                self.assertTrue(kwargs["raw"])
+                return b""
             if args == ("blob", f":{LOCATION}"):
                 self.assertTrue(kwargs["raw"])
                 return run_git(root, command, *args, **kwargs) if self.real_index else self.staged
