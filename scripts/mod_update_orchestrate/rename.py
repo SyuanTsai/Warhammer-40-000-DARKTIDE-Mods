@@ -120,19 +120,19 @@ def receipt_line(proof):
 
 def protect(old, new, proof, emit):
     before, after = runtime.load_localization(old), runtime.load_localization(new)
-    proof["droppedKeys"] = sorted(key for key, fields in before.items() if runtime._protected(fields) and key not in after)
+    proof["droppedKeys"] = sorted(key for key, fields in before.items() if runtime._protected(fields, key) and key not in after)
     if proof["droppedKeys"]:
         emit(receipt_line(proof))
         raise reject("R3-11 droppedKeys 非空")
     for key, fields in before.items():
-        for field in runtime._protected(fields):
+        for field in runtime._protected(fields, key):
             if after.get(key, {}).get(field) != fields[field]:
                 raise reject(f"R3-6 OLD zh-TW 遺失或變更：{key}")
 
 
 def check_dropped(old, new, proof, emit):
     before, after = runtime.load_localization(old), runtime.load_localization(new)
-    proof["droppedKeys"] = sorted(key for key, fields in before.items() if runtime._protected(fields) and key not in after)
+    proof["droppedKeys"] = sorted(key for key, fields in before.items() if runtime._protected(fields, key) and key not in after)
     if proof["droppedKeys"]:
         emit(receipt_line(proof))
         raise reject("R3-11 droppedKeys 非空")

@@ -177,6 +177,13 @@ def protect_removed_old(ours, merged):
         raise removed_block("C6", str(error)) from error
 
 
+def load_order_blob(git, revision):
+    try:
+        return git("cat-file", "blob", f"{revision}:{(MODS / 'mod_load_order.txt').as_posix()}", raw=True)
+    except ValueError:
+        return None
+
+
 def load_order_bytes(root):
     path = root / MODS / "mod_load_order.txt"
     return path.read_bytes() if path.exists() else None
@@ -254,7 +261,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
     nexus_id = receipt.nexus_id
     mod_path, _, hash_path = paths[:3]
     rename_from = (MODS / rename_route[0]["from"]).as_posix() if rename_route else None
-    original_rename_order = load_order_bytes(root) if rename_route else None
+    # Like README, the rename edit starts from the committed blob so a CRLF checkout cannot rewrite line endings.
+    original_rename_order = load_order_blob(git, base_oid) if rename_route else None
     expected_order = rename.order(original_rename_order, rename_route[0]["from"], mod.directory) if rename_route else None
     original_order = load_order_bytes(root) if removed_route else None
     hash_fields = _read_hash(root / hash_path) if (root / hash_path).exists() else {}

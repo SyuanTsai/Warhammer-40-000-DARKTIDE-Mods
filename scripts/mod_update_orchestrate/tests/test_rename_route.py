@@ -167,6 +167,20 @@ class RenameRouteTests(unittest.TestCase):
         self.assertFalse((self.root / self.target).exists())
         self.assertTrue((self.root / self.path).exists())
 
+    # Scenario: The load order is committed with LF but checked out as CRLF (core.autocrlf=true).
+    # Purpose: Only the directory token changes; checkout line endings never reach the published file.
+    def test_InterT11_crlf_checkout_keeps_lf_load_order(self):
+        committed = self.original_order.replace(b"\r\n", b"\n")
+        self.order.write_bytes(committed)
+        self.commit("LF load order")
+        self.git("config", "core.autocrlf", "true")
+        self.order.unlink()
+        self.git("checkout", "--", (MODS / "mod_load_order.txt").as_posix())
+        self.assertIn(b"\r\n", self.order.read_bytes())
+        self.execute()
+        self.assertEqual(len(self.published), 1, self.logs)
+        self.assertEqual(self.published[0]["order"], committed.replace(b"--Old    ", b"--New    "))
+
     # Scenario: Given two registrations, when processed. Purpose: R3-1 unique ownership.
     def test_InterT20_duplicate_registration_blocks(self):
         (self.root / ".hash/other.hash").write_text("nexus_id=123\nrepo_directory=Old\n")
