@@ -174,11 +174,16 @@ class RenameRouteTests(unittest.TestCase):
         committed = self.original_order.replace(b"\r\n", b"\n")
         self.order.write_bytes(committed)
         self.commit("LF load order")
-        self.git("config", "core.autocrlf", "true")
-        self.order.unlink()
-        self.git("checkout", "--", (MODS / "mod_load_order.txt").as_posix())
-        self.assertIn(b"\r\n", self.order.read_bytes())
-        self.execute()
+        git = self.git
+
+        def git_with_crlf(*args, **kwargs):
+            return git("-c", "core.autocrlf=true", *args, **kwargs)
+
+        with patch.object(self, "git", git_with_crlf):
+            self.order.unlink()
+            self.git("checkout", "--", (MODS / "mod_load_order.txt").as_posix())
+            self.assertIn(b"\r\n", self.order.read_bytes())
+            self.execute()
         self.assertEqual(len(self.published), 1, self.logs)
         self.assertEqual(self.published[0]["order"], committed.replace(b"--Old    ", b"--New    "))
 
