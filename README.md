@@ -934,10 +934,21 @@
 
 ### [Simple Assets](https://www.nexusmods.com/warhammer40kdarktide/mods/1008)
     Spidey Sense 的依賴MOD
-- MOD 網站最後更新日期：Last updated 07 December 2026, 08:08PM
-- MOD 版本：2.0.2
-- MOD 檔案名稱：SimpleAssets 1008 2.0.2 2026-12-07T12-08Z Z1K0I19TN
-- 手動維護最後下載日期：2026-12-09
+- MOD 網站最後更新日期：Last updated 13 December 2026, 02:15AM
+- MOD 版本：2.0.3
+- MOD 檔案名稱：SimpleAssets 1008 2.0.3 2026-12-12T18-15Z OIXCuI8iT.zip
+- 手動維護最後下載日期：2026-12-13
+- Nexus MOD ID: 1008
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1008
+- Nexus page version: 2.0.3
+- Nexus last updated: 2026-12-12T18:15:47.0000000+00:00
+- Main file ID: 10738
+- Main file version: 2.0.3
+- Main file uploaded at UTC: 2026-12-12T18:15:47.0000000+00:00
+- Archive filename: SimpleAssets 1008 2.0.3 2026-12-12T18-15Z OIXCuI8iT.zip
+- Archive size bytes: 3693649
+- Archive SHA-256: 0d68fd21302f55cd08af0526030dfeb49d453cb4564742286b11464479cf8ead
+- Acquisition method: manual-queue
 
 ### [Field_Awareness](https://www.nexusmods.com/warhammer40kdarktide/mods/1359)
     顯示特定怪物的輪廓與攻擊區域(可視範圍內)
