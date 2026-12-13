@@ -153,6 +153,7 @@ local AGGRO_TAUNT_CONFIRM_SAMPLES = 2
 local AGGRO_DEATH_FALLBACK_SAMPLES = 4
 local COMBAT_ABILITY_CHARGES_FIELD = "combat_ability_num_charges"
 local RESOURCE_ABILITY_SLOTS = { "combat_ability", "grenade_ability" }
+local RESOURCE_USE_WINDOW = 1
 local _coherency_sample_timer = 0
 local _aggro_sample_timer = 0
 local interaction_results = InteractionSettings.results
@@ -1115,51 +1116,81 @@ end
 
 -- Abilities that cost a resource instead of charges (the Dauntless Acts of Faith: faith) never
 -- lower num_charges. Either Dauntless slot takes any Act of Faith, and both draw from the combat
--- pool (resource_pool_override, dauntless_abilities.lua), so both slots count. The equipped
--- abilities with a cost from that pool (the empty slot's placeholder costs 0), or nil when the
--- combat ability uses charges.
-function mod._resource_abilities(unit)
+-- pool (resource_pool_override, dauntless_abilities.lua), so both slots count. Faith is also
+-- spent by weapon specials, blocks, the double tag and damage absorption, so a drop of the pool
+-- alone is no use: every Act of Faith is an item with a weapon action that spends its cost
+-- (consume_ability_usage_cost in its weapon template), and that action is replicated for every
+-- player (weapon_action in player_husk_data_component_config.lua).
+-- Returns the equipped resource ability whose spending action the unit is in, and the action's
+-- start time; nil for a charge-based class or any other action.
+function mod._resource_ability_in_use(unit)
     local extension = unit and ScriptUnit.has_extension(unit, "ability_system")
-    local abilities = extension and extension._equipped_abilities
-    local combat = abilities and abilities.combat_ability
+    local equipped = extension and extension._equipped_abilities
+    local combat = equipped and equipped.combat_ability
     if not combat or combat.usage_cost_type ~= "resource" then
         return nil
     end
 
-    local result
-    for _, slot in ipairs(RESOURCE_ABILITY_SLOTS) do
-        local ability = abilities[slot]
+    local unit_data = ScriptUnit.has_extension(unit, "unit_data_system")
+    local loadout = ScriptUnit.has_extension(unit, "visual_loadout_system")
+    if not unit_data or not loadout or not unit_data:has_component("weapon_action") then
+        return nil
+    end
+
+    local action = unit_data:read_component("weapon_action")
+    local action_name = action.current_action_name
+    if not action_name or action_name == "none" then
+        return nil
+    end
+
+    for i = 1, #RESOURCE_ABILITY_SLOTS do
+        local ability_type = RESOURCE_ABILITY_SLOTS[i]
+        local ability = equipped[ability_type]
         local cost = ability and ability.usage_cost_type == "resource"
-            and (slot == "combat_ability" or ability.resource_pool_override == "combat_ability")
+            and (ability_type == "combat_ability" or ability.resource_pool_override == "combat_ability")
             and ability.resource_cost_per_use
         if type(cost) == "number" and cost > 0 then
-            result = result or {}
-            result[#result + 1] = ability
+            local template = loadout:weapon_template_from_slot("slot_" .. ability_type)
+            local settings = template and template.name == action.template_name
+                and template.actions and template.actions[action_name]
+            if settings and settings.consume_ability_usage_cost then
+                return ability, action.start_t
+            end
         end
     end
 
-    return result
+    return nil
 end
 
--- A drop of the combat pool (in resource units) is a use of the cheapest equipped ability that
--- costs at least about the drop, or of the dearest when none does, if the drop is at least half
--- its cost. Talents only lower costs, by the same share on both slots (the auto-chastise keystone:
--- at most 12 %, 20 % with one slot empty; dauntless_buff_templates.lua, talent_settings_dauntless.lua),
--- and regeneration moves the pool far less between two samples.
-function mod._resource_ability_used(drop, abilities)
-    local cheapest_fit, dearest
-    for _, ability in ipairs(abilities or {}) do
-        local cost = ability.resource_cost_per_use
-        if drop <= cost * 1.1 and (not cheapest_fit or cost < cheapest_fit.resource_cost_per_use) then
-            cheapest_fit = ability
-        end
-        if not dearest or cost > dearest.resource_cost_per_use then
-            dearest = ability
-        end
+-- One use per spending action: counted when the pool drops by at least half the ability's cost
+-- (talents and modifiers lower a cost by 40 % at most) within RESOURCE_USE_WINDOW of the action
+-- being seen. The pool and the action arrive in different game objects, so either can be first.
+-- state keeps the last action and drop of one player; drop is in resource units or nil.
+function mod._resource_ability_step(state, t, drop, ability, action_id)
+    if ability then
+        state.use_ability, state.use_action_id, state.use_action_t = ability, action_id, t
     end
 
-    local chosen = cheapest_fit or dearest
-    return chosen and drop >= chosen.resource_cost_per_use * 0.5 and chosen or nil
+    if drop and drop > 0 then
+        local recent = state.use_drop_t and t - state.use_drop_t <= RESOURCE_USE_WINDOW
+        state.use_drop = (recent and state.use_drop or 0) + drop
+        state.use_drop_t = t
+    end
+
+    local used = state.use_ability
+    if not used or not state.use_drop_t or state.use_action_id == state.use_counted_id
+            or math.abs(state.use_action_t - state.use_drop_t) > RESOURCE_USE_WINDOW
+            or state.use_drop < used.resource_cost_per_use * 0.5 then
+        if state.use_drop_t and t - state.use_drop_t > RESOURCE_USE_WINDOW then
+            state.use_drop, state.use_drop_t = nil, nil
+        end
+        return nil
+    end
+
+    state.use_counted_id = state.use_action_id
+    state.use_drop, state.use_drop_t = nil, nil
+
+    return used
 end
 
 local function _sample_combat_ability_uses(players)
@@ -1178,17 +1209,23 @@ local function _sample_combat_ability_uses(players)
                 local same = previous and previous.unit == unit and previous.game_object_id == game_object_id
                 local used = same and charges < previous.charges
                 local resource_ability
-                if same and not used and resource and previous.resource and resource < previous.resource then
-                    local precision = NetworkConstants and NetworkConstants.ability_resource_precision or 1000000
-                    resource_ability = mod._resource_ability_used((previous.resource - resource) / precision,
-                        mod._resource_abilities(unit))
-                    used = resource_ability ~= nil
+                if same and not used and resource and previous.resource then
+                    local ability, action_id = mod._resource_ability_in_use(unit)
+                    if ability or resource < previous.resource or previous.use_drop_t then
+                        local precision = NetworkConstants and NetworkConstants.ability_resource_precision or 1000000
+                        local drop = resource < previous.resource and (previous.resource - resource) / precision or nil
+                        resource_ability = mod._resource_ability_step(previous, _gameplay_time() or 0, drop, ability, action_id)
+                        used = resource_ability ~= nil
+                    end
                 end
                 if used then
                     _Stats.record("combat_ability_uses", aid, 1)
                     _runtime_stat_revision = _runtime_stat_revision + 1
-                    -- Of the Acts of Faith, only the prayer opens Blessings of the Saint's revive window.
-                    if not resource_ability or resource_ability.name == "dauntless_prayer" then
+                    -- Of the Acts of Faith, the Chirurgeon's Tool assists the allies it heals, and
+                    -- only the prayer opens Blessings of the Saint's revive window.
+                    if resource_ability and resource_ability.name == "dauntless_syringe" then
+                        mod._forced_assist.on_syringe_used(aid, _gameplay_time())
+                    elseif not resource_ability or resource_ability.name == "dauntless_prayer" then
                         mod._forced_assist.on_ability_used(player, aid, _gameplay_time())
                     end
                 end
