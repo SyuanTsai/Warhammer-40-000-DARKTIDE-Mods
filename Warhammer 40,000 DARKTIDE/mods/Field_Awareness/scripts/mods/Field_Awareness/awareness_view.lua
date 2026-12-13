@@ -77,6 +77,9 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
  local boss_icons=mod and mod.io_dofile and mod:io_dofile(prefix.."boss_icons").new(mod,renderer,mod:io_dofile(prefix.."boss_icon_geometry"))
  local daemon_warning=mod and mod.io_dofile and mod:io_dofile(prefix.."daemonhost_warning")
  local dot_groups=mod and mod.io_dofile and mod:io_dofile(prefix.."weakspot_groups")
+ local destiny=mod and mod.io_dofile and mod:io_dofile(prefix.."disrupt_destiny")
+ local FlameRange=mod and mod.io_dofile and mod:io_dofile(prefix.."flame_dot_range")
+ local flame_range=FlameRange and FlameRange.new(mod)
  local camera_x,camera_y,camera_z,camera_sampled
  local options={}
  local function reset_options() for key in pairs(options) do options[key]=nil end end
@@ -86,6 +89,9 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
   if value==nil then value=default end
   options[key]=value==true
   return options[key]
+ end
+ local function destiny_marked(record)
+  return destiny and option("disrupt_destiny_target_enabled",true) and destiny.marked(record)
  end
  local function status_enabled(status)
   return type(status)=="table" and type(status.kind)=="string" and option("debuff_"..status.kind.."_enabled",true)
@@ -111,29 +117,31 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
   if options[key]==nil then options[key]=dot_groups.dot_enabled(mod,record) end
   return options[key]
  end
- local function eligible(record)
-  return (option("health_display_enabled",true) and (record.elite or record.specialist) and finite(record.fraction))
+ local function eligible_without_dot(record)
+  return destiny_marked(record)
+   or (option("health_display_enabled",true) and (record.elite or record.specialist) and finite(record.fraction))
    or has_enabled_status(record)
    or selected_marker(record)
    or (option("burster_label_enabled",true) and record.breed=="chaos_poxwalker_bomber")
-   or (dot_enabled(record))
  end
- local self={renderer=renderer,icons=icons,color={255,255,255,255},text_options={},bursters={},others={},
-  burster_cursor=0,other_cursor=0,scan_cursor=nil,records=nil,
+ local function eligible(record)return eligible_without_dot(record) or dot_enabled(record) end
+ local self={renderer=renderer,icons=icons,color={255,255,255,255},text_options={},destiny_targets={},bursters={},others={},
+  destiny_cursor=0,burster_cursor=0,other_cursor=0,scan_cursor=nil,records=nil,
   seats={},selected={},pops={},statuses={},overflow_budget=8,eviction_cursor=0}
  for i=1,96 do self.seats[i]={} end
  local ground_view=ground_projection and ground_projection.new(renderer)
  function self:ground_stats()return ground_view and ground_view.stats end
  function self:clear()
+  if flame_range then flame_range:clear() end
   if ground_view and ground_view.clear then ground_view:clear() end
   if boss_icons then boss_icons:clear() end
   if visibility then visibility:clear() end
-  erase(self.bursters);erase(self.others)
+  erase(self.destiny_targets);erase(self.bursters);erase(self.others)
   for i=1,96 do self.seats[i].record=nil;self.seats[i].origins=nil end
   erase(self.pops)
   self.selected={}
   self.records,self.scan_cursor=nil,nil
-  self.burster_cursor,self.other_cursor,self.eviction_cursor=0,0,0
+  self.destiny_cursor,self.burster_cursor,self.other_cursor,self.eviction_cursor=0,0,0,0
  end
  local function project(camera,x,y,z,scale)
   if not finite(x) or not finite(y) or not finite(z) then return end
@@ -148,7 +156,7 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
   if self.records~=records then self.scan_cursor=nil end
   self.records=records
   self.overflow_budget=8
-  erase(self.bursters);erase(self.others)
+  erase(self.destiny_targets);erase(self.bursters);erase(self.others)
   if type(records)~="table" then return end
   for visit=1,2048 do
    local ok,unit,record=pcall(next,records,self.scan_cursor)
@@ -157,7 +165,8 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
    self.scan_cursor=unit
    if unit==nil then break end
    if type(record)=="table" and eligible(record) then
-    local target=record.breed=="chaos_poxwalker_bomber" and self.bursters or self.others
+    local marked=destiny_marked(record)
+    local target=marked and self.destiny_targets or (record.breed=="chaos_poxwalker_bomber" and self.bursters or self.others)
     target[#target+1]=record
    end
   end
@@ -187,6 +196,11 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
    local camera_position=Camera.local_position(camera)
    return (head.x-camera_position.x)^2+(head.y-camera_position.y)^2+(head.z-camera_position.z)^2>1600
   end
+  local function dot_state(head)
+   if not dot_enabled(record) then return false,nil end
+   if not flame_range then return true,nil end
+   return flame_range:marker(record,head,boss_marker_style and boss_marker_style.get(record,mod))
+  end
   local rgb=record.rgb
   if type(rgb)~="table" or not finite(rgb[1]) or not finite(rgb[2]) or not finite(rgb[3]) then return end
   if Unit.has_node and Unit.has_node(record.unit,"j_head") then
@@ -197,7 +211,10 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
     if dot_enabled(record) then
      local unused;unused,head_y=project(camera,head.x,head.y,head.z,scale)
     end
-    return x,y-24,bar_factor(record,camera),head_y and head_y-9,distant(head)
+    local show_dot,range_border=dot_state(head)
+    local dot_only=distant(head)
+    if not show_dot and (dot_only or not eligible_without_dot(record)) then return end
+    return x,y-24,bar_factor(record,camera),head_y and head_y-9,dot_only,show_dot,range_border
    end
    return
   end
@@ -210,7 +227,10 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
    if dot_enabled(record) then
     local unused;unused,head_y=project(camera,p.x,p.y,p.z+(record.height or (tall and 3.2 or 2.05)),scale)
    end
-   return x,y-24,bar_factor(record,camera),head_y and head_y-9,distant(head)
+   local show_dot,range_border=dot_state(head)
+   local dot_only=distant(head)
+   if not show_dot and (dot_only or not eligible_without_dot(record)) then return end
+   return x,y-24,bar_factor(record,camera),head_y and head_y-9,dot_only,show_dot,range_border
   end
  end
  local function bar(record,x,y,ui,seat,camera)
@@ -219,6 +239,7 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
   local r,color=self.renderer,self.color
   x=x-40
   color[2],color[3],color[4]=record.rgb[1],record.rgb[2],record.rgb[3]
+  local overhead_top=y-1
   local has_bar=not seat.dot_only and option("health_display_enabled",true) and (record.elite or record.specialist) and finite(record.fraction)
   if has_bar then
    local factor=seat.bar_scale or 1
@@ -246,7 +267,7 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
   end
   local marker=selected_marker(record)
   local boss_style=boss_marker_style and boss_marker_style.get(record,mod)
-  if boss_style~=0 and dot_enabled(record) then
+  if boss_style~=0 and seat.show_dot~=false and dot_enabled(record) then
    local dot_y=seat.dot_y or y+15
    -- Match the enemy color even without a health bar or body outline.
    local tint=dot_groups and dot_groups.white_dot(record) and dot_white or color
@@ -262,6 +283,7 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
    local fill_rows=large_dot and monster_fill or dot_fill
    local border_rows=large_dot and monster_border or dot_border
    local contrast=record.boss and dot_white or (option("weakspot_high_contrast_enabled",true) and dot_contrast(tint) or nil)
+   if seat.range_border~=nil then contrast=seat.range_border and dot_contrast(tint) or nil end
    local icon_outline=daemonhost and daemon_warning and daemon_warning.opposite_tint(tint,daemonhost_outline) or nil
    local icon_drawn=boss_icons and boss_style==3 and boss_icons:draw(record.breed,ui,x+40,dot_y,tint,self.time,icon_outline)
    if not icon_drawn and contrast then
@@ -296,6 +318,7 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
      tint=phase==0 and pink or red
     end
     if self.icons and self.icons.draw(r,ui,marker,ix,iy,23,size,tint) then
+     overhead_top=math.min(overhead_top,iy)
      origin_count=origin_count+1
      local origin=seat.origins[origin_count] or {color={255,0,255,255}}
      origin.x,origin.y=ix+size/2,iy+size/2
@@ -315,6 +338,7 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
       local at_max=finite(status.count) and finite(limit) and limit>1 and status.count>=limit
       local tint=option("debuff_pulse_enabled",true) and at_max and math.floor((self.time or 0)*6)%2==1 and white or nil
       if self.icons.draw(r,ui,status.kind,ix,iy,23,size,tint) then
+       overhead_top=math.min(overhead_top,iy)
        local red,green,blue=255,245,245
        if self.icons.color then red,green,blue=self.icons.color(status.kind) end
        origin_count=origin_count+1
@@ -344,6 +368,7 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
          end
         end
         local tx,ty=ix+(size-width)/2-bearing_x,iy+(size-height)/2-bearing_y
+        overhead_top=math.min(overhead_top,ty+bearing_y-1)
         -- White number with a dark outline remains legible over either pulse phase.
         for _,offset in ipairs(shadow_offsets) do
          r.draw_text(ui,text,render_font_size,font,Vector3(tx+offset[1],ty+offset[2],24),Vector2(size,size),black,self.text_options)
@@ -356,6 +381,11 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
    end
   end
   for i=#seat.origins,origin_count+1,-1 do seat.origins[i]=nil end
+  if destiny_marked(record) then
+   -- Follow the top of the visible icon/count stack as debuffs grow or expire.
+   -- The diamond extends 11 pixels below its center; leave 12 clear pixels.
+   destiny.draw(r,ui,x+40,overhead_top-23)
+  end
  end
  local function draw_contents(hud,ui,records,segments,show_health,time,ground_only)
   if not ground_only then self.time=finite(time) and time or 0 end
@@ -369,6 +399,7 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
   if ground_only then return end
   camera_sampled=false
   reset_options()
+  if flame_range then flame_range:begin_frame() end
   if not show_health or type(records)~="table" then self:clear();return end
   if self.records~=records then self:refresh(records) end
   -- Retain visible seats; record references and pixel buffers are reused.
@@ -376,8 +407,10 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
    local seat=self.seats[i]
    local record=seat.record
    if record then
-    local ok,x,y,factor,dot_y,dot_only=pcall(locate,record,records,camera,scale)
-    if ok and x then seat.x,seat.y,seat.bar_scale,seat.dot_y,seat.dot_only=x,y,factor,dot_y,dot_only
+    local ok,x,y,factor,dot_y,dot_only,show_dot,range_border=pcall(locate,record,records,camera,scale)
+    if ok and x then
+     seat.x,seat.y,seat.bar_scale,seat.dot_y,seat.dot_only=x,y,factor,dot_y,dot_only
+     seat.show_dot,seat.range_border=show_dot,range_border
     else
      local checked,dead=false,false
      if record.is_dead then checked,dead=pcall(record.is_dead) end
@@ -396,12 +429,16 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
    for i=1,96 do if not self.seats[i].record then return self.seats[i] end end
    if not burster then return end
    for i=1,96 do
-    if self.seats[i].record.breed~="chaos_poxwalker_bomber" then return self.seats[i] end
+    local candidate=self.seats[i].record
+    if candidate.breed~="chaos_poxwalker_bomber" and not destiny_marked(candidate) then return self.seats[i] end
    end
    if self.overflow_budget>0 then
     self.overflow_budget=self.overflow_budget-1
-    self.eviction_cursor=self.eviction_cursor%96+1
-    return self.seats[self.eviction_cursor]
+    for _=1,96 do
+     self.eviction_cursor=self.eviction_cursor%96+1
+     local seat=self.seats[self.eviction_cursor]
+     if not destiny_marked(seat.record) then return seat end
+    end
    end
   end
   local function batch(list,cursor_name,limit)
@@ -413,12 +450,13 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
     local record=list[cursor]
     if not self.selected[record] then
      -- One stale unit/temporary engine vector must not disable other bars.
-     local ok,x,y,factor,dot_y,dot_only=pcall(locate,record,records,camera,scale)
+     local ok,x,y,factor,dot_y,dot_only,show_dot,range_border=pcall(locate,record,records,camera,scale)
      if ok and x then
-      local seat=choose_seat(record.breed=="chaos_poxwalker_bomber")
+      local seat=choose_seat(record.breed=="chaos_poxwalker_bomber" or destiny_marked(record))
       if seat then
        if seat.record then self.selected[seat.record]=nil end
        seat.record,seat.x,seat.y,seat.bar_scale,seat.dot_y,seat.dot_only=record,x,y,factor,dot_y,dot_only
+       seat.show_dot,seat.range_border=show_dot,range_border
        seat.origins=nil
        self.selected[record]=seat
       end
@@ -427,6 +465,8 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
    end
    self[cursor_name]=cursor
   end
+  -- Process native class targets before crowd rotation can consume the seats.
+  batch(self.destiny_targets,"destiny_cursor",8)
   batch(self.bursters,"burster_cursor",64)
   batch(self.others,"other_cursor",128)
   for i=1,96 do
@@ -463,7 +503,7 @@ function View.new(renderer,icons,ground_projection,visibility,mod)
  end
  function self:has_work(records)
   -- A removed last unit can still own a seat and a pending death burst.
-  if #self.pops>0 or next(self.selected)~=nil or #self.bursters>0 or #self.others>0 then return true end
+  if #self.pops>0 or next(self.selected)~=nil or #self.destiny_targets>0 or #self.bursters>0 or #self.others>0 then return true end
   return type(records)=="table" and next(records)~=nil
  end
  function self:draw(hud,ui,records,segments,show_health,time,ground_only)
