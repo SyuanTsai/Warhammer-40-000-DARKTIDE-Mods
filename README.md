@@ -270,21 +270,10 @@
 
 ### [Markers Improved All-in-One](https://www.nexusmods.com/warhammer40kdarktide/mods/447)
     標記一體化 整合包
-- MOD 網站最後更新日期：Last updated 12 December 2026, 11:21PM
-- MOD 版本：2.18.1
-- MOD 檔案名稱：Markers Improved All-in-One 447 2.18.1 2026-12-12T15-21Z iYOupYWfT.zip
-- 手動維護最後下載日期：2026-12-13
-- Nexus MOD ID: 447
-- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/447
-- Nexus page version: 2.18.1
-- Nexus last updated: 2026-12-12T15:21:32.0000000+00:00
-- Main file ID: 10724
-- Main file version: 2.18.1
-- Main file uploaded at UTC: 2026-12-12T15:21:32.0000000+00:00
-- Archive filename: Markers Improved All-in-One 447 2.18.1 2026-12-12T15-21Z iYOupYWfT.zip
-- Archive size bytes: 147767
-- Archive SHA-256: 8548a91e76838903c29fd58b534600e38bc734d0050bccaafa24d0f4472c8957
-- Acquisition method: manual-queue
+- MOD 網站最後更新日期：Last updated 08 December 2026, 05:12PM
+- MOD 版本：2.18.0
+- MOD 檔案名稱：Markers Improved All-in-One 447 2.18.0 2026-12-08T09-12Z FQPKZQvAQ
+- 手動維護最後下載日期：2026-12-10
 
 ### [Danger Zone](https://www.nexusmods.com/warhammer40kdarktide/mods/440)
     危險區域 - 顯示危險的範圍 爆桶、惡魔宿主...等
