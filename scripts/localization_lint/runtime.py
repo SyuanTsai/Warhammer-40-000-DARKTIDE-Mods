@@ -282,7 +282,8 @@ def compare_survival(old, new, *, old_source=b"", new_source=b"", verified=None)
         start = 'return["' + prefix.decode("utf-8")
         old_keys = {key for key in old if key.startswith(start)}
         new_keys = {key for key in new if key.startswith(start)}
-        if old_keys != new_keys:
+        # 只新增 key 不會讓 OLD 繁中消失；新 key 的翻譯由缺繁中檢查負責。
+        if old_keys - new_keys:
             errors.append(f"動態 key 清單改變（來源前綴 {prefix.decode('utf-8')}）："
                           f"移除 {sorted(old_keys - new_keys)}；新增 {sorted(new_keys - old_keys)}")
     for key, fields in sorted(old.items()):

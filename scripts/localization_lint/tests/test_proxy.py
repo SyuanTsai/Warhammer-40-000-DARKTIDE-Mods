@@ -275,7 +275,7 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
         new = load_localization(MOOD_SOURCE, mood_types=("a", "c"))
         with self.assertRaisesRegex(LocalizationValidationError, "(?s)mood_b.*mood_c"):
             compare_localizations(old, new, old_source=MOOD_SOURCE, new_source=MOOD_SOURCE)
-        with self.assertRaisesRegex(LocalizationValidationError, "mood_c"):
+        with self.assertRaisesRegex(LocalizationValidationError, r"mood_types 清單改變.*新增 \['c'\]"):
             validate_survival(MOOD_SOURCE, MOOD_SOURCE, old_mood_types=("a",), new_mood_types=("a", "c"))
 
     # Scenario: A generator filters out a newly injected mood in both revisions.
@@ -285,6 +285,17 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
         source = source.replace(b'end; return', b'end end; return')
         with self.assertRaisesRegex(LocalizationValidationError, "mood_types.*c"):
             validate_survival(source, source, old_mood_types=("a",), new_mood_types=("a", "c"))
+
+    # Scenario: A dynamic-key generator keeps every old key and adds new ones.
+    # Purpose: Additions cannot lose OLD zh-TW, so they pass; any removal is still blocked.
+    def test_InterT56_dynamic_key_additions_only_pass_but_removals_block(self):
+        def source(names):
+            listed = ", ".join(f'"{name}"' for name in names)
+            return (f'local t = {{}}\nfor _, n in ipairs({{{listed}}}) do\n'
+                    f'    t["x_" .. n] = {{en = n, ["zh-tw"] = "甲" .. n}}\nend\nreturn t\n').encode()
+        self.assertEqual(validate_survival(source(["a"]), source(["a", "b"])), [])
+        with self.assertRaisesRegex(LocalizationValidationError, "(?s)動態 key 清單改變.*x_a"):
+            validate_survival(source(["a", "b"]), source(["b", "c"]))
 
     # Scenario: A proxy translation disappears or becomes an empty string.
     # Purpose: An unknown prior value does not excuse deleting its translation slot.
