@@ -24,6 +24,9 @@ local SOURCELESS_DEBUFFS = {
             -- Zealot Fire and Fury: game 1.13.0 adds the burn with no owner_unit, so its
             -- ticks also have no attacker (zealot_buff_templates, zealot_resist_death_fire).
             zealot = "zealot_resist_death_fire",
+            -- Dauntless: a ranged hit on a burning enemy adds a burn stack with no owner_unit
+            -- (dauntless_buff_templates, dauntless_passive_shooting_burning_enemy_gives_burn).
+            dauntless = "dauntless_passive_shooting_burning_enemy_gives_burn",
         },
         dot_profile = "burning",
     },

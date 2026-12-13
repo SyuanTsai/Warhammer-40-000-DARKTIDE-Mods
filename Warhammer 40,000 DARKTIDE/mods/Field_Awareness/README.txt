@@ -1,3 +1,28 @@
+FIELD AWARENESS 1.7.3 - TWINS MISSION CRASH FIX
+December 10, 2026
+
+Fixed a crash in the Orthus Offensive / Twins mission when mission gas is
+created. Field Awareness now verifies the native gas volume exists before
+reading its shape. Unsupported gas objects keep the normal fog warning.
+The fix was tested through the Twins encounter after reproducing the crash.
+
+Performance diagnostics and trash-mob recording default to Off and require
+an explicit opt-in. Routine developer traces also respect those switches.
+No screenshot captures, private settings, or automatic Windows helper startup
+are included. The private development screenshot hotkey is not in this release.
+Existing settings remain separate from this download.
+
+The partial-body / missing-head outline issue remains under investigation.
+
+See UPDATING.txt for installation and update instructions.
+
+EARLIER RELEASE HISTORY (historical notes below)
+
+FIELD AWARENESS 1.7.2 - TRASH-MOB OUTLINE DEBUGGER
+December 8, 2026: I added a trash-mob outline debugger to investigate intermittent bright orange outlines during hordes. Record trash-mob outlines appears below performance diagnostics and defaults to Off. The optional Windows recorder saves game-window images and exports a local report at the end of each match.
+For setup and report locations, see tools/outline_recorder/README.txt.
+FIELD AWARENESS 1.7.1 - OUTLINE RECORDING SWITCH
+December 8, 2026: I added a saved Record trash-mob outlines switch below performance diagnostics for players with the separate horde recorder installed. It defaults to Off.
 FIELD AWARENESS 1.7.0 - IVORY TEAMMATE COIN
 
 October 23, 2026: The human squadmate clasped-hands coin now uses warm ivory

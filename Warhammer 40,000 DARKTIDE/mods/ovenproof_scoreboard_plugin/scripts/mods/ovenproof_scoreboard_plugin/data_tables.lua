@@ -13,6 +13,7 @@ mod.melee_lessers = {
     ["chaos_lesser_mutated_poxwalker"] = true,
     ["cultist_vanguard"] = true,
     ["renegade_vanguard"] = true,
+    ["chaos_poxwalker_spewer"] = true,
 }
 mod.ranged_lessers = {
     ["cultist_assault"] = true,
@@ -69,7 +70,7 @@ mod.bosses = {
 mod.skip = {
     ["chaos_mutator_ritualist"] = true,
     ["cultist_ritualist"] = true,
-    -- what the fuck is "nurgle_flies" (@Backup158: It's an expeditions thing)
+    -- what the fuck is "nurgle_flies" (@Backup158: It was an expeditions thing at first)
 }
 -- ==============================================================
 -- Damage Types
@@ -86,6 +87,7 @@ mod.melee_damage_profiles = {
     ["powermaul_shield_block_special"] = true,
     ["powermaul_p3_arc_chain_lightning_link_damage"] = true, -- Skitarii arc maul jumps
     ["chain_lightning_killing_blow"] = true,
+    ["dauntless_whip_electrocution"] = true, -- Sister Novitiate whip shock
 }
 mod.ranged_attack_types = {
     ["ranged"] = true,
@@ -176,6 +178,9 @@ mod.companion_damage_profiles = {
     ["companion_servo_skull_flamer"] = true,
 }
 
+-- #################
+-- Damage Over Time
+-- #################
 mod.bleeding_damage_profiles = {
     ["bleeding"] = true,
     ["psyker_stun"] = true, -- Mortis Trials psyker bleed
@@ -187,9 +192,6 @@ mod.burning_damage_profiles = {
     ["liquid_area_fire_burning"] = true,
     ["flamer_assault"] = true, -- Zealot unkillable burn stacks. This was reported as PBB a year ago but that actually just uses "burning" (zealot_resist_death_fire). I also see it as an explosive knockback thing generally
     ["phosphor_burning"] = true, -- phosphor burns from pistol and servo skull blitz. can't distinguish between the two so here it goes.
-}
-mod.warpfire_damage_profiles = {
-    ["warpfire"] = true,
 }
 mod.electrocution_damage_profiles = {
     ["shockmaul_stun_interval_damage"] = true,
@@ -208,6 +210,10 @@ mod.electrocution_damage_profiles = {
     ["force_field_chain_jump_damage"] = true, -- Skitarii Integrated Refraction Emitter with Voltaic Resistance
     ["cryptic_arc_shock_damage"] = true, -- Skitarii force field arc and discharge arc
     ["cryptic_arc_grenade_shock_damage"] = true, -- Skitarii Arc grenade direct damage?
+    ["dauntless_whip_electrocution"] = true, -- Sister Novitiate whip shock
+}
+mod.warpfire_damage_profiles = {
+    ["warpfire"] = true,
 }
 mod.toxin_damage_profiles = {
     ["toxin_variant_1"] = true,	
@@ -215,6 +221,10 @@ mod.toxin_damage_profiles = {
     ["toxin_variant_3"] = true,
     ["horde_mode_self_propagating_toxin"] = true, -- hordes_buff_broker_tox_grenade_applies_self_propagating_toxin applies a toxin that's this?
     --"broker_toxin_stacks_stun_interval"] = true, -- stun only?
+}
+mod.holy_damage_profiles = {
+    ["dauntless_holy_damage"] = true,
+    ["dauntless_holy_stun"] = true,
 }
 mod.environmental_damage_profiles = {
     ["barrel_explosion"] = true,
@@ -227,6 +237,7 @@ mod.environmental_damage_profiles = {
     ["poxwalker_explosion"] = true,
     ["poxwalker_explosion_close"] = true,
     ["poxwalker_bomber_instakill"] = true,
+    ["nurgle_head_parasite"] = true, -- Hitting a spewer enemy that explodes
 }
 
 -- ==============================================================

@@ -202,6 +202,89 @@ $null = New-Item -ItemType Directory -Path (Split-Path -Parent $OutputPath) -For
         }).Count | Should -Be 1
     }
 
+    It 'reports the real Skill failure message on stderr and blocks every request of that MOD' {
+        $repository = Join-Path $TestDrive 'error-repository'
+        $skillRoot = Join-Path $TestDrive 'error-skill'
+        $modPath = 'Warhammer 40,000 DARKTIDE/mods/Example Mod'
+        $localizationPath = "$modPath/Example_localization.lua"
+        $requestPath = Join-Path $TestDrive 'error-requests.json'
+        $stderrPath = Join-Path $TestDrive 'error-stderr.txt'
+        $fakeSkillScript = Join-Path $skillRoot 'skills/auto-update-darktide-mod/scripts/New-LocalizationWorkset.ps1'
+        $luaJitPath = Join-Path $TestDrive 'error-luajit.exe'
+        $luaJitReceiptPath = Join-Path $TestDrive 'error-luajit-install-receipt.json'
+        $previousPythonPath = $env:PYTHONPATH
+
+        $null = New-Item -ItemType Directory -Path $repository -Force
+        $null = Invoke-ClassificationTestGit -Repository $repository -Arguments @('init', '-q')
+        $null = Invoke-ClassificationTestGit -Repository $repository -Arguments @('config', 'user.name', 'Pester Test')
+        $null = Invoke-ClassificationTestGit -Repository $repository -Arguments @('config', 'user.email', 'pester@example.invalid')
+        $null = Invoke-ClassificationTestGit -Repository $repository -Arguments @('commit', '-q', '--allow-empty', '-m', 'base')
+        $baseOid = Invoke-ClassificationTestGit -Repository $repository -Arguments @('rev-parse', 'HEAD')
+        $localizationFile = Join-Path $repository ($localizationPath.Replace('/', [IO.Path]::DirectorySeparatorChar))
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $localizationFile) -Force
+        [IO.File]::WriteAllText($localizationFile, 'return { requested = "Source" }', [Text.UTF8Encoding]::new($false))
+        $null = Invoke-ClassificationTestGit -Repository $repository -Arguments @('add', '--all')
+        $null = Invoke-ClassificationTestGit -Repository $repository -Arguments @('commit', '-q', '-m', 'head')
+        $headOid = Invoke-ClassificationTestGit -Repository $repository -Arguments @('rev-parse', 'HEAD')
+
+        $requestDocument = [ordered]@{
+            schemaVersion = 1
+            requests = @([ordered]@{ path = $localizationPath; modRelativePath = $modPath; key = 'return["requested"]' })
+        }
+        [IO.File]::WriteAllText($requestPath, ($requestDocument | ConvertTo-Json -Depth 10 -Compress), [Text.UTF8Encoding]::new($false))
+
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $fakeSkillScript) -Force
+        $null = Invoke-ClassificationTestGit -Repository $skillRoot -Arguments @('init', '-q')
+        $skillBranch = Invoke-ClassificationTestGit -Repository $skillRoot -Arguments @('symbolic-ref', '--short', 'HEAD')
+        $skillHeadReference = Join-Path $skillRoot ('.git/refs/heads/' + $skillBranch)
+        $skillCommit = & (Get-Command python).Source (Join-Path $script:PythonRepoRoot 'scripts/skill_pin.py') --sha
+        if ($LASTEXITCODE -ne 0) { throw 'Could not read the validated Skill pin.' }
+        Set-Content -LiteralPath $skillHeadReference -Value $skillCommit -NoNewline
+        $fakeSkillContent = @'
+[CmdletBinding()]
+param(
+    [string] $RepositoryRoot,
+    [string] $BaseOid,
+    [string] $ModRelativePath,
+    [string] $StagingModPath,
+    [string] $OutputPath,
+    [string] $LuaJitPath,
+    [string] $LuaJitReceiptPath,
+    [switch] $PassThru
+)
+[ordered]@{ result = 'blocked'; status = 'blocked'; reason = 'localization_entry_not_unique'; oldCount = 0 }
+'@
+        Set-Content -LiteralPath $fakeSkillScript -Value $fakeSkillContent -Encoding utf8
+        Set-Content -LiteralPath $luaJitPath -Value 'fake' -Encoding ascii
+        Set-Content -LiteralPath $luaJitReceiptPath -Value '{}' -Encoding ascii
+        $pathSeparator = [IO.Path]::PathSeparator
+        $env:PYTHONPATH = if ([string]::IsNullOrEmpty($previousPythonPath)) {
+            $script:PythonRepoRoot
+        } else {
+            $script:PythonRepoRoot + $pathSeparator + $previousPythonPath
+        }
+
+        Push-Location $repository
+        try {
+            $output = & $script:PwshPath -NoProfile -File $script:BridgePath `
+                -RequestPath $requestPath -PrBase $baseOid -PrHead $headOid -SkillRoot $skillRoot `
+                -LuaJitPath $luaJitPath -LuaJitReceiptPath $luaJitReceiptPath -PythonPath (Get-Command python).Source 2> $stderrPath
+        }
+        finally {
+            Pop-Location
+            $env:PYTHONPATH = $previousPythonPath
+        }
+
+        $stderr = Get-Content -LiteralPath $stderrPath -Raw
+        $stderr | Should -Not -Match 'Error formatting a string'
+        $stderr | Should -Match ([regex]::Escape("Skill classification failed for ${modPath}: New-LocalizationWorkset did not write its workset file."))
+        $classificationJson = ConvertFrom-Json -InputObject ($output -join "`n")
+        $classificationJson.classifications.Count | Should -Be 1
+        $classificationJson.classifications[0].key | Should -Be 'return["requested"]'
+        $classificationJson.classifications[0].status | Should -Be 'blocked'
+        $classificationJson.classifications[0].action | Should -Be 'BLOCKED'
+    }
+
     It 'fails when the receipt-managed LuaJIT executable is missing' {
         $receipt = Join-Path $TestDrive 'install-receipt.json'
         Set-Content -LiteralPath $receipt -Value '{}' -Encoding utf8

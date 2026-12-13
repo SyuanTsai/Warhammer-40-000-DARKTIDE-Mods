@@ -152,6 +152,7 @@ local AGGRO_BOSS_CONFIRM_SAMPLES = 4
 local AGGRO_TAUNT_CONFIRM_SAMPLES = 2
 local AGGRO_DEATH_FALLBACK_SAMPLES = 4
 local COMBAT_ABILITY_CHARGES_FIELD = "combat_ability_num_charges"
+local RESOURCE_ABILITY_SLOTS = { "combat_ability", "grenade_ability" }
 local _coherency_sample_timer = 0
 local _aggro_sample_timer = 0
 local interaction_results = InteractionSettings.results
@@ -591,6 +592,12 @@ local function _refresh_settings()
     _settings.boss_popup_y      = mod:get("boss_popup_y_offset") or -310
     _settings.boss_popup_bg_opacity = mod:get("boss_popup_bg_opacity") or 0
     _settings.show_live_scoreboard = mod:get("show_live_scoreboard") ~= false
+    _settings.enable_squad_loadouts = mod:get("enable_squad_loadouts") ~= false
+    _settings.enable_talent_tree = mod:get("enable_talent_tree") ~= false
+    _settings.enable_copy_build = mod:get("enable_copy_build") ~= false
+    _settings.enable_social_icons = mod:get("enable_social_icons") ~= false
+    _settings.enable_share_mode = mod:get("enable_share_mode") ~= false
+    _settings.enable_copy_picture = mod:get("enable_copy_picture") ~= false
     _refresh_live_archetype(_local_archetype_name())
     _settings.live_scoreboard_scale = (mod:get("live_scoreboard_scale") or 100) * 0.01
     _settings.live_scoreboard_x = mod:get("live_scoreboard_x_offset") or 0
@@ -882,6 +889,64 @@ function mod.order_scoreboard_players(players)
     return reordered
 end
 
+local ARCHETYPE_BY_ID = {}
+for i = 1, #ARCHETYPE_CATALOG do
+    ARCHETYPE_BY_ID[ARCHETYPE_CATALOG[i].id] = ARCHETYPE_CATALOG[i]
+end
+
+-- The class of a live player (profile) or a saved one (loadout snapshot, then the class icon).
+local function _share_class_id(player)
+    if type(player.profile) == "function" then
+        local profile = player:profile()
+        local archetype = profile and profile.archetype
+        if archetype and archetype.name then
+            return archetype.name
+        end
+    end
+
+    local snapshot = player.loadout_snapshot
+    if type(snapshot) == "table" and type(snapshot.archetype) == "string" then
+        return snapshot.archetype
+    end
+
+    local icon = player.string_symbol
+    for archetype_name, archetype_icon in pairs(UISettings.archetype_font_icon) do
+        if icon and icon == archetype_icon then
+            return archetype_name
+        end
+    end
+end
+
+local function _class_display_name(archetype_id)
+    local entry = ARCHETYPE_BY_ID[archetype_id]
+    if not entry then
+        return mod:localize("share_unknown_class")
+    end
+
+    local ok, localized = pcall(Localize, entry.localization_key)
+    return ok and type(localized) == "string" and localized ~= "" and localized or entry.fallback_name
+end
+
+-- Share mode: names by position in players, with the local player's left nil (shown as usual) and
+-- every other player shown by class; a repeated class is numbered ("Zealot", "Zealot 2").
+function mod.share_player_names(players)
+    local player_manager = Managers.player
+    local local_player = player_manager and player_manager:local_player_safe(1)
+    local local_id = local_player and _account_id(local_player)
+    local names, counts = {}, {}
+
+    for i = 1, #players do
+        local player = players[i]
+        if player ~= local_player and (not local_id or _account_id(player) ~= local_id) then
+            local class_name = _class_display_name(_share_class_id(player))
+            counts[class_name] = (counts[class_name] or 0) + 1
+            names[i] = counts[class_name] > 1 and string.format("%s %d", class_name, counts[class_name]) or class_name
+        end
+    end
+
+    return names
+end
+
 local function _gameplay_time()
     local time_manager = Managers.time
 
@@ -1041,8 +1106,60 @@ local function _read_combat_ability_charges(unit)
     end
 
     local charges = GameSession.game_object_field(game_session, game_object_id, COMBAT_ABILITY_CHARGES_FIELD)
+    -- The combat_ability component's resource, in both the local unit's server data state and a
+    -- husk's hud data state (player_unit_data_component_config.lua, player_husk_hud_data_component_config.lua).
+    local resource = GameSession.game_object_field(game_session, game_object_id, "combat_ability_resource")
 
-    return type(charges) == "number" and charges or nil, game_object_id
+    return type(charges) == "number" and charges or nil, game_object_id, type(resource) == "number" and resource or nil
+end
+
+-- Abilities that cost a resource instead of charges (the Dauntless Acts of Faith: faith) never
+-- lower num_charges. Either Dauntless slot takes any Act of Faith, and both draw from the combat
+-- pool (resource_pool_override, dauntless_abilities.lua), so both slots count. The equipped
+-- abilities with a cost from that pool (the empty slot's placeholder costs 0), or nil when the
+-- combat ability uses charges.
+function mod._resource_abilities(unit)
+    local extension = unit and ScriptUnit.has_extension(unit, "ability_system")
+    local abilities = extension and extension._equipped_abilities
+    local combat = abilities and abilities.combat_ability
+    if not combat or combat.usage_cost_type ~= "resource" then
+        return nil
+    end
+
+    local result
+    for _, slot in ipairs(RESOURCE_ABILITY_SLOTS) do
+        local ability = abilities[slot]
+        local cost = ability and ability.usage_cost_type == "resource"
+            and (slot == "combat_ability" or ability.resource_pool_override == "combat_ability")
+            and ability.resource_cost_per_use
+        if type(cost) == "number" and cost > 0 then
+            result = result or {}
+            result[#result + 1] = ability
+        end
+    end
+
+    return result
+end
+
+-- A drop of the combat pool (in resource units) is a use of the cheapest equipped ability that
+-- costs at least about the drop, or of the dearest when none does, if the drop is at least half
+-- its cost. Talents only lower costs, by the same share on both slots (the auto-chastise keystone:
+-- at most 12 %, 20 % with one slot empty; dauntless_buff_templates.lua, talent_settings_dauntless.lua),
+-- and regeneration moves the pool far less between two samples.
+function mod._resource_ability_used(drop, abilities)
+    local cheapest_fit, dearest
+    for _, ability in ipairs(abilities or {}) do
+        local cost = ability.resource_cost_per_use
+        if drop <= cost * 1.1 and (not cheapest_fit or cost < cheapest_fit.resource_cost_per_use) then
+            cheapest_fit = ability
+        end
+        if not dearest or cost > dearest.resource_cost_per_use then
+            dearest = ability
+        end
+    end
+
+    local chosen = cheapest_fit or dearest
+    return chosen and drop >= chosen.resource_cost_per_use * 0.5 and chosen or nil
 end
 
 local function _sample_combat_ability_uses(players)
@@ -1054,17 +1171,26 @@ local function _sample_combat_ability_uses(players)
         local aid = _account_id(player)
         if aid then
             local unit = player.player_unit
-            local charges, game_object_id = _read_combat_ability_charges(unit)
+            local charges, game_object_id, resource = _read_combat_ability_charges(unit)
             local previous = _combat_ability_charges[aid]
 
             if charges ~= nil then
-                if previous
-                        and previous.unit == unit
-                        and previous.game_object_id == game_object_id
-                        and charges < previous.charges then
+                local same = previous and previous.unit == unit and previous.game_object_id == game_object_id
+                local used = same and charges < previous.charges
+                local resource_ability
+                if same and not used and resource and previous.resource and resource < previous.resource then
+                    local precision = NetworkConstants and NetworkConstants.ability_resource_precision or 1000000
+                    resource_ability = mod._resource_ability_used((previous.resource - resource) / precision,
+                        mod._resource_abilities(unit))
+                    used = resource_ability ~= nil
+                end
+                if used then
                     _Stats.record("combat_ability_uses", aid, 1)
                     _runtime_stat_revision = _runtime_stat_revision + 1
-                    mod._forced_assist.on_ability_used(player, aid, _gameplay_time())
+                    -- Of the Acts of Faith, only the prayer opens Blessings of the Saint's revive window.
+                    if not resource_ability or resource_ability.name == "dauntless_prayer" then
+                        mod._forced_assist.on_ability_used(player, aid, _gameplay_time())
+                    end
                 end
 
                 if not previous then
@@ -1074,6 +1200,7 @@ local function _sample_combat_ability_uses(players)
                 previous.unit = unit
                 previous.game_object_id = game_object_id
                 previous.charges = charges
+                previous.resource = resource
             else
                 _combat_ability_charges[aid] = nil
             end
@@ -1352,7 +1479,7 @@ function mod.get_history()
 end
 
 function mod.open_player_social(account_id)
-    if mod._social then
+    if _settings.enable_social_icons and mod._social then
         return mod._social.request(account_id)
     end
 
@@ -1544,6 +1671,11 @@ function mod.scoreboard_detail_available(detail)
     return false
 end
 
+-- The names of a boss's Grudge Marks from their saved text (Stats.boss_marks_names).
+function mod.boss_marks_names(marks)
+    return _Stats and _Stats.boss_marks_names(marks) or {}
+end
+
 function mod.get_scoreboard_hint_text(show_enemy_details, show_dot_details, show_boss_details, show_survival_details, history)
     local parts = {}
 
@@ -1646,6 +1778,35 @@ local function _sort_scoreboard_detail_rows(rows)
 
         for index, row_index in ipairs(indices) do
             rows[row_index] = detail_rows[index]
+        end
+    end
+
+    -- A boss's Grudge Marks rows follow their boss row, which the sort above may have moved.
+    local marks_by_parent = nil
+    for i = 1, #rows do
+        local row = rows[i]
+        if row.boss_marks and row.parent then
+            marks_by_parent = marks_by_parent or {}
+            local list = marks_by_parent[row.parent] or {}
+            marks_by_parent[row.parent] = list
+            list[#list + 1] = row
+        end
+    end
+
+    if marks_by_parent then
+        local ordered = {}
+        for i = 1, #rows do
+            local row = rows[i]
+            if not row.boss_marks then
+                ordered[#ordered + 1] = row
+                local list = marks_by_parent[row.id]
+                for j = 1, list and #list or 0 do
+                    ordered[#ordered + 1] = list[j]
+                end
+            end
+        end
+        for i = 1, #ordered do
+            rows[i] = ordered[i]
         end
     end
 end
@@ -2012,6 +2173,12 @@ function mod.prepare_scoreboard_view_packages(players)
         return
     end
 
+    -- Only Squad Loadouts draws from the weapon frame and talent packages.
+    if not _settings.enable_squad_loadouts then
+        view_settings.package = { "packages/ui/views/options_view/options_view" }
+        return
+    end
+
     local archetypes = players and #players > 0 and {} or nil
     for i = 1, archetypes and #players or 0 do
         local snapshot = players[i].loadout_snapshot
@@ -2058,7 +2225,8 @@ local function _history_players()
                 account_id = aid,
                 name = player:name(),
                 archetype_icon = archetype_name and UISettings.archetype_font_icon[archetype_name],
-                loadout_snapshot = mod._loadout and mod._loadout.capture(profile),
+                loadout_snapshot = _settings.enable_squad_loadouts and mod._loadout
+                    and mod._loadout.capture(profile) or nil,
                 social_account_id = mod._social and mod._social.account_id_for_player(player) or nil,
                 rainbow_name = mod.has_rainbow_name(player) or nil,
             }
@@ -2100,7 +2268,7 @@ local function _player_snapshot(player)
         archetype_icon = archetype_name and UISettings.archetype_font_icon[archetype_name],
         slot = type(player.slot) == "function" and player:slot() or nil,
         is_human = player:is_human_controlled(),
-        loadout_snapshot = mod._loadout and mod._loadout.capture(profile),
+        loadout_snapshot = _settings.enable_squad_loadouts and mod._loadout and mod._loadout.capture(profile) or nil,
         social_account_id = mod._social and mod._social.account_id_for_player(player) or nil,
         rainbow_name = mod.has_rainbow_name(player) or nil,
     }
@@ -2505,6 +2673,50 @@ local function _try_restore_current_active_run()
     return _try_restore_active_run(_mission_metadata)
 end
 
+-- The mission fields a history file keeps, from the mission being played or just ended.
+local function _history_mission()
+    local game_mode = Managers.state and Managers.state.game_mode
+
+    return {
+        mission_name = _mission_metadata.mission_name,
+        map_id = _mission_metadata.mission_name,
+        category = _mission_metadata.category,
+        circumstance_name = _mission_metadata.circumstance_name,
+        challenge = _mission_metadata.challenge,
+        resistance = _mission_metadata.resistance,
+        outcome = _mission_metadata.outcome,
+        havoc_rank = _history_havoc_rank() or _mission_metadata.havoc_rank,
+        havoc_data = _mission_metadata.havoc_data,
+        is_expedition = _mission_metadata.is_expedition,
+        game_mode_name = game_mode and game_mode:game_mode_name() or _mission_metadata.game_mode_name,
+    }
+end
+
+-- Difficulty text, outcome ("won", "lost" or nil) and modifier lines of a saved scoreboard, or of the
+-- mission that just ended when snapshot is nil (end screen); nil without a known mission.
+function mod.scoreboard_mission_info(snapshot)
+    if not _History then
+        return nil
+    end
+
+    local mission = snapshot and snapshot.mission
+    if not snapshot and (_mission_metadata.mission_name or _mission_metadata.map_id) then
+        mission = _history_mission()
+    end
+
+    local difficulty = type(mission) == "table" and _History.game_type_display(mission)
+        or snapshot and (snapshot.game_type_display or snapshot.difficulty_display)
+    if not difficulty then
+        return nil
+    end
+
+    return {
+        difficulty = difficulty,
+        outcome = snapshot and _History.entry_outcome(snapshot) or type(mission) == "table" and mission.outcome or nil,
+        modifiers = _History.mission_conditions_display(snapshot or { mission = mission }),
+    }
+end
+
 function mod.get_scoreboard_title_text(snapshot)
     local title = mod:localize("loc_another_scoreboard_view_display_name") or "Scoreboard"
     if not _History then
@@ -2579,24 +2791,9 @@ local function _save_history_snapshot(players)
         return
     end
 
-    local mission = {
-        mission_name = _mission_metadata.mission_name,
-        map_id = _mission_metadata.mission_name,
-        category = _mission_metadata.category,
-        circumstance_name = _mission_metadata.circumstance_name,
-        challenge = _mission_metadata.challenge,
-        resistance = _mission_metadata.resistance,
-        outcome = _mission_metadata.outcome,
-        havoc_rank = _history_havoc_rank() or _mission_metadata.havoc_rank,
-        havoc_data = _mission_metadata.havoc_data,
-        is_expedition = _mission_metadata.is_expedition,
-    }
-    local game_mode = Managers.state and Managers.state.game_mode
-    mission.game_mode_name = game_mode and game_mode:game_mode_name() or _mission_metadata.game_mode_name
-
     local saved = _History.save({
         duration = mod.get_scoreboard_duration(),
-        mission = mission,
+        mission = _history_mission(),
         players = players,
         sections = sections,
     })
@@ -2977,6 +3174,11 @@ function(func, self, result, interactor_unit, ...)
                         or interaction_type == "remove_net" or interaction_type == "pull_up" then
                     mod._forced_assist.on_interaction_success(self._unit)
                 end
+                -- The game's "saved" assists (knocked down, netted, ledge), which a Dauntless
+                -- passive passes on to nearby allies.
+                if interaction_type == "revive" or interaction_type == "remove_net" or interaction_type == "pull_up" then
+                    mod._forced_assist.on_save_done(aid, _gameplay_time())
+                end
 
                 if interaction_type == "revive" or interaction_type == "rescue" then
                     _Stats.record("revives_and_rescues", aid, 1)
@@ -2997,8 +3199,9 @@ end)
 -- Forced assists (servo skull, Veteran shout) have no player interaction; see AnotherScoreboard_forced_assist.
 -- Dedicated/remote server: the skull's effect arrives as an RPC.
 mod:hook_safe("FxSystem", "rpc_start_template_effect",
-function(self, channel_id, buffer_index, template_id, optional_unit_id)
-    local template_name = template_id and NetworkLookup.effect_templates[template_id]
+function(self, channel_id, effect_template_handler_lookup_id, buffer_index, template_id, optional_unit_id)
+    -- rawget: a NetworkLookup table dumps itself to the log and raises an error on an unknown key.
+    local template_name = template_id and rawget(NetworkLookup.effect_templates, template_id)
     if template_name ~= "companion_servo_skull_heal_effect" then return end
     local unit_spawner = Managers.state and Managers.state.unit_spawner
     mod._forced_assist.on_effect_started(template_name, unit_spawner and optional_unit_id and unit_spawner:unit(optional_unit_id))
@@ -3444,6 +3647,8 @@ local SCOREBOARD_APPEARANCE_SETTINGS = {
     scoreboard_theme = true, scoreboard_text_scale = true, local_player_first = true,
     alternating_row_shading = true, highlight_best = true, highlight_worst = true, exact_damage_numbers = true,
     show_local_clock = true, local_clock_format = true, local_clock_seconds = true,
+    enable_squad_loadouts = true, enable_talent_tree = true, enable_copy_build = true,
+    enable_social_icons = true, enable_share_mode = true, enable_copy_picture = true,
 }
 local BOSS_POPUP_PREVIEW_SETTINGS = {
     scoreboard_theme = true, boss_popup_scale = true, boss_popup_duration = true, boss_popup_x_offset = true,
@@ -3530,6 +3735,7 @@ function mod.on_setting_changed(setting_id)
             display_name = "Boss Damage Preview",
             total_damage = 12345,
             max_health = 50000,
+            marks = "loc_grudge_marks_life_steal|loc_grudge_marks_cursed_aura",
             players = {
                 { aid = "You", damage = 5000, pct = 40 },
                 { aid = "Teammate A", damage = 3500, pct = 28 },

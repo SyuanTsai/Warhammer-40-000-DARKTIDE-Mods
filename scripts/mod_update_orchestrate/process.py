@@ -32,8 +32,9 @@ from .merge import change_summary, merge_tree, private_changes
 from .pr import (
     branch_for, current_pr, publish, require_reviewed_input, resolve_update, stage_raw, sync_term_review, upstream_commit,
 )
-from .records import (PENDING, insert_readme, mark_private_readme, readme_sections, removed_entry, removed_readme_entry,
-                      update_hash, update_readme, updates, validate_removed_readme)
+from .records import (PENDING, insert_readme, mark_private_readme, readme_blob, readme_sections, removed_entry,
+                      removed_readme_entry, update_hash, update_readme, updates, validate_staged_readme,
+                      validate_staged_removed_readme)
 from .report import (
     blocked_units, cell, plain, pr_body, prepare_term_reviews, skipped_git_note, sync_term_review_translations,
     term_review_log, term_review_title, unquoted_note,
@@ -130,23 +131,28 @@ def removed_mod(root, git, base_oid, nexus_id, directory):
             or WINDOWS_DEVICE.fullmatch(directory.partition(".")[0].rstrip())):
         raise removed_block("C2", "目錄名稱含不安全字元")
     # Resolve ownership before registry mapping, which intentionally excludes removed README entries.
+    folded = directory.casefold()
     normalized = _normalized_name(directory)
+
+    def same_name(value):
+        return value.casefold() == folded or bool(normalized and _normalized_name(value) == normalized)
+
     for line in text.splitlines():
-        if ((entry := README_MOD.match(line)) and int(entry[2]) != nexus_id
-                and _normalized_name(entry[1]) == normalized):
+        if (entry := README_MOD.match(line)) and int(entry[2]) != nexus_id and same_name(entry[1]):
             raise removed_block("C5", "其他 README 條目指到同名目錄")
     errors = []
     overrides, _ = _load_overrides(root, errors)
-    if errors or any(value.casefold() == directory.casefold() for value in overrides.values()):
+    if errors or any(value.casefold() == folded for value in overrides.values()):
         raise removed_block("C5", "overrides 佔用目錄或格式無效")
     for path in (root / ".hash").glob("*"):
         if not path.is_file():
             continue
         fields = _read_hash(path)
+        filename = fields.get("filename")
+        names = (fields.get("mod"), path.stem, re.split(r"[\s-]", filename, maxsplit=1)[0] if filename else None)
         if (path.name.casefold() == (directory + ".hash").casefold()
-                or fields.get("repo_directory", "").casefold() == directory.casefold()
-                or any(_normalized_name(value) == normalized for value in
-                       (fields.get("mod", ""), path.stem, re.split(r"[\s-]", fields.get("filename", ""))[0]))):
+                or fields.get("repo_directory", "").casefold() == folded
+                or any(same_name(value) for value in names if value)):
             raise removed_block("C5", ".hash 已佔用目錄")
     result = removed_baseline(git, base_oid, directory)
     # Windows name collisions must also be rejected when Git has a different casing.
@@ -164,7 +170,7 @@ def protect_removed_old(ours, merged):
             old = load_localization(source)
             new = load_localization(merged.get(path, b"return {}"))
             for key, fields in old.items():
-                for field in _protected(fields):
+                for field in _protected(fields, key):
                     if new.get(key, {}).get(field) != fields[field]:
                         raise ValueError(f"OLD zh-TW 被覆蓋或遺失：{key} {field}")
     except ValueError as error:
@@ -248,10 +254,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
     nexus_id = receipt.nexus_id
     mod_path, _, hash_path = paths[:3]
     rename_from = (MODS / rename_route[0]["from"]).as_posix() if rename_route else None
-    original_rename_readme = (root / "README.md").read_bytes() if rename_route else None
     original_rename_order = load_order_bytes(root) if rename_route else None
     expected_order = rename.order(original_rename_order, rename_route[0]["from"], mod.directory) if rename_route else None
-    original_readme = (root / "README.md").read_bytes() if removed_route else None
     original_order = load_order_bytes(root) if removed_route else None
     hash_fields = _read_hash(root / hash_path) if (root / hash_path).exists() else {}
     base_archive = None
@@ -449,25 +453,34 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
     if formal:
         require_current_terminology_target(git, github, number, receipt, route, base_oid)
     section, classification = None, {}
+    # Start from the committed blob so a CRLF working tree (core.autocrlf) cannot rewrite line endings.
+    readme_base = readme_blob(git, base_oid)
     if rename_route:
-        expected_readme = rename.readme(original_rename_readme, nexus_id, values, receipt.mod_name)
+        expected_readme = rename.readme(readme_base, nexus_id, values, receipt.mod_name)
         readme.write_bytes(expected_readme)
         values.update(repo_directory=mod.directory, mod=mod.directory)
     elif route == "new":
         section, abstract, classification = choose_section(
             skill, readme_sections(readme), mod.name, "" if values["filename"] == PENDING else values["filename"],
             describe(new_tree), dry_run=dry_run)
-        insert_readme(readme, section, mod.name, abstract, values)
+        expected_readme = insert_readme(readme, section, mod.name, abstract, values, raw=readme_base)
     else:
         try:
-            update_readme(readme, nexus_id, values)
+            expected_readme = update_readme(readme, nexus_id, values, raw=readme_base)
         except ValueError as error:
             if removed_route:
                 raise removed_block("C7", str(error)) from error
             raise
         if private_files:
             values["private_fix"] = "true"
-            mark_private_readme(readme, nexus_id)
+            expected_readme = mark_private_readme(readme, nexus_id, raw=expected_readme)
+    if not removed_route:
+        try:
+            git("-c", "core.autocrlf=false", "add", "--", "README.md")
+            validate_staged_readme(git, expected_readme)
+        except ValueError:
+            git("restore", "--source", base_oid, "--staged", "--worktree", "--", "README.md")
+            raise
     update_hash(root / hash_path, values, mod.directory)
     if rename_route:
         # The source is a fully validated ordinary tree, inside this checkout.
@@ -486,7 +499,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         if load_order_bytes(root) != expected_order:
             raise rename.reject("Q3 load order 只可替換 token")
     if removed_route:
-        validate_removed_readme(original_readme, readme.read_bytes(), nexus_id)
+        git("-c", "core.autocrlf=false", "add", "--", "README.md")
+        validate_staged_removed_readme(git, base_oid, nexus_id)
         if load_order_bytes(root) != original_order:
             raise removed_block("C8", "mod_load_order.txt 不可變更")
     deleted = sorted(checkout.keys() - merged.keys())
@@ -549,7 +563,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         return None
     if localized_source_keys_by_path is not None and loc.localized_source_lint_keys:
         localized_source_keys_by_path[f"{mod_path}/{loc.relative}"] = loc.localized_source_lint_keys
-    return (title, body, conflicts, evidence) if formal else (title, body, conflicts)
+    publication = (title, body, conflicts, None if removed_route else expected_readme)
+    return (*publication, evidence) if formal else publication
 
 
 def restore(git, base_oid, paths):
@@ -738,12 +753,12 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                 raise
             publication = {}
             if formal:
-                title, body, conflicts, evidence = outcome
+                title, body, conflicts, expected_readme, evidence = outcome
                 if evidence is None:
                     raise ValueError("terminology publication requires independently verified proof")
                 publication["terminology_evidence"] = evidence
             else:
-                title, body, conflicts = outcome
+                title, body, conflicts, expected_readme = outcome
             resolved = {"archive", "layout", "registry", "budget", "localization", "localization-decision",
                         "main", "publication", "private-fix"}
             if conflicts:
@@ -754,9 +769,10 @@ def process(root, git, github, drive, processed, number, nexus_id, file_id, skil
                 pr_number = publish(git, github, previous, nexus_id, title, body,
                                     mode, conflicts, upstream_oid or base_oid, paths,
                                     route="update" if removed_route else route,
-                                    mod_staged=True, emit=emit, branch=branch,
+                                    mod_staged=True, emit=emit, branch=branch, expected_readme=expected_readme,
                                     **({"rename_from": paths[3]} if rename_route else {}),
                                     **({"keep_checkout": True} if removed_route else {}),
+                                    **({"removed_review": True} if name is not None else {}),
                                     **({"review": review} if review is not None else {}), **publication)
                 github.resolve(number, resolved, {"technical-localization"})
                 result = f"結果：已建 PR #{pr_number}（{github.pull_url(pr_number)}）"

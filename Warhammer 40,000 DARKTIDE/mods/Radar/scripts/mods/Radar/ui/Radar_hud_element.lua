@@ -3,19 +3,27 @@
 -- frame and guides, the optional map geometry layer, one pooled marker widget per target
 -- (icon, backplate, overlay, title icon, vertical arrow, marked ring, radius icon), marker
 -- brackets, value or distance texts and facing chevrons, the player's centre dot, the overview
--- scale legends, the zoom factor indicator and the on-screen nearby highlight brackets. It owns
--- the static presentation of every marker kind and the rules that pick a visual for a target.
+-- scale legends, the zoom factor indicator, the Pox Gas hazard indicator and the on-screen nearby
+-- highlight brackets. It owns the static presentation of every marker kind and the rules that
+-- pick a visual for a target.
 --
 -- Loaded by DMF from the `register_hud_element` call in `Radar_tracking.lua` and returned as
 -- the `HudElementRadar` class; it is not part of `shared_env` and reaches the runtime only
 -- through `mod` methods. Drawing helpers come from `Radar_hud_renderer.lua` and
 -- `Radar_hud_widgets.lua`, map geometry from `Radar_navmesh_renderer.lua` and
--- `Radar_strikemap_geometry.lua`, default colours from `Radar_color_settings.lua`.
+-- `Radar_strikemap_geometry.lua`, hazard patches, Pox Gas zones, hazard zones, the flash of a
+-- triggered barrel's marker and the Pox Gas hazard indicator from `Radar_hazard_patch_renderer.lua`,
+-- default colours from `Radar_color_settings.lua`.
 --
--- Layers relative to the radar's base layer are the frame (+1), map geometry (+2), brackets
--- (+4), marker icons (+5), overview legends (+30), screen highlights (+40) and the zoom
--- indicator (+50); a target's render layer is added to its bracket and icon layers. The file's main
--- chunk is close to LuaJIT's limit of 200 locals, so new constants belong in existing tables.
+-- Layers relative to the radar's base layer are the frame (+1) and the map geometry (+2), which
+-- with the layers the frame renderer and the Strikemap lines add reach +5, brackets (+13), marker
+-- icons (+14), overview legends and the Pox Gas hazard indicator (+30 to +32), screen highlights
+-- (+40) and the zoom indicator (+50); a target's render layer is added to its bracket and icon
+-- layers. The hazard patches, the Pox Gas zones and the hazard zones are drawn on the map
+-- geometry's own layer, after its fills, and the hazard zone icons on +7 over their dark outlines
+-- on +6. The layers a marker draws below its icon, an enemy's threat flash lowest, reach down to
+-- +11, and +8 to +10 are unused. The file's main chunk is close to LuaJIT's limit of 200 locals, so
+-- new constants belong in existing tables.
 -- classmod: HudElementRadar
 -- author: LucLeto
 local mod = get_mod("Radar")
@@ -28,6 +36,7 @@ local RadarHudRenderer = mod:io_dofile("Radar/scripts/mods/Radar/ui/Radar_hud_re
 local RadarHudWidgets = mod:io_dofile("Radar/scripts/mods/Radar/ui/Radar_hud_widgets")
 local RadarNavmesh = mod:io_dofile("Radar/scripts/mods/Radar/ui/Radar_navmesh_renderer")
 local RadarStrikemapGeometry = mod:io_dofile("Radar/scripts/mods/Radar/ui/Radar_strikemap_geometry")
+local RadarHazardPatches = mod:io_dofile("Radar/scripts/mods/Radar/ui/Radar_hazard_patch_renderer")
 local RadarColorSettings = mod:io_dofile("Radar/scripts/mods/Radar/Radar_color_settings")
 local Color = Color
 local Vector3 = Vector3
@@ -95,6 +104,7 @@ local PLAYER_CLASS_ICONS = {
     adamant = "content/ui/materials/icons/classes/adamant",
     broker = "content/ui/materials/icons/classes/broker",
     cryptic = "content/ui/materials/icons/classes/cryptic",
+    dauntless = "content/ui/materials/icons/classes/dauntless",
 }
 local PLAYER_STATE_ICONS = {
     dead = "content/ui/materials/icons/player_states/dead",
@@ -422,9 +432,18 @@ local ARTWORK_MODE_ICON_PRESENTATIONS = {
 }
 --- Presentation of every marker kind that has no dedicated visual builder.
 -- Entries are shared tables. `_target_visual` rewrites their colour fields for each target
--- before use, so any field that varies per target must be set on every draw. The Havoc emblems
--- of the Daemonhost, Captain and Karnak Twins fill their whole box, unlike the Monstrosity's
--- skull, so their `threat_icon_scale` draws them smaller inside the enemy threat frame.
+-- before use, so any field that varies per target must be set on every draw. The emblems of the
+-- Daemonhost, Captain, Karnak Twins and Rodin Karnak fill their whole box, unlike the
+-- Monstrosities' skull, so their `threat_icon_scale` draws them smaller inside the enemy threat
+-- frame. Rodin Karnak's emblem cuts his skull out of its art, so his `fill_icon`, the game's
+-- filled disc that the enemy backgrounds use, colours the skull from behind; at a `fill_base_size`
+-- of 29 the disc reaches past the skull and stays under the emblem's solid ring at every drawn size,
+-- which hides it while the emblem is opaque; while the marker fades, a little of the disc shows
+-- through the ring around the skull. The crates that Field Improvisation improves name the
+-- Consecrate icon as their `improved_icon`; `_target_visual` sets or clears their `overlay_icon`
+-- for every target, beside the icon by `overlay_anchor`. A deployed crate's icon art sits inside
+-- a wider transparent margin than a pickup crate's, so its `overlay_gap_ratio`, the gap as a share
+-- of its icon size, brings the upgrade icon as close to its art as on the pickups.
 local PRESENTATIONS = {
     enemy_daemonhost = {
         icon = "content/ui/materials/icons/circumstances/havoc/havoc_mutator_heinous_rituals",
@@ -453,6 +472,16 @@ local PRESENTATIONS = {
         size = 16,
         threat_icon_scale = 0.75,
     },
+    enemy_rodin_karnak = {
+        icon = "content/ui/materials/icons/circumstances/six_one_01",
+        color = _widget_color(255, 255, 64, 64),
+        accent_color = _widget_color(220, 255, 0, 0),
+        fill_icon = "content/ui/materials/hud/interactions/icons/default",
+        fill_color = _widget_color(255, 255, 255, 255),
+        fill_base_size = 29,
+        size = 16,
+        threat_icon_scale = 0.75,
+    },
     pickup_ammo_small = {
         icon = "content/ui/materials/hud/interactions/icons/ammunition",
         color = _widget_color(255, 240, 210, 80),
@@ -477,6 +506,10 @@ local PRESENTATIONS = {
         icon = "content/ui/materials/hud/interactions/icons/pocketable_ammo",
         color = _widget_color(255, 240, 210, 80),
         size = 18,
+        improved_icon = "content/ui/materials/icons/crafting/upgrade_item",
+        overlay_anchor = "center_left",
+        overlay_base_size = 10,
+        overlay_gap_ratio = -0.22,
     },
     medical_crate_deployable = {
         icon = "content/ui/materials/hud/interactions/icons/pocketable_medkit",
@@ -485,6 +518,10 @@ local PRESENTATIONS = {
         radius_color = MEDICAL_CRATE_RADIUS_WIDGET_COLOR,
         radius_meters = MEDICAL_CRATE_HEALING_RADIUS,
         size = 18,
+        improved_icon = "content/ui/materials/icons/crafting/upgrade_item",
+        overlay_anchor = "center_left",
+        overlay_base_size = 10,
+        overlay_gap_ratio = -0.05,
     },
     broker_stimm_field_crate_deployable = {
         icon = "content/ui/materials/icons/circumstances/havoc/havoc_mutator_stimmed_minions",
@@ -707,6 +744,11 @@ local PRESENTATIONS = {
     pickup_saints = LIVE_EVENT_ARTWORK_BY_KIND.pickup_saints.fallback,
     pickup_leftover = LIVE_EVENT_ARTWORK_BY_KIND.pickup_leftover.fallback,
     pickup_stolen_rations = LIVE_EVENT_ARTWORK_BY_KIND.pickup_stolen_rations.fallback,
+    saints_grudge_shrine = {
+        icon = "content/ui/materials/icons/mission_types/mission_type_horde",
+        color = _widget_color(255, 192, 160, 0),
+        size = 28,
+    },
     crate_unknown = {
         icon = "content/ui/materials/icons/engrams/engram_rarity_04",
         color = WHITE_WIDGET_COLOR,
@@ -741,6 +783,9 @@ local PRESENTATIONS = {
         icon = "content/ui/materials/icons/pocketables/hud/small/party_ammo_crate",
         color = _widget_color(255, 240, 210, 80),
         size = 14,
+        improved_icon = "content/ui/materials/icons/crafting/upgrade_item",
+        overlay_anchor = "center_left",
+        overlay_base_size = 8,
     },
     pocketable_anti_rad_stimm = {
         icon = "content/ui/materials/hud/interactions/icons/time_syringe",
@@ -791,6 +836,9 @@ local PRESENTATIONS = {
         icon = "content/ui/materials/icons/pocketables/hud/small/party_medic_crate",
         color = _widget_color(255, 38, 205, 26),
         size = 14,
+        improved_icon = "content/ui/materials/icons/crafting/upgrade_item",
+        overlay_anchor = "center_left",
+        overlay_base_size = 8,
     },
     pocketable_scripture = {
         icon = "content/ui/materials/icons/pocketables/hud/small/party_scripture",
@@ -936,7 +984,11 @@ local _draw_cache = {
 }
 --- Scratch tables reused by the text draws and the centre dot visual, so drawing text allocates nothing.
 -- `accent_color` holds the faded colour of the brackets and facing chevron of a marker that fades
--- with its height difference, so a shared colour is never changed.
+-- with its height difference, so a shared colour is never changed. `boxes` lists what a draw put
+-- beside the radar, the two overview legends and the zoom indicator, four numbers each (left,
+-- top, right, bottom), for the Pox Gas hazard indicator to keep clear of; `box_count` says how
+-- many of them the running draw has. A box is a pixel wider on every side than its exact place,
+-- since texts and arrows are drawn on whole pixels.
 local _marker_value_text_scratch = {
     position = { 0, 0, 0 },
     size = { 0, 0 },
@@ -949,6 +1001,8 @@ local _overview_scale_text_scratch = {
     size = { 0, 0 },
     color = { 255, 213, 226, 206 },
     options = {},
+    boxes = {},
+    box_count = 0,
 }
 local _self_visual = {
     icon = DEFAULT_INTERACTION_ICON,
@@ -1512,6 +1566,7 @@ local function _is_boss_enemy_kind(kind)
         or kind == "enemy_monstrosity"
         or kind == "enemy_captain"
         or kind == "enemy_karnak_twin"
+        or kind == "enemy_rodin_karnak"
 end
 
 --- Returns the display mode of an enemy kind, cached per kind.
@@ -1811,6 +1866,7 @@ local function _apply_overview_scale_icon(style, center_x, center_y, z, icon_siz
 end
 
 --- Draws the overview scale legends (the range in metres with arrows) below and beside the overview radar.
+-- The space each legend takes, its text with both arrows, is noted in the scratch `boxes`.
 local function _draw_overview_scale_overlay(self, ui_renderer, x, y, z, radar_size, radar_range)
     if not (mod.is_overview_mode_active and mod:is_overview_mode_active()) or mod:get("show_scale_legends") == false then
         return
@@ -1831,6 +1887,18 @@ local function _draw_overview_scale_overlay(self, ui_renderer, x, y, z, radar_si
     local x_text_center_y = y + radar_size + outside_gap + text_box_height * 0.5
     local y_text_center_x = x - outside_gap - math_max(text_box_width, icon_size) * 0.5
     local legend_color = _overview_scale_text_scratch.color
+    local boxes = _overview_scale_text_scratch.boxes
+    local arrow_reach = gap + icon_size
+
+    boxes[1] = center_x - text_box_width * 0.5 - arrow_reach - 1
+    boxes[2] = x_text_center_y - math_max(text_box_height, icon_size) * 0.5 - 1
+    boxes[3] = center_x + text_box_width * 0.5 + arrow_reach + 1
+    boxes[4] = x_text_center_y + math_max(text_box_height, icon_size) * 0.5 + 1
+    boxes[5] = y_text_center_x - math_max(text_box_width, icon_size) * 0.5 - 1
+    boxes[6] = center_y - text_box_height * 0.5 - arrow_reach - 1
+    boxes[7] = y_text_center_x + math_max(text_box_width, icon_size) * 0.5 + 1
+    boxes[8] = center_y + text_box_height * 0.5 + arrow_reach + 1
+    _overview_scale_text_scratch.box_count = 2
 
     content.normal_zoom_icon = nil
 
@@ -1991,17 +2059,21 @@ end
 --- Configures a pooled marker widget for one target's visual.
 -- Sets every layer's content, and the colour, position and size of each layer the target
 -- shows; the base icon or glyph, the backplate, the radius icon, the marked ring, the overlay
--- icon (centred by ratio of the base size, or anchored to the bottom right corner), the title
--- icon and the vertical arrow. A teammate's coherency layers are centred on the icon and drawn
+-- icon (centred by ratio of the base size, anchored to the bottom right corner, or beside the
+-- icon's left edge, vertically centred, in the marker colour when it has none of its own), the
+-- title icon and the vertical arrow. A teammate's coherency layers are centred on the icon and drawn
 -- below it, by the ratio of their base sizes to the icon's; the flash at the bottom, then the
 -- backplate, then the ring, which shares the brackets' layer. An enemy's threat layers are
 -- placed the same way, lowered by the visual's `decoration_layer_drop` (its render layer) so they
 -- stay below every marker's icon, and a visual's `icon_scale` draws the base icon that much smaller,
--- centred, once every other layer is placed from the full marker box. The flash is only set with the
--- ring; a flash left from an earlier target is never drawn without one, so a marker without a
--- ring skips both. A layer without content keeps its
--- old style, which no draw reads, and is styled again when a target shows it. An enemy pinned
--- by a mastiff is drawn without fill. A target that fades with its height difference draws every
+-- centred, once every other layer is placed from the full marker box. A visual's fill, which colours
+-- what an emblem's art cuts out, is centred on the base icon as it is drawn, by its ratio, one layer
+-- below it, so it shrinks with the icon's scale; it takes the share of its opacity the icon is drawn
+-- with, so it fades and is pinned with the icon, and is left out under an icon drawn invisible. The
+-- flash is only set with the ring; a flash left from an earlier target is never drawn without one,
+-- so a marker without a ring skips both. A layer without content keeps its old style, which no
+-- draw reads, and is styled again when a target shows it. An enemy pinned by a mastiff is drawn
+-- without fill. A target that fades with its height difference draws every
 -- layer with that share of its colour's opacity, set on the widget's own colours after they are
 -- copied, so the shared colours stay as they are. The widget is marked dirty when its texts or
 -- cached sizes change.
@@ -2027,6 +2099,7 @@ local function _apply_marker_widget(widget, visual, x, y, z, target, icon_size, 
     local glyph_icon = visual and visual.glyph or ""
     local plate_icon = visual and visual.plate_icon or nil
     local ring_icon = visual and visual.ring_icon or nil
+    local fill_icon = visual and visual.fill_icon or nil
     local overlay_icon = visual and visual.overlay_icon or nil
     local title_icon = visual and visual.title_icon or nil
     local suppress_enemy_fill = target and target.disabled_by_mastiff == true
@@ -2047,6 +2120,10 @@ local function _apply_marker_widget(widget, visual, x, y, z, target, icon_size, 
 
     if elevation_alpha ~= nil then
         color[1] = _scaled_alpha(color[1], elevation_alpha)
+    end
+
+    if color[1] <= 0 then
+        fill_icon = nil
     end
 
     local value_text = visual and visual.value_text or ""
@@ -2070,6 +2147,7 @@ local function _apply_marker_widget(widget, visual, x, y, z, target, icon_size, 
     content.glyph_icon = glyph_icon
     content.plate_icon = plate_icon
     content.ring_icon = ring_icon
+    content.fill_icon = fill_icon
     content.overlay_icon = overlay_icon
     content.title_icon = title_icon
     content.arrow_icon = arrow_icon
@@ -2280,16 +2358,24 @@ local function _apply_marker_widget(widget, visual, x, y, z, target, icon_size, 
                 end
             end
 
-            overlay_offset[1] = icon_center_x - math_floor(overlay_size * 0.5)
-            overlay_offset[2] = icon_center_y - math_floor(overlay_size * 0.5)
-            overlay_offset[3] = icon_z + 1
+            if visual and visual.overlay_anchor == "center_left" then
+                overlay_offset[1] = icon_offset[1] - RadarHudWidgets.marker_side_gap(size, visual.overlay_gap_ratio)
+                    - overlay_size
+                overlay_offset[2] = icon_center_y - math_floor(overlay_size * 0.5)
+                overlay_offset[3] = icon_z + 1
+            else
+                overlay_offset[1] = icon_center_x - math_floor(overlay_size * 0.5)
+                overlay_offset[2] = icon_center_y - math_floor(overlay_size * 0.5)
+                overlay_offset[3] = icon_z + 1
+            end
         end
 
         overlay_size_tbl[1] = overlay_size
         overlay_size_tbl[2] = overlay_size
 
         if shows_overlay then
-            local overlay_color = _copy_into_widget_color(_style_color_table(overlay_icon_style), visual.overlay_color)
+            local overlay_color = _copy_into_widget_color(_style_color_table(overlay_icon_style), visual.overlay_color,
+                visual.overlay_anchor == "center_left" and visual.color or nil)
 
             if suppress_enemy_fill then
                 overlay_color[1] = 0
@@ -2371,6 +2457,18 @@ local function _apply_marker_widget(widget, visual, x, y, z, target, icon_size, 
         icon_offset[2] = icon_offset[2] + icon_inset
         icon_size_tbl[1] = size - icon_inset * 2
         icon_size_tbl[2] = size - icon_inset * 2
+    end
+
+    local fill_icon_style = style.fill_icon
+
+    if fill_icon_style and fill_icon ~= nil and fill_icon ~= "" then
+        RadarHudWidgets.centre_marker_layer(fill_icon_style, icon_offset[1], icon_offset[2], icon_size_tbl[1],
+            tonumber(visual.fill_base_size), tonumber(visual.background_base_size or visual.size), icon_z - 1)
+
+        local fill_color = _copy_into_widget_color(_style_color_table(fill_icon_style), visual.fill_color)
+
+        fill_color[1] = _scaled_alpha(fill_color[1], color[1] / 255)
+        fill_icon_style.color = fill_color
     end
 end
 
@@ -2750,6 +2848,7 @@ local function _is_boss_distance_text_kind(kind)
     return kind == "enemy_monstrosity"
         or kind == "enemy_captain"
         or kind == "enemy_karnak_twin"
+        or kind == "enemy_rodin_karnak"
 end
 
 --- Distance texts of bosses, player tags, Expedition locations and icon/distance markers, each gated by its setting.
@@ -3430,8 +3529,8 @@ end
 -- the overlay trades that disc for the backplate in its background colour, so its own plate takes
 -- the frame's shape; bosses and hordes, which have no background, keep their one icon on the
 -- shared backplate colour. The rest of the enemy's look stays as it is. An icon whose art fills
--- its whole box, the Havoc emblems of some bosses, is drawn by its presentation's
--- `threat_icon_scale` so it clears the frame as the other icons do. The frame takes the
+-- its whole box, the emblems of some bosses, is drawn by its presentation's `threat_icon_scale`
+-- so it clears the frame as the other icons do. The frame takes the
 -- targeting colour while the enemy targets the Radar player, and the neutral colour while it
 -- targets someone else, nobody, or a target that cannot be read. An enemy seen targeting someone
 -- else or nobody that then targets the Radar player, between frames close together, starts a
@@ -3478,6 +3577,9 @@ local function _enemy_threat_visual(target, draw_cache, base_visual)
                     color = nil,
                     overlay_icon = nil,
                     overlay_color = nil,
+                    fill_icon = nil,
+                    fill_color = nil,
+                    fill_base_size = nil,
                     background_base_size = nil,
                     overlay_base_size = nil,
                     bracket_base_size = nil,
@@ -3539,6 +3641,9 @@ local function _enemy_threat_visual(target, draw_cache, base_visual)
     visual.color = base_visual.color
     visual.overlay_icon = base_visual.overlay_icon
     visual.overlay_color = base_visual.overlay_color
+    visual.fill_icon = base_visual.fill_icon
+    visual.fill_color = base_visual.fill_color
+    visual.fill_base_size = base_visual.fill_base_size
     visual.background_base_size = base_visual.background_base_size
     visual.overlay_base_size = base_visual.overlay_base_size
     visual.bracket_base_size = base_visual.bracket_base_size
@@ -3664,11 +3769,14 @@ end
 -- Tries, in order, the enemy, player tag, companion, teammate and Expedition builders, the
 -- artwork icon mode, the kind's presentation, the interaction icon and finally the unknown
 -- pickup presentation, then applies the per-target overrides. Presentations are shared
--- tables; their colours are rewritten here for every target (for framed objective markers
--- the frame, icon and backplate colours) before use. While the coherency annotation is on, a
--- teammate takes the coherency look of `_coherency_marker_visual`, and an enemy with a
--- `threat_state` (its category shows threat awareness) takes the look of `_enemy_threat_visual`
--- over its finished visual, bosses included.
+-- tables; their colours are rewritten here for every target (for framed objective markers the
+-- frame, icon and backplate colours, for an emblem with a fill also the fill colour) before use.
+-- A crate Field Improvisation improves gets or loses its upgrade icon overlay here for every
+-- target, and its improved colour in the colour modes, as `mod:get_improved_deployable_look`
+-- says; its nearby highlight keeps its kind's colour.
+-- While the coherency annotation is on, a teammate takes the coherency look of
+-- `_coherency_marker_visual`, and an enemy with a `threat_state` (its category shows threat
+-- awareness) takes the look of `_enemy_threat_visual` over its finished visual, bosses included.
 -- tab: target radar target
 -- tab: draw_cache draw cache
 -- treturn: ?tab visual
@@ -3805,6 +3913,19 @@ local function _target_visual(target, draw_cache)
 
         if display_mode ~= "artwork" then
             local marker_color = _configured_marker_color(_marker_color_kind(target_kind, meta), presentation.color)
+            local improved_icon = presentation.improved_icon
+
+            if improved_icon ~= nil then
+                local get_improved_deployable_look = mod.get_improved_deployable_look
+                local shows_improved_icon, improved_color = false, nil
+
+                if get_improved_deployable_look then
+                    shows_improved_icon, improved_color = get_improved_deployable_look(mod, target_kind, target.unit)
+                end
+
+                marker_color = improved_color or marker_color
+                presentation.overlay_icon = shows_improved_icon and improved_icon or nil
+            end
 
             if presentation.plate_icon ~= nil then
                 -- A framed marker's base layer is the frame, which is the family's
@@ -3833,6 +3954,13 @@ local function _target_visual(target, draw_cache)
                 end
             else
                 presentation.color = marker_color
+            end
+
+            if presentation.fill_icon ~= nil then
+                local get_marker_fill_color = mod.get_marker_fill_color
+
+                presentation.fill_color = get_marker_fill_color
+                    and get_marker_fill_color(mod, target_kind, presentation.fill_color) or presentation.fill_color
             end
         end
 
@@ -3880,8 +4008,8 @@ end
 -- A bracket sits on the game's own interaction marker when it draws one, otherwise on the
 -- projected fallback position; it is dimmed while level geometry hides the target, or left
 -- out together with its distance text while only visible targets are highlighted, unless a
--- player has tagged the target. In that mode the nearby highlight outlines are shown and hidden
--- by line of sight here as well, every frame.
+-- tag shows the target through walls (`tag_exempt`). In that mode the nearby highlight outlines
+-- are shown and hidden by line of sight here as well, every frame.
 -- tab: self HUD element
 -- tab: ui_renderer active UI renderer
 -- ?tab: snapshot radar snapshot
@@ -4039,15 +4167,18 @@ end
 -- Draws the frame with the map geometry layer between its background and foreground when a
 -- geometry source is active, the centre dot, every target up to the marker limit (each
 -- projected onto the radar, given a visual, brackets, a pooled widget, value texts and, with a
--- heading, a facing chevron), the overview legends, the zoom indicator and the screen
--- highlights, and finally clears the widgets left over from the previous frame. The chevron
--- comes last, so it can keep clear of everything its marker drew; the brackets, the coherency
--- or threat frame, the vertical arrow and the texts. When the snapshot's Radar player revision
--- changes, every unit's coherency and threat states start over, so a new source never flashes a
--- change; the threat states are also swept, at each draw cache refresh, of enemies not drawn for
--- more than a second, so dead and departed enemies are not kept for the mission. While
--- profiling, each of those steps is timed through `mod:radar_profiler_lap`; the frame and the
--- map geometry are timed apart, and each marker's projection, visual, brackets and chevron,
+-- heading, a facing chevron), the overview legends, the zoom indicator, the Pox Gas hazard
+-- indicator and the screen highlights, and finally clears the widgets left over from the
+-- previous frame. Hazard patches, Pox Gas zones and hazard zones are drawn after the map geometry
+-- layer, and split the frame the same way while no geometry source is active. A barrel whose fuse
+-- runs is drawn with the flashing visual of the hazard layer. The chevron comes last, so
+-- it can keep clear of everything its marker drew; the brackets, the coherency or threat frame,
+-- the vertical arrow and the texts. When the snapshot's Radar player revision changes, every
+-- unit's coherency and threat states start over, so a new source never flashes a change; the
+-- threat states are also swept, at each draw cache refresh, of enemies not drawn for more than a
+-- second, so dead and departed enemies are not kept for the mission. While profiling, each of
+-- those steps is timed through `mod:radar_profiler_lap`; the frame, the map geometry and the
+-- hazard patches are timed apart, and each marker's projection, visual, brackets and chevron,
 -- widget update, widget draw and texts are added up over all markers through
 -- `mod:radar_profiler_accumulate`.
 -- tab: self HUD element
@@ -4121,7 +4252,7 @@ local function _draw_internal(self, ui_renderer, snapshot, t, profile_mark)
     local draw_marker_facing_chevron = RadarHudRenderer.draw_marker_facing_chevron
     local draw_marker_value_text = _draw_marker_value_text
     local snap_center = _snap_center
-    local base_icon_z = z + 5
+    local base_icon_z = z + 14
     local projection_radius = radius - 8
     local radar_style = _current_radar_style()
     local live_camera_rotation = mod.get_hud_player_camera_rotation and mod:get_hud_player_camera_rotation(self)
@@ -4129,12 +4260,13 @@ local function _draw_internal(self, ui_renderer, snapshot, t, profile_mark)
 
     local strikemap_geometry_active = RadarStrikemapGeometry.is_active(t)
     local navmesh_geometry_active = RadarNavmesh.is_active(strikemap_geometry_active)
+    local hazard_patches_active = RadarHazardPatches.is_active()
 
     if profile_mark then
         profile_mark = mod:radar_profiler_lap("draw_layout", profile_mark)
     end
 
-    if strikemap_geometry_active or navmesh_geometry_active then
+    if strikemap_geometry_active or navmesh_geometry_active or hazard_patches_active then
         RadarHudRenderer.draw_radar_frame_background(self, ui_renderer, x, y, z + 1, size, projection_rotation)
 
         if profile_mark then
@@ -4144,13 +4276,22 @@ local function _draw_internal(self, ui_renderer, snapshot, t, profile_mark)
         if strikemap_geometry_active then
             RadarStrikemapGeometry.draw(ui_renderer, snapshot, center_x, center_y, z + 2,
                 projection_radius, range, projection_rotation, radar_style, t)
-        else
+        elseif navmesh_geometry_active then
             RadarNavmesh.draw(ui_renderer, t, snapshot and snapshot.player_position, projection_rotation,
                 center_x, center_y, projection_radius, range, z + 2, player_revision)
         end
 
-        if profile_mark then
+        if profile_mark and (strikemap_geometry_active or navmesh_geometry_active) then
             profile_mark = mod:radar_profiler_accumulate("draw_geometry", profile_mark)
+        end
+
+        if hazard_patches_active then
+            RadarHazardPatches.draw(ui_renderer, t, snapshot and snapshot.player_position, projection_rotation,
+                center_x, center_y, projection_radius, range, z + 2, radar_style, draw_cache.icon_scale)
+
+            if profile_mark then
+                profile_mark = mod:radar_profiler_accumulate("draw_hazards", profile_mark)
+            end
         end
 
         RadarHudRenderer.draw_radar_frame_foreground(self, ui_renderer, x, y, z + 1, size, projection_rotation)
@@ -4233,6 +4374,11 @@ local function _draw_internal(self, ui_renderer, snapshot, t, profile_mark)
 
             if px and py then
                 local visual = target_visual(target, draw_cache)
+
+                if target.hazard_fuse_end_t ~= nil then
+                    visual = RadarHazardPatches.flash_marker_visual(visual, target.hazard_fuse_end_t)
+                end
+
                 local marker_size, bracket_size = target_marker_sizes(target, visual, draw_cache)
                 local radius_icon_size = visual and visual.radius_icon and
                     target_radius_icon_size(target, visual, projection_radius, range, px, py, radar_style) or nil
@@ -4248,7 +4394,7 @@ local function _draw_internal(self, ui_renderer, snapshot, t, profile_mark)
 
                 local widget = marker_widgets[next_widget_index]
                 local render_layer = tonumber(target.render_layer) or 0
-                local bracket_z = z + 4 + render_layer
+                local bracket_z = z + 13 + render_layer
                 local icon_z = base_icon_z + render_layer
                 local bracket_color = _target_bracket_color(target, visual)
                 local accent_color = bracket_color or visual and visual.color or nil
@@ -4433,6 +4579,8 @@ local function _draw_internal(self, ui_renderer, snapshot, t, profile_mark)
         profile_mark = mod:radar_profiler_lap("draw_markers", profile_mark)
     end
 
+    _overview_scale_text_scratch.box_count = 0
+
     _draw_overview_scale_overlay(
         self,
         ui_renderer,
@@ -4480,6 +4628,15 @@ local function _draw_internal(self, ui_renderer, snapshot, t, profile_mark)
         toast_x = math_clamp(toast_x, 0, math_max(0, ui_width - box_width))
         toast_y = math_clamp(toast_y, 0, math_max(0, ui_height - box_height))
 
+        local boxes = _overview_scale_text_scratch.boxes
+        local box_index = _overview_scale_text_scratch.box_count * 4
+
+        boxes[box_index + 1] = toast_x - 1
+        boxes[box_index + 2] = toast_y - 1
+        boxes[box_index + 3] = toast_x + box_width + 1
+        boxes[box_index + 4] = toast_y + box_height + 1
+        _overview_scale_text_scratch.box_count = _overview_scale_text_scratch.box_count + 1
+
         local zoom_color = _overview_scale_text_scratch.color
 
         if _current_radar_style() == "auspex" then
@@ -4522,6 +4679,9 @@ local function _draw_internal(self, ui_renderer, snapshot, t, profile_mark)
         _draw_overview_scale_text(ui_renderer, normal_zoom_text, text_center_x, toast_center_y, z + 51, font_size,
             zoom_color)
     end
+
+    RadarHazardPatches.draw_pox_gas_indicator(ui_renderer, t, x, y, size, z + 30, radar_style,
+        _overview_scale_text_scratch.boxes, _overview_scale_text_scratch.box_count)
 
     if profile_mark then
         profile_mark = mod:radar_profiler_lap("draw_overlays", profile_mark)

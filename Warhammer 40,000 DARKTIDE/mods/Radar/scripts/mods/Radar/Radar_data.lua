@@ -1,6 +1,7 @@
 --- Radar's DMF mod data; the mod description and the whole settings menu.
 -- The returned table names the mod and declares every option widget. Each top-level group is one
--- native DMF tab (General, Layout, Pickups, Objectives, Expeditions, Enemies, Players and Debug).
+-- native DMF tab (General, Layout, Items, Hazards, Objectives, Expeditions, Enemies, Players,
+-- Respawn, Safe route and Debug).
 -- The widget tree is declared inline and then post-processed. Marker visibility checkboxes listed
 -- in `MARKER_DROPDOWN_PRESENTATIONS` become icon / off dropdowns (with their saved checkbox values
 -- migrated), the native colour widgets registered in `Radar_color_settings.lua` are added to the
@@ -236,11 +237,11 @@ local ENEMY_DROPDOWN_PRESENTATIONS = {
         icon_colour = DROPDOWN_ICON_COLOUR_WHITE,
     },
     show_enemy_renegade_grenadier = {
-        icon = "content/ui/materials/icons/abilities/throwables/default",
+        icon = "content/ui/materials/icons/throwables/hud/small/party_grenade",
         icon_colour = DROPDOWN_ICON_COLOUR_WHITE,
     },
     show_enemy_cultist_grenadier = {
-        icon = "content/ui/materials/icons/abilities/throwables/default",
+        icon = "content/ui/materials/icons/throwables/hud/small/party_grenade",
         icon_colour = DROPDOWN_ICON_COLOUR_TOX,
     },
     show_enemy_renegade_flamer = {
@@ -258,6 +259,10 @@ local ENEMY_DROPDOWN_PRESENTATIONS = {
     show_enemy_chaos_poxwalker_bomber = {
         icon = "content/ui/materials/icons/presets/preset_19",
         icon_colour = DROPDOWN_ICON_COLOUR_TOX,
+    },
+    show_enemy_chaos_poxwalker_spewer = {
+        icon = "content/ui/materials/icons/circumstances/havoc/havoc_mutator_nurgle",
+        icon_colour = RadarColorSettings.default_color("enemy_poxwalker_spewer_marker"),
     },
     show_enemy_chaos_armored_hound = {
         icon = "content/ui/materials/icons/circumstances/hunting_grounds_01",
@@ -482,6 +487,10 @@ local MARKER_DROPDOWN_PRESENTATIONS = {
         icon = "content/ui/materials/icons/circumstances/havoc/havoc_mutator_fading_light_2",
         icon_colour = DROPDOWN_ICON_COLOUR_RED,
     },
+    show_rodin_karnak = {
+        icon = "content/ui/materials/icons/circumstances/six_one_01",
+        icon_colour = DROPDOWN_ICON_COLOUR_RED,
+    },
     show_enemy_horde = {
         icon = DROPDOWN_ICON_DEFAULT,
         icon_colour = DROPDOWN_ICON_COLOUR_RED,
@@ -505,6 +514,10 @@ local MARKER_DROPDOWN_PRESENTATIONS = {
     show_pocketable_corrupted_auspex_scanner = {
         icon = "content/ui/materials/icons/pocketables/hud/auspex_scanner",
         icon_colour = RadarColorSettings.default_marker_color("pocketable_corrupted_auspex_scanner"),
+    },
+    show_saints_grudge_shrine = {
+        icon = "content/ui/materials/icons/mission_types/mission_type_horde",
+        icon_colour = RadarColorSettings.default_marker_color("saints_grudge_shrine"),
     },
     show_respawn_active = {
         icon_glyph = "\238\128\133", -- U+E005, Darktide respawn point glyph
@@ -829,6 +842,7 @@ local DROPDOWN_COLOR_PREFIX_BY_SETTING_ID = {
     show_monstrosities = "enemy_boss_marker",
     show_captains = "enemy_boss_marker",
     show_karnak_twins = "enemy_boss_marker",
+    show_rodin_karnak = "enemy_boss_marker",
     show_enemy_horde = "enemy_horde_marker",
 }
 
@@ -1156,7 +1170,8 @@ end
 --- Adds the colour widgets of every widget with anchored colours, recursively.
 -- A checkbox or dropdown owns its colours as its first sub widgets, so DMF hides them while it is
 -- off; colours marked `shared`, and the colours of any other widget, follow the widget as
--- siblings. Under a dropdown with `icon_color_mode`, icon colours are only shown in that mode.
+-- siblings. A colour with a `show_in_mode` of its own is shown only in those modes; otherwise,
+-- under a dropdown with `icon_color_mode`, icon colours are only shown in that mode.
 -- Widgets with `skip_color_settings` get none.
 -- tab: widgets widget list, modified in place
 local function _insert_color_settings(widgets)
@@ -1189,7 +1204,9 @@ local function _insert_color_settings(widgets)
                         widget.sub_widgets = sub_widgets
                     end
 
-                    if widget.icon_color_mode and descriptor.label_role == "icon" then
+                    if descriptor.show_in_mode ~= nil then
+                        color_widget.show_in_mode = descriptor.show_in_mode
+                    elseif widget.icon_color_mode and descriptor.label_role == "icon" then
                         color_widget.show_in_mode = widget.icon_color_mode
                     end
 
@@ -1387,6 +1404,32 @@ local function _respawn_runback_dropdown()
     return widget
 end
 
+--- Builds a barrel marker's icon / icon and distance / off dropdown with its blast zone dropdown nested inside it.
+-- The blast zone hangs off the marker, after the marker's colour, so DMF hides it while the
+-- marker is off. It outlines the barrel's blast while the barrel's fuse runs by default, around
+-- every barrel that can still blow, or never.
+-- string: setting_id barrel marker setting id
+-- string: blast_setting_id blast zone setting id
+-- treturn: tab widget
+local function _barrel_dropdown(setting_id, blast_setting_id)
+    local widget = _icon_distance_off_dropdown(setting_id, "icon_only")
+
+    widget.sub_widgets = {
+        {
+            setting_id = blast_setting_id,
+            type = "dropdown",
+            default_value = "triggered",
+            options = {
+                _dropdown_option("radar_outline_off", "off"),
+                _dropdown_option("barrel_blast_zone_triggered", "triggered"),
+                _dropdown_option("barrel_blast_zone_always", "always"),
+            },
+        },
+    }
+
+    return widget
+end
+
 --- Builds an Expedition location display mode dropdown.
 local function _expedition_marker_display_mode_dropdown(setting_id, default_value)
     return _icon_distance_off_dropdown(setting_id, default_value, EXPEDITION_DROPDOWN_PRESENTATIONS)
@@ -1437,10 +1480,32 @@ local function _apply_marker_enabled_dropdowns(widgets)
     end
 end
 
+--- Returns whether a sub widget's `show_in_mode` shows it under a dropdown option.
+-- param: show_in_mode nil, one option value or a list of option values
+-- string: value option value
+-- treturn: bool
+local function _shows_in_mode(show_in_mode, value)
+    if show_in_mode == nil or show_in_mode == value then
+        return true
+    end
+
+    if type(show_in_mode) ~= "table" then
+        return false
+    end
+
+    for i = 1, #show_in_mode do
+        if show_in_mode[i] == value then
+            return true
+        end
+    end
+
+    return false
+end
+
 --- Gives every dropdown with sub widgets the option `show_widgets` DMF hides them by, recursively.
 -- `off` shows none of them. Every other option shows the sub widgets without a `show_in_mode`
--- and those whose `show_in_mode` is that option's value. Checkboxes need nothing, since DMF hides
--- their sub widgets while they are unticked.
+-- and those whose `show_in_mode` is that option's value or lists it. Checkboxes need nothing,
+-- since DMF hides their sub widgets while they are unticked.
 -- tab: widgets widget list, modified in place
 local function _apply_sub_widget_visibility(widgets)
     for i = 1, #widgets do
@@ -1460,9 +1525,7 @@ local function _apply_sub_widget_visibility(widgets)
                         local show_widgets = {}
 
                         for child_index = 1, #sub_widgets do
-                            local show_in_mode = sub_widgets[child_index].show_in_mode
-
-                            if show_in_mode == nil or show_in_mode == option.value then
+                            if _shows_in_mode(sub_widgets[child_index].show_in_mode, option.value) then
                                 show_widgets[#show_widgets + 1] = child_index
                             end
                         end
@@ -1519,6 +1582,21 @@ local function _migrate_stimm_supply_deployable_setting()
     end
 end
 
+--- Hides Rodin Karnak's marker while it was never saved and the Monstrosities are hidden.
+-- He was drawn as a Monstrosity before he had a setting of his own, so a profile that hid those
+-- keeps not seeing him. Runs before DMF saves the dropdown's default over the unset setting.
+local function _migrate_rodin_karnak_setting()
+    if mod:get("show_rodin_karnak") ~= nil then
+        return
+    end
+
+    local monstrosities_value = mod:get("show_monstrosities")
+
+    if monstrosities_value == false or monstrosities_value == "off" then
+        mod:set("show_rodin_karnak", "off")
+    end
+end
+
 --- Nearby highlight settings that were checkboxes up to 3.1.0, before each became a dropdown.
 local NEARBY_HIGHLIGHT_CHECKBOX_SETTINGS = {
     "nearby_highlight_common_pickups",
@@ -1553,6 +1631,7 @@ end
 RadarColorSettings.migrate_channel_settings(mod)
 _migrate_map_geometry_source_setting()
 _migrate_stimm_supply_deployable_setting()
+_migrate_rodin_karnak_setting()
 _migrate_nearby_highlight_deployables_setting()
 
 --- The DMF mod data table.
@@ -1751,6 +1830,39 @@ return {
                                             step_size_value = 5,
                                         },
                                     },
+                                },
+                            },
+                        },
+                        {
+                            setting_id = "nearby_highlight_group",
+                            type = "group",
+                            sub_widgets = {
+                                {
+                                    setting_id = "highlight_distance",
+                                    type = "numeric",
+                                    default_value = 10,
+                                    range = { 5, 20 },
+                                    decimals_number = 0,
+                                    step_size_value = 1,
+                                },
+                                {
+                                    setting_id = "nearby_highlight_distance_text",
+                                    tooltip = "nearby_highlight_screen_distance_text_tooltip",
+                                    type = "checkbox",
+                                    default_value = false,
+                                },
+                                {
+                                    setting_id = "nearby_highlight_thickness",
+                                    type = "numeric",
+                                    default_value = 0,
+                                    range = { 0, 6 },
+                                    decimals_number = 0,
+                                    step_size_value = 1,
+                                },
+                                {
+                                    setting_id = "nearby_highlight_visible_only",
+                                    type = "checkbox",
+                                    default_value = false,
                                 },
                             },
                         },
@@ -2006,39 +2118,6 @@ return {
                                 },
                             },
                         },
-                        {
-                            setting_id = "nearby_highlight_group",
-                            type = "group",
-                            sub_widgets = {
-                                {
-                                    setting_id = "highlight_distance",
-                                    type = "numeric",
-                                    default_value = 10,
-                                    range = { 5, 20 },
-                                    decimals_number = 0,
-                                    step_size_value = 1,
-                                },
-                                {
-                                    setting_id = "nearby_highlight_distance_text",
-                                    tooltip = "nearby_highlight_screen_distance_text_tooltip",
-                                    type = "checkbox",
-                                    default_value = false,
-                                },
-                                {
-                                    setting_id = "nearby_highlight_thickness",
-                                    type = "numeric",
-                                    default_value = 0,
-                                    range = { 0, 6 },
-                                    decimals_number = 0,
-                                    step_size_value = 1,
-                                },
-                                {
-                                    setting_id = "nearby_highlight_visible_only",
-                                    type = "checkbox",
-                                    default_value = false,
-                                },
-                            },
-                        },
                     },
                 },
                 {
@@ -2122,8 +2201,8 @@ return {
                                 _nearby_highlight_mode_dropdown("nearby_highlight_environment"),
                                 _nearby_highlight_radar_distance_text_checkbox("nearby_highlight_distance_text_environment"),
                                 _elevation_fade_category_checkbox("elevation_fade_environment"),
-                                _icon_distance_off_dropdown("show_explosive_barrels", "icon_only"),
-                                _icon_distance_off_dropdown("show_fire_barrels", "icon_only"),
+                                _barrel_dropdown("show_explosive_barrels", "explosive_barrel_blast_zone"),
+                                _barrel_dropdown("show_fire_barrels", "fire_barrel_blast_zone"),
                                 {
                                     setting_id = "show_medicae_station",
                                     type = "checkbox",
@@ -2178,7 +2257,102 @@ return {
                                     type = "checkbox",
                                     default_value = true,
                                 },
+                                {
+                                    setting_id = "improved_deployables_look",
+                                    type = "dropdown",
+                                    default_value = "icon_and_color",
+                                    options = {
+                                        _dropdown_option("radar_outline_off", "off"),
+                                        _dropdown_option("improved_deployables_look_icon", "icon"),
+                                        _dropdown_option("improved_deployables_look_color", "color"),
+                                        _dropdown_option("improved_deployables_look_icon_and_color", "icon_and_color"),
+                                    },
+                                    sub_widgets = {
+                                        {
+                                            setting_id = "improved_deployables_show_on",
+                                            type = "dropdown",
+                                            default_value = "all",
+                                            options = {
+                                                _dropdown_option("improved_deployables_show_on_all", "all"),
+                                                _dropdown_option("improved_deployables_show_on_collectible", "collectible"),
+                                                _dropdown_option("improved_deployables_show_on_deployed", "deployed"),
+                                            },
+                                        },
+                                        {
+                                            setting_id = "improved_deployables_estimate",
+                                            type = "checkbox",
+                                            default_value = true,
+                                        },
+                                    },
+                                },
                             },
+                        },
+                    },
+                },
+                {
+                    setting_id = "hazards_group",
+                    title = "tab_hazards",
+                    type = "group",
+                    sub_widgets = {
+                        {
+                            setting_id = "show_pox_gas_indicator",
+                            type = "checkbox",
+                            default_value = true,
+                            sub_widgets = {
+                                {
+                                    setting_id = "pox_gas_indicator_angle",
+                                    type = "numeric",
+                                    default_value = 135,
+                                    range = { 0, 359 },
+                                    decimals_number = 0,
+                                    step_size_value = 1,
+                                },
+                            },
+                        },
+                        {
+                            setting_id = "show_pox_gas_floor",
+                            type = "checkbox",
+                            default_value = true,
+                        },
+                        {
+                            setting_id = "show_hazard_fire_patches",
+                            type = "checkbox",
+                            default_value = true,
+                        },
+                        {
+                            setting_id = "show_hazard_gas_patches",
+                            type = "checkbox",
+                            default_value = true,
+                        },
+                        {
+                            setting_id = "show_hazard_slime_patches",
+                            type = "checkbox",
+                            default_value = true,
+                        },
+                        {
+                            setting_id = "show_hazard_electric_floors",
+                            type = "checkbox",
+                            default_value = true,
+                        },
+                        {
+                            setting_id = "show_hazard_twin_mines",
+                            type = "checkbox",
+                            default_value = true,
+                        },
+                        {
+                            setting_id = "show_hazard_voltaic_storm",
+                            type = "checkbox",
+                            default_value = true,
+                        },
+                        {
+                            setting_id = "show_hazard_dust_vortex",
+                            type = "checkbox",
+                            default_value = true,
+                        },
+                        {
+                            setting_id = "show_hazard_spillway_rings",
+                            type = "checkbox",
+                            default_value = true,
                         },
                     },
                 },
@@ -2328,6 +2502,18 @@ return {
                                 _artwork_icon_off_dropdown("show_saints", "artwork"),
                                 _artwork_icon_off_dropdown("show_leftover", "artwork"),
                                 _artwork_icon_off_dropdown("show_stolen_rations", "artwork"),
+                                {
+                                    setting_id = "show_saints_grudge_shrine",
+                                    type = "checkbox",
+                                    default_value = true,
+                                    sub_widgets = {
+                                        {
+                                            setting_id = "show_saints_grudge_shrine_area",
+                                            type = "checkbox",
+                                            default_value = true,
+                                        },
+                                    },
+                                },
                             },
                         },
                     },
@@ -2519,6 +2705,11 @@ return {
                                     type = "checkbox",
                                     default_value = true,
                                 },
+                                {
+                                    setting_id = "show_rodin_karnak",
+                                    type = "checkbox",
+                                    default_value = true,
+                                },
                                 _enemy_vertical_arrows_checkbox("show_enemy_boss_vertical_arrows"),
                                 _enemy_facing_checkbox("show_enemy_boss_facing"),
                                 _elevation_fade_category_checkbox("elevation_fade_enemy_boss"),
@@ -2598,6 +2789,7 @@ return {
                                 _icon_marked_off_dropdown("show_enemy_cultist_flamer", "icon_only"),
                                 _icon_marked_off_dropdown("show_enemy_cultist_mutant", "icon_only"),
                                 _icon_marked_off_dropdown("show_enemy_chaos_poxwalker_bomber", "marked_icon"),
+                                _icon_marked_off_dropdown("show_enemy_chaos_poxwalker_spewer", "icon_only"),
                                 _icon_marked_off_dropdown("show_enemy_chaos_armored_hound", "icon_only"),
                                 _icon_marked_off_dropdown("show_enemy_chaos_hound", "icon_only"),
                                 _icon_marked_off_dropdown("show_enemy_renegade_sniper", "icon_only"),

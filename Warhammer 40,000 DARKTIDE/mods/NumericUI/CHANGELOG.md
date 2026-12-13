@@ -1,5 +1,66 @@
 # NumericUI Changelog
 
+## 26.12.09.1
+
+Changed the Acts of Faith half circle on Sister Novitiate teammates' panels to light the Act in her Ability slot yellow, like her Faith bar, and the one in her Blitz slot white.
+
+## 26.12.09
+
+Added a Faith bar and number to Sister Novitiate teammates' panels, in place of the ability cooldown bar and counter. The number shows her Faith as her own HUD does. Turn off `Show team's Faith as absolute value` to show it as a percentage of her max Faith.
+Added a half circle to Sister Novitiate teammates' panels that shows which Acts of Faith she has equipped, in place of the Blitz icon. Turn off `Show team's Acts of Faith` to keep the Blitz icon.
+Added duration timers for Shield of Aversion, the Sanctification Grenade's holy vapour and Icon of Purity to `Show ability duration while active` and `Show Blitz duration while active`.
+Added Gilded Health ("+N") to teammates' health text.
+Added `Show Sister Novitiate tag skull`. The Sister's tag skull no longer follows `Show Veteran tag skull`.
+Fixed "placeholder_text" showing over a Sister Novitiate's empty Ability or Blitz slot. Reported by nonamemaddox.
+Fixed the dodge reset bar starting part empty with talents that speed up dodge recovery.
+
+## 26.12.08
+
+Fixed errors and missing boss health numbers when three or more bosses have health bars. Reported by gleve0112.
+Fixed the ability timer of the Sister Novitiate's Acts of Faith counting to a full Faith pool instead of the Act's cost.
+Fixed the Sister Novitiate's Act of Faith in the Blitz slot ignoring the `Blitz Cooldown HUD` settings and losing its Faith fill.
+Fixed a Sister Novitiate teammate's ability bar staying full; it now shows how many uses of her Act her Faith pays for.
+Fixed ammo pickup notifications saying "rounds" for the Hand Flamer and Meltagun, which now say fuel, and the Stakethrower, which now says stakes.
+
+## 26.11.29
+
+Added `Improved Deployables`, on by default: Ammo Crates and Medical Crates that would give their improved effect, such as from a Veteran's Field Improvisation, show an upgrade icon and a colour on your weapon HUD and on your teammates' panels.
+
+## 26.11.25.2
+
+Fixed the game crashing at startup when NumericUI is near the top of the mod load order. Reported by Ch4do.
+
+## 26.11.25
+
+Added `Show ammo and grenade pickup notifications`, off by default: shows the Ammo Tins, Ammo Stashes and Grenades you and your teammates pick up in the combat feed with the ammo gained, in rounds, shells, grenades, fuel, energy or needles depending on the weapon, and how much ammo each Ammo Crate refills. Grenades show the Blitz charges gained, and so do ammo pickups and Ammo Crates that also refill a Blitz, such as Blades of Faith. Suggested by sindau.
+Added `Show Blitz duration while active`, off by default: while your Blitz's effect lasts, its text counts down the seconds it has left. Covers the Refraction Emitter, Servo-Skull orders, Smoke, Immolation and Chem Grenades, and the Voltaic Shock Mine. Suggested by DScrafted.
+Added `Active Blitz text colour` and `Blitz cooldown text colour` to the `Blitz Cooldown HUD`.
+Added a `Peril Colours` group to the `Team HUD`, with a colour each for low, moderate, high and critical peril, used for a Psyker teammate's peril percent and skull. Suggested by gregghiggins321.
+Changed the `Horizontal offset` and `Vertical offset` settings of the `Blitz Cooldown HUD` and `Stimm Cooldown HUD` to go up to ±2000 instead of ±500. Suggested by Larzox.
+
+## 26.10.14
+
+Fixed a crash when a player joins mid-mission and takes over a bot, or a teammate leaves, while `Show detailed team Blitz icons` is on. Reported by Runegorger.
+Fixed bots that replace a leaving player showing the peril percent and skull even when they aren't a Psyker.
+
+## 26.10.13
+
+Added `Show team's Blitz charges`, on by default: each teammate's Blitz icon shows how many charges they have left. Thanks to Omerside.
+Added `Show detailed team Blitz icons`, off by default, which replaces the small Blitz icons on the team panel with the detailed ones from the weapon HUD.
+Changed the ability, Blitz and Stimm cooldown timers to start at the full cooldown and count down faster with recharge speed bonuses such as Augmented Power-Cycle and Static Capacitor Drain, instead of starting lower. Reported by kuli.
+
+## 26.10.12
+
+Added `Show ability duration while active`, on by default: while your combat ability is active, its text counts down the seconds it has left. Suggested by QueriousKelpie.
+Added a kill counter to the Blitz cooldown text for Blinder, showing the kills left until your next grenade. Suggested by KarmasBad.
+Added a `Stimm Cooldown HUD` for the Hive Scum, with a Stimm cooldown timer, the Stimm's remaining duration, and optional icon and text colours for ready, active and on cooldown. Suggested by thelemming27.
+Changed the `Blitz Cooldown HUD` settings to no longer affect the Hive Scum's Stimm. Your current Blitz settings are copied to the new Stimm settings. Reported by Samuel23816.
+Fixed `Show peril icon` and `Show peril percent text` not showing anything for Psykers. Reported by bobrock1.
+Fixed the reserve ammo counter keeping a leftover digit when dropping below 100, for example showing 199 instead of 99. Reported by benji102491.
+Fixed dead and hogtied teammates still showing their health, toughness, ammo, peril and ability cooldown numbers, and ammo sometimes showing as `<ammo_count>`.
+Fixed `Show ammo amount from packs and tins` showing nothing at full ammo for a Zealot with Blades of Faith who can still pick up ammo to refill their knives. Reported by ryetart.
+Improved the Traditional Chinese translation. Thanks to SyuanTsai.
+
 ## 26.10.05
 
 Added an `Ammo text colour` setting to change the colour and opacity of the max ammo text.

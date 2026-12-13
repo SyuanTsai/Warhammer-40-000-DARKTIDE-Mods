@@ -93,10 +93,10 @@
 
 ### [Power DI](https://www.nexusmods.com/warhammer40kdarktide/mods/281)
     進階記分板
-- MOD 網站最後更新日期：Last updated 27 June 2026, 07:54PM
-- MOD 版本：Version v1.1.21
-- MOD 檔案名稱：Power_DI_1.1.21.zip 281 v1.1.21 2026-06-27T11-54Z sXjHdXNKg
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 11 December 2026, 12:40AM
+- MOD 版本：Version v.1.2.0
+- MOD 檔案名稱：Power DI v.1.2.0 281 v.1.2.0 2026-12-10T16-40Z oudzUuqhQ
+- 手動維護最後下載日期：2026-12-11
 
 ### [Skitarius](https://www.nexusmods.com/warhammer40kdarktide/mods/510)
     顱骨支援
@@ -131,11 +131,11 @@
 
 ### [True Level](https://www.nexusmods.com/warhammer40kdarktide/mods/156)
     真實等級 - 顯示真正的等級
-- MOD 網站最後更新日期：Last updated 09 October 2026, 08:34PM
-- MOD 版本：1.11.5
-- MOD 檔案名稱：True Level 156 1.11.5 2026-10-09T12-34Z oudzUunTm
-- 手動維護最後下載日期：2026-11-25
-- 來源類型：Nexus 正式主檔（Main file ID 8911，Main file uploaded at UTC 2026-10-09T12:34:22Z）
+- MOD 網站最後更新日期：Last updated 08 December 2026, 11:03AM
+- MOD 版本：1.13.0
+- MOD 檔案名稱：True Level 156 1.13.0 2026-12-08T03-03Z pRus3RlRB
+- 手動維護最後下載日期：2026-12-09
+- 來源類型：Nexus 正式主檔（Main file ID 10368，Main file uploaded at UTC 2026-12-08T03:03:29Z）
 - 歷史社群來源：[Nexus True Level 1.11.0 公開測試貼文](https://www.nexusmods.com/warhammer40kdarktide/mods/156?tab=posts#comment-176898600)
 - 歷史社群程式來源：[LucLeto/zombine04-darktide-mods](https://github.com/LucLeto/zombine04-darktide-mods/tree/f2a7b33848bbe46ff16baca4560ee808ee31ca33/true_level)；分支 `integration/true-level-havoc`；固定提交 `f2a7b33848bbe46ff16baca4560ee808ee31ca33`。
 - GitHub（原作者上游與個人 fork）:
@@ -144,10 +144,10 @@
 
 ### [Who Are You - Display account names](https://www.nexusmods.com/warhammer40kdarktide/mods/127)
     你是誰 - 顯示你Steam或者Xbox的帳號名稱
-- MOD 網站最後更新日期：Last updated 03 December 2025, 3:15AM
-- MOD 版本：Version 3.7.4
-- MOD 檔案名稱：Who Are You-127-3-7-4-1764702919
-- 手動維護最後下載日期：2025-12-06
+- MOD 網站最後更新日期：Last updated 08 December 2026, 11:05AM
+- MOD 版本：Version 3.11.0
+- MOD 檔案名稱：Who Are You 127 3.11.0 2026-12-08T03-05Z ndQ1mdGd6
+- 手動維護最後下載日期：2026-12-09
 - GitHub :
 - Source=>  https://github.com/zombine04/darktide-mods
 - Fork  =>  https://github.com/SyuanTsai/darktide-mods
@@ -201,13 +201,13 @@
 - MOD 檔案名稱：Tree_Helper-369-1-0-0-1727816343
 - 手動維護最後下載日期：2025-02-09
 
-### [Scan Helper](https://www.nexusmods.com/warhammer40kdarktide/mods/657)
+### [Scan Minigame Helper](https://www.nexusmods.com/warhammer40kdarktide/mods/657)
     掃描助手
     [Old Scan Helper](https://www.nexusmods.com/warhammer40kdarktide/mods/352)
-- MOD 網站最後更新日期：Last updated 23 July 2026, 6:00PM
-- MOD 版本：1
-- MOD 檔案名稱：ScanHelper 657 1 2026-07-23T18-00Z 4SVrcSAmj.zip
-- 手動維護最後下載日期：2026-08-25
+- MOD 網站最後更新日期：Last updated 08 December 2026, 06:41PM
+- MOD 版本：2.0.0
+- MOD 檔案名稱：Scan Minigame Helper 657 2.0.0 2026-12-08T10-41Z pRus3Rleb
+- 手動維護最後下載日期：2026-12-09
 
 ### [Show Crit Chance](https://www.nexusmods.com/warhammer40kdarktide/mods/279)
     顯示爆擊率 - 顯示當前爆擊率
@@ -218,10 +218,10 @@
 
 ### [Debuff Indicator](https://www.nexusmods.com/warhammer40kdarktide/mods/137)
     效果顯示
-- MOD 網站最後更新日期：Last updated 24 June 2026, 02:40AM
-- MOD 版本：1.7.5
-- MOD 檔案名稱：Debuff Indicator 137 1.7.5 2026-06-23T18-40Z DEJ2kE3Sx
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 08 December 2026, 11:01AM
+- MOD 版本：1.7.6
+- MOD 檔案名稱：Debuff Indicator 137 1.7.6 2026-12-08T03-01Z AVBg7VzV9
+- 手動維護最後下載日期：2026-12-09
 - GitHub :
 - Source=>  https://github.com/zombine04/darktide-mods
 - Fork  =>  https://github.com/SyuanTsai/darktide-mods
@@ -256,24 +256,24 @@
 
 ### [Loadout Monitor](https://www.nexusmods.com/warhammer40kdarktide/mods/160)
     載入中顯示隊友武器
-- MOD 網站最後更新日期：Last updated 25 September 2026, 03:20AM
-- MOD 版本：1.9.6
-- MOD 檔案名稱：LoadoutMonitor 160 1.9.6 2026-09-24T19-20Z OIXCuIsQu
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 30 November 2026, 01:19AM
+- MOD 版本：1.9.7
+- MOD 檔案名稱：LoadoutMonitor 160 1.9.7 2026-11-29T17-19Z eM9bJMYXQ
+- 手動維護最後下載日期：2026-12-10
 
 ### [Quick Look Card](https://www.nexusmods.com/warhammer40kdarktide/mods/142)
     快速資訊卡 可以快速取得武器的五維
-- MOD 網站最後更新日期：Last updated 03 November 2026, 11:05AM
-- MOD 版本：1.8.7
-- MOD 檔案名稱：QuickLookCard 142 1.8.7 2026-11-03T03-05Z GAN5MAvjc
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 07 December 2026, 08:08PM
+- MOD 版本：1.8.8
+- MOD 檔案名稱：QuickLookCard 142 1.8.8 2026-12-07T12-08Z NBtE5B1he
+- 手動維護最後下載日期：2026-12-10
 
 ### [Markers Improved All-in-One](https://www.nexusmods.com/warhammer40kdarktide/mods/447)
     標記一體化 整合包
-- MOD 網站最後更新日期：Last updated 23 November 2026, 05:53PM
-- MOD 版本：2.17.2
-- MOD 檔案名稱：Markers Improved All-in-One 447 2.17.2 2026-11-23T09-53Z oudzUuqPF
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 08 December 2026, 05:12PM
+- MOD 版本：2.18.0
+- MOD 檔案名稱：Markers Improved All-in-One 447 2.18.0 2026-12-08T09-12Z FQPKZQvAQ
+- 手動維護最後下載日期：2026-12-10
 
 ### [Danger Zone](https://www.nexusmods.com/warhammer40kdarktide/mods/440)
     危險區域 - 顯示危險的範圍 爆桶、惡魔宿主...等
@@ -284,17 +284,39 @@
 
 ### [Numeric UI](https://www.nexusmods.com/warhammer40kdarktide/mods/14)
     UI改善
-- MOD 網站最後更新日期：Last updated 05 October 2026, 6:36PM（Nexus 頁面原文；UTC：2026-10-05T18:36:13Z；Asia/Taipei：2026-10-06 02:36:13）
-- MOD 版本：26.10.05
-- MOD 檔案名稱：NumericUI 14 26.10.05 2026-10-05T18-36Z ndQ1mdFpc.zip
-- 手動維護最後下載日期：2026-10-06
+- MOD 網站最後更新日期：Last updated 10 December 2026, 07:09AM
+- MOD 版本：26.12.09.1
+- MOD 檔案名稱：NumericUI 14 26.12.09.1 2026-12-09T20-17Z 5gEeTgPXH.zip
+- 手動維護最後下載日期：2026-12-10
+- Nexus MOD ID: 14
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/14
+- Nexus page version: 26.12.09.1
+- Nexus last updated: 2026-12-09T23:09:38.0000000+00:00
+- Main file ID: 10507
+- Main file version: 26.12.09.1
+- Main file uploaded at UTC: 2026-12-09T20:17:55.0000000+00:00
+- Archive filename: NumericUI 14 26.12.09.1 2026-12-09T20-17Z 5gEeTgPXH.zip
+- Archive size bytes: 99944
+- Archive SHA-256: 1ae2881c18b477d1e3f2a5dac2b50cf6aeb12ac5f5db3258f69168efb470f86d
+- Acquisition method: manual-queue
 
 ### [Spidey Sense](https://www.nexusmods.com/warhammer40kdarktide/mods/268)
     蜘蛛感應 - 畫面顯示特定敵人位置
-- MOD 網站最後更新日期：Last updated 22 October 2026, 11:37PM
-- MOD 版本：7.9.2
-- MOD 檔案名稱：Spidey Sense 7.9.2 268 7.9.2 2026-10-22T15-37Z L8cAq8xEz
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 10 December 2026, 08:43PM
+- MOD 版本：7.10.0
+- MOD 檔案名稱：Spidey Sense 7.10.0 268 7.10.0 2026-12-10T12-43Z 3OsdoOLyr.zip
+- 手動維護最後下載日期：2026-12-11
+- Nexus MOD ID: 268
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/268
+- Nexus page version: 7.10.0
+- Nexus last updated: 2026-12-10T12:43:44.0000000+00:00
+- Main file ID: 10572
+- Main file version: 7.10.0
+- Main file uploaded at UTC: 2026-12-10T12:43:44.0000000+00:00
+- Archive filename: Spidey Sense 7.10.0 268 7.10.0 2026-12-10T12-43Z 3OsdoOLyr.zip
+- Archive size bytes: 43038
+- Archive SHA-256: 74aa441670cd24583445ad3d6fa1258dae62b1dcb636d2329e9ce4b3a93ea8ce
+- Acquisition method: manual-queue
 - GitHub :
 - Source=>  https://github.com/Wobin/SpideySense
 - Fork  =>  https://github.com/SyuanTsai/Darktide-Mod-SpideySense
@@ -318,10 +340,10 @@
 
 ### [Remember Server Location](https://www.nexusmods.com/warhammer40kdarktide/mods/308)
     能夠固定預設的伺服器避免都是香港
-- MOD 網站最後更新日期：Last updated 03 November 2026, 11:05AM
-- MOD 版本：1.1.7
-- MOD 檔案名稱：RememberServerLocation 308 1.1.7 2026-11-03T03-05Z RZfXOZu5G
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 07 December 2026, 08:08PM
+- MOD 版本：1.1.8
+- MOD 檔案名稱：RememberServerLocation 308 1.1.8 2026-12-07T12-08Z ke28WeiRJ
+- 手動維護最後下載日期：2026-12-09
 - GitHub :
 - Source=>  https://github.com/deluxghost/darktide-mods
 - Fork  =>  https://github.com/SyuanTsai/darktide-mods-1
@@ -364,10 +386,10 @@
 ### [Inspect from Party Finder](https://www.nexusmods.com/warhammer40kdarktide/mods/455)
     組隊大廳查看玩家天賦裝備
     
-- MOD 網站最後更新日期：Last updated 07 December 2025, 01:29PM
-- MOD 版本：1.0.4
-- MOD 檔案名稱：Inspect from Party FinderInspect-455-1-0-4-1765085399
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 08 December 2026, 02:12PM
+- MOD 版本：1.0.6
+- MOD 檔案名稱：Inspect from Party Finder 455 1.0.6 2026-12-08T06-12Z RZfXOZ2M6
+- 手動維護最後下載日期：2026-12-09
 
 ### [Player Outlines](https://www.nexusmods.com/warhammer40kdarktide/mods/39)
     顯示玩家框，讓你知道隊友的位置在哪。
@@ -392,10 +414,10 @@
 
 ### [Guarantee Ability Activation](https://www.nexusmods.com/warhammer40kdarktide/mods/336)
     防止取消大絕
-- MOD 網站最後更新日期：Last updated 14 October 2026, 09:31PM
-- MOD 版本：1.4.4
-- MOD 檔案名稱：Guarantee Ability Activation 336 1.4.4 2026-10-14T13-31Z ke28Wel2Y
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 11 December 2026, 01:54AM
+- MOD 版本：1.5.1
+- MOD 檔案名稱：Guarantee Ability Activation 336 1.5.1 2026-12-10T17-54Z JvbS2vRlF
+- 手動維護最後下載日期：2026-12-11
 
 ### [Custom HUD](https://www.nexusmods.com/warhammer40kdarktide/mods/10)
     客製化UI
@@ -427,20 +449,31 @@
 
 ### [Improved Havoc Tags](https://www.nexusmods.com/warhammer40kdarktide/mods/500)
     浩劫詞條說明改善
-- MOD 網站最後更新日期：Last updated 02 September 2026, 10:55PM
-- MOD 版本：3.2
-- MOD 檔案名稱：Improved Havoc Tags 500 3.2 2026-09-02T14-55Z ke28Welah
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 08 December 2026, 01:28PM
+- MOD 版本：3.3
+- MOD 檔案名稱：Improved Havoc Tags 500 3.3 2026-12-08T05-28Z H3Uny3B3e
+- 手動維護最後下載日期：2026-12-10
 
 ### [Ovenproof's Scoreboard Plugin - Community Patch](https://www.nexusmods.com/warhammer40kdarktide/mods/514)
     記分板排版工具
 - 原版 MOD：[Ovenproof's Scoreboard Plugin](https://www.nexusmods.com/warhammer40kdarktide/mods/241)
 - MOD 網站最後更新日期：Last updated 22 February 2024, 10:22AM
 - MOD 版本：1.4.2
-- Patch 網站最後更新日期：Last updated 01 October 2026, 12:52AM
-- Patch 版本：1.14.1
-- MOD 檔案名稱：OvenProof's Scoreboard Plugin - Community Patch 514 1.14.1 2026-09-30T16-52Z yonmho6gN.zip
-- 手動維護最後下載日期：2026-10-01
+- Patch 網站最後更新日期：Last updated 10 December 2026, 07:49PM
+- Patch 版本：1.15.1
+- MOD 檔案名稱：OvenProof's Scoreboard Plugin - Community Patch 514 1.15.1 2026-12-10T11-49Z Ci3ojiVzi.zip
+- 手動維護最後下載日期：2026-12-11
+- Nexus MOD ID: 514
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/514
+- Nexus page version: 1.15.1
+- Nexus last updated: 2026-12-10T11:49:24.0000000+00:00
+- Main file ID: 10567
+- Main file version: 1.15.1
+- Main file uploaded at UTC: 2026-12-10T11:49:24.0000000+00:00
+- Archive filename: OvenProof's Scoreboard Plugin - Community Patch 514 1.15.1 2026-12-10T11-49Z Ci3ojiVzi.zip
+- Archive size bytes: 45854
+- Archive SHA-256: da064ddfa62b2b909db0efac91ad1345c7ca3b77537a5a0c421b65fc9787af02
+- Acquisition method: manual-queue
 - GitHub :
 - Source=>  https://github.com/Backup158/DarktideOvenproofScoreboardPluginPatch
 - Fork  =>  https://github.com/SyuanTsai/Darktide-Mods-OvenproofScoreboardPluginPatch
@@ -533,10 +566,10 @@
 
 ### [Clear Smoke](https://www.nexusmods.com/warhammer40kdarktide/mods/517)
     煙霧輔助
-- MOD 網站最後更新日期：Last updated 24 July 2026, 8:41PM
-- MOD 版本：1.5
-- MOD 檔案名稱：clear_smoke 517 1.5 2026-07-24T12-41Z AVBg7VNZu.zip
-- 手動維護最後下載日期：2026-08-15
+- MOD 網站最後更新日期：Last updated 09 December 2026, 06:20AM
+- MOD 版本：1.6
+- MOD 檔案名稱：clear_smoke 517 1.6 2026-12-08T22-20Z rlqxBlHDE
+- 手動維護最後下載日期：2026-12-09
 - Use Google driver.
 
 ### [Quick Level Mastery](https://www.nexusmods.com/warhammer40kdarktide/mods/395)
@@ -555,10 +588,21 @@
 
 ### [VFX Swapper](https://www.nexusmods.com/warhammer40kdarktide/mods/678)
     修改特效的顯示方式
-- MOD 網站最後更新日期：Last updated 08 November 2026, 04:25AM
-- MOD 版本：1.3.4
-- MOD 檔案名稱：Vfx Swapper 678 1.3.4 2026-11-07T20-25Z ke28WelLW
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 11 December 2026, 11:43AM
+- MOD 版本：1.3.6
+- MOD 檔案名稱：Vfx Swapper 678 1.3.6 2026-12-11T03-41Z H3Uny3B7X.zip
+- 手動維護最後下載日期：2026-12-12
+- Nexus MOD ID: 678
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/678
+- Nexus page version: 1.3.6
+- Nexus last updated: 2026-12-11T03:43:31.0000000+00:00
+- Main file ID: 10622
+- Main file version: 1.3.6
+- Main file uploaded at UTC: 2026-12-11T03:41:30.0000000+00:00
+- Archive filename: Vfx Swapper 678 1.3.6 2026-12-11T03-41Z H3Uny3B7X.zip
+- Archive size bytes: 31667
+- Archive SHA-256: 504b02574cdd66adde9c1b548523322813c1e4abe93c59acea88195f02f68905
+- Acquisition method: manual-queue
 
 ### [CombatStats](https://www.nexusmods.com/warhammer40kdarktide/mods/661)
     記分板
@@ -664,21 +708,50 @@
 
 ### [Another Scoreboard](https://www.nexusmods.com/warhammer40kdarktide/mods/1203)
     新型記分板
-- MOD 網站最後更新日期：Last updated 22 November 2026, 01:13AM
-- MOD 版本：2.4.1
-- MOD 檔案名稱：AnotherScoreboard 1203 2.4.1 2026-11-21T17-13Z pRus3Rl5u
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 11 December 2026, 06:15AM
+- MOD 版本：2.7.0
+- MOD 檔案名稱：AnotherScoreboard 1203 2.7.0 2026-12-10T22-15Z UszQnsx6z.zip
+- 手動維護最後下載日期：2026-12-12
+- Nexus MOD ID: 1203
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1203
+- Nexus page version: 2.7.0
+- Nexus last updated: 2026-12-10T22:15:53.0000000+00:00
+- Main file ID: 10607
+- Main file version: 2.7.0
+- Main file uploaded at UTC: 2026-12-10T22:15:53.0000000+00:00
+- Archive filename: AnotherScoreboard 1203 2.7.0 2026-12-10T22-15Z UszQnsx6z.zip
+- Archive size bytes: 146675
+- Archive SHA-256: c81e327bd385f116a79f6b699e3ffe81bd38c7483d100ab7ab766f1053b86189
+- Acquisition method: manual-queue
 - 私人修正（非官方）：保留 `AnotherScoreboard_enemies.lua` 的 15 筆特殊與精英敵人舊譯，並由 `AnotherScoreboard_localization.lua` 載入。2.4.1 更新移除了這兩處繁中欄位。兩個檔案以相對 MOD 根目錄的路徑登記在 `.hash/AnotherScoreboard.hash` 的 `private_fix_paths`。更新候選若改動或移除任一登記檔案，編排會暫停，並在更新 Issue 列出檔案供人工覆核。
 
 ---
+### [Replays](https://www.nexusmods.com/warhammer40kdarktide/mods/1365)
+    在遊戲內錄製及觀看任務重播。
+- MOD 網站最後更新日期：Last updated 08 December 2026, 07:53AM
+- MOD 版本：1.0.0
+- MOD 檔案名稱：Replays 1365 1.0.0 2026-12-07T23-53Z gqGMtqhqF.zip
+- 手動維護最後下載日期：2026-12-12
+- Nexus MOD ID: 1365
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1365
+- Nexus page version: 1.0.0
+- Nexus last updated: 2026-12-07T23:53:50.0000000+00:00
+- Main file ID: 10362
+- Main file version: 1.0.0
+- Main file uploaded at UTC: 2026-12-07T23:53:50.0000000+00:00
+- Archive filename: Replays 1365 1.0.0 2026-12-07T23-53Z gqGMtqhqF.zip
+- Archive size bytes: 366365
+- Archive SHA-256: 79440703a2362f7fd8e35c63604977a1736912cdfb7111dd316212da1ff55c73
+- Acquisition method: manual-queue
+
 # 遊戲內操作相關MOD
 
 ### [Talent Tree UX Improvements](https://www.nexusmods.com/warhammer40kdarktide/mods/216)
    技能修改助手 - 能夠讓你快速地更換天賦支線
-- MOD 網站最後更新日期：Last updated 30 September 2026, 2:51AM
-- MOD 版本：1.11
-- MOD 檔案名稱：TalentRefundBelow 216 1.11 2026-09-29T18-51Z VWLqrWBBr.zip
-- 手動維護最後下載日期：2026-09-30
+- MOD 網站最後更新日期：Last updated 08 December 2026, 02:35AM
+- MOD 版本：1.12
+- MOD 檔案名稱：TalentRefundBelow 216 1.12 2026-12-07T18-35Z sXjHdXcXW
+- 手動維護最後下載日期：2026-12-09
 
 ### [Archivum Messelina](https://www.nexusmods.com/warhammer40kdarktide/mods/307)
     梅塞利納檔案館 - 改善苦修搜尋
@@ -700,10 +773,21 @@
 
 ### [Solo Play (Havoc Update)](https://www.nexusmods.com/warhammer40kdarktide/mods/176)
     單人遊戲 - 支援浩劫模式
-- MOD 網站最後更新日期：Last updated 10 November 2026, 01:31AM
-- MOD 版本：2.6.11
-- MOD 檔案名稱：SoloPlay 176 2.6.11 2026-11-09T17-31Z 5gEeTgDkp
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 12 December 2026, 07:12PM
+- MOD 版本：2.7.3
+- MOD 檔案名稱：SoloPlay 176 2.7.3 2026-12-12T11-12Z pRus3RlX3.zip
+- 手動維護最後下載日期：2026-12-12
+- Nexus MOD ID: 176
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/176
+- Nexus page version: 2.7.3
+- Nexus last updated: 2026-12-12T11:12:36.0000000+00:00
+- Main file ID: 10701
+- Main file version: 2.7.3
+- Main file uploaded at UTC: 2026-12-12T11:12:36.0000000+00:00
+- Archive filename: SoloPlay 176 2.7.3 2026-12-12T11-12Z pRus3RlX3.zip
+- Archive size bytes: 88919
+- Archive SHA-256: cbd35e9c4d3746ad2da463b2bcc71ddc813fa0a6042a56746df9895e9128791a
+- Acquisition method: manual-queue
 
 ### [KeepSwinging](https://www.nexusmods.com/warhammer40kdarktide/mods/88)
     自動輕擊
@@ -796,10 +880,21 @@
 
 ### [Radar](https://www.nexusmods.com/warhammer40kdarktide/mods/790)
     遠征模式的小地圖
-- MOD 網站最後更新日期：Last updated 26 November 2026, 08:11PM
-- MOD 版本：4.0.0
-- MOD 檔案名稱：Radar 790 4.0.0 2026-11-26T12-11Z K6YR06D8S
-- 手動維護最後下載日期：2026-12-09
+- MOD 網站最後更新日期：Last updated 11 December 2026, 03:10AM
+- MOD 版本：4.1.0
+- MOD 檔案名稱：Radar 790 4.1.0 2026-12-10T19-10Z ke28WeiVC.zip
+- 手動維護最後下載日期：2026-12-11
+- Nexus MOD ID: 790
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/790
+- Nexus page version: 4.1.0
+- Nexus last updated: 2026-12-10T19:10:55.0000000+00:00
+- Main file ID: 10592
+- Main file version: 4.1.0
+- Main file uploaded at UTC: 2026-12-10T19:10:55.0000000+00:00
+- Archive filename: Radar 790 4.1.0 2026-12-10T19-10Z ke28WeiVC.zip
+- Archive size bytes: 576866
+- Archive SHA-256: af3f50c6ac25ebf68da1b65b8ff9a6509d2c6bf2cf774b193f275fb0883a42c1
+- Acquisition method: manual-queue
 
 ### [PlasmaBFG](https://www.nexusmods.com/warhammer40kdarktide/mods/834)
     電漿槍 優化
@@ -817,10 +912,10 @@
 
 ### [Auto Mark](https://www.nexusmods.com/warhammer40kdarktide/mods/736)
     自動標記 (非狗哨)
-- MOD 網站最後更新日期：Last updated 28 October 2026, 02:29AM
-- MOD 版本：2.5.6
-- MOD 檔案名稱：AutoMark 736 2.5.6 2026-10-27T18-29Z iYOupY3S5
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 08 December 2026, 05:57AM
+- MOD 版本：2.6.0
+- MOD 檔案名稱：AutoMark 736 2.6.0 2026-12-07T21-57Z 6nFZanEnu
+- 手動維護最後下載日期：2026-12-10
 
 ### [ErrorTracker](https://www.nexusmods.com/warhammer40kdarktide/mods/824)
     錯誤追蹤
@@ -839,17 +934,17 @@
 
 ### [Simple Assets](https://www.nexusmods.com/warhammer40kdarktide/mods/1008)
     Spidey Sense 的依賴MOD
-- MOD 網站最後更新日期：Last updated 26 October 2026, 05:18AM
-- MOD 版本：2.0.1
-- MOD 檔案名稱：SimpleAssets 1008 2.0.1 2026-10-25T21-18Z iYOupY3CK
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 07 December 2026, 08:08PM
+- MOD 版本：2.0.2
+- MOD 檔案名稱：SimpleAssets 1008 2.0.2 2026-12-07T12-08Z Z1K0I19TN
+- 手動維護最後下載日期：2026-12-09
 
 ### [Field_Awareness](https://www.nexusmods.com/warhammer40kdarktide/mods/1359)
     顯示特定怪物的輪廓與攻擊區域(可視範圍內)
-- MOD 網站最後更新日期：Last updated 23 October 2026, 11:55PM
-- MOD 版本：1.7.0
-- MOD 檔案名稱：Field Awareness V1.7.0 Enemies Outlined And More 1359 1.7.0 2026-10-23T15-55Z QHh61HP98
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 11 December 2026, 12:31AM
+- MOD 版本：1.7.3
+- MOD 檔案名稱：Field Awareness v1.7.3 - Enemies Outlined and More 1359 1.7.3 2026-12-10T16-31Z QHh61HNZO
+- 手動維護最後下載日期：2026-12-11
 
 ### [Uptime 2 - Buff Data and Scoreboard](https://www.nexusmods.com/warhammer40kdarktide/mods/898)
     觀察天賦的運作狀況
@@ -860,19 +955,30 @@
 
 ### [Prophet Safe Zone](https://www.nexusmods.com/warhammer40kdarktide/mods/1380)
     對抗腐朽的先知時標示安全環帶與石柱位置，並顯示燃燒和擊退震波的倒數。
-- MOD 網站最後更新日期：2026-10-02T02:52Z（取自檔名，尚未對 Nexus 頁面驗證）
-- MOD 版本：1.0.0
-- MOD 檔案名稱：Prophet Safe Zone 1.0.0 1380 1.0.0 2026-10-02T02-52Z UszQnsmoM.zip
-- 手動維護最後下載日期：2026-11-29
+- MOD 網站最後更新日期：Last updated 21 October 2026, 05:19AM
+- MOD 版本：1.0.1
+- MOD 檔案名稱：Prophet Safe Zone 1.0.1 1380 1.0.1 2026-10-20T21-19Z amZIYmRqa
+- 手動維護最後下載日期：2026-12-09
 
 # 移除的MOD
 
 ### [Curios Auspex](https://www.nexusmods.com/warhammer40kdarktide/mods/1226)
     飾品助手
-- MOD 網站最後更新日期：Last updated 31 August 2026, 3:54AM
-- MOD 版本：2.11
-- MOD 檔案名稱：CuriosAuspex v2.1.1 1226 2.1.1 2026-08-30T19-54Z H3Uny3hlt
-- 手動維護最後下載日期：2026-09-07
+- MOD 網站最後更新日期：Last updated 12 December 2026, 08:15AM
+- MOD 版本：2.5
+- MOD 檔案名稱：Curios Auspex 1226 2.5 2026-12-12T00-15Z 29Sw89OkE.zip
+- 手動維護最後下載日期：2026-12-12
+- Nexus MOD ID: 1226
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1226
+- Nexus page version: 2.5
+- Nexus last updated: 2026-12-12T00:15:23.0000000+00:00
+- Main file ID: 10683
+- Main file version: 2.5
+- Main file uploaded at UTC: 2026-12-12T00:15:23.0000000+00:00
+- Archive filename: Curios Auspex 1226 2.5 2026-12-12T00-15Z 29Sw89OkE.zip
+- Archive size bytes: 78150
+- Archive SHA-256: d254991646b5c34f68a09c0c63d9989d4c63a4bde32eceea1b54eab16c0b3892
+- Acquisition method: manual-queue
 - 移除原因：目前與Character Screen Contracts (aka Better Melk)嚴重衝突
 
 ### [FullAuto](https://www.nexusmods.com/warhammer40kdarktide/mods/87)

@@ -183,6 +183,8 @@ return {
         ["en"] = "Show a thin yellow 20-degree facing warning with a circular cutout and yellow ring around the feet using the native maximum net range (currently 14m). Visible through walls within 40m. This is an illustrative warning, not the net hit area or a prediction of its next target. On by default.",
         ["zh-tw"] = "依照遊戲設定的最大捕網射程（目前為 14 公尺），朝陷阱兵面向的方向畫出細黃色的 20 度錐形警示，中間留有圓形空隙，腳邊另有黃色圓圈。40 公尺內隔著牆也看得到。這只是警示示意圖，不代表捕網實際會打中的區域，也不會預測下一個目標。預設開啟。",
     },
+    horde_outline_recording_enabled={en="Record trash-mob outlines", ["zh-tw"] = "記錄雜兵輪廓",},
+    horde_outline_recording_enabled_description={en="Logs nearby trash-mob outlines. With the optional Windows recorder running, saves local horde and quiet comparison images for the after-mission outline report. This switch stays set across missions and works independently of performance diagnostics. Turn it off to stop capturing and keep earlier reports.", ["zh-tw"] = "記錄附近雜兵的輪廓。若有執行選用的 Windows 錄製程式，會在本機儲存群怪與安靜時的對照影像，供任務結束後的輪廓報告使用。此開關的設定會跨任務保留，且與效能診斷各自獨立運作。關閉後會停止擷取，並保留先前的報告。",},
 
     ["performance_diagnostics_enabled"] = {
         ["en"] = "Record performance diagnostics (developer only)",
@@ -360,8 +362,8 @@ return {
     },
 
     ["mod_name"] = {
-        ["en"] = "Field Awareness v1.7.0",
-        ["zh-tw"] = "戰場感知（Field Awareness）v1.7.0",
+        ["en"] = "Field Awareness v1.7.3",
+        ["zh-tw"] = "戰場感知（Field Awareness）v1.7.3",
     },
 
     ["color_renegade_radio_operator_g"] = {

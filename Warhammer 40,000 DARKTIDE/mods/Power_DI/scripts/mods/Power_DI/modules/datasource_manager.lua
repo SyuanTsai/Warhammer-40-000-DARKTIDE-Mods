@@ -7,6 +7,11 @@ datasource_manager.datasource_templates = {}
 datasource_manager.registered_datasources = {}
 datasource_manager.registered_datasource_hooks = {}
 datasource_manager.session_datasource_proxies = {}
+datasource_manager.checkpoint_modes = {}
+datasource_manager.checkpoint_deletion = {}
+local checkpoint_changes = setmetatable({}, {__mode = "k"})
+local installed_hooks = {}
+local capture_failures = {}
 
 --Function to get active datasource table--
 local function get_session_datasource(datasource_name)
@@ -14,16 +19,41 @@ local function get_session_datasource(datasource_name)
     return datasources and datasources[datasource_name]
 end
 
+datasource_manager.record_keyed = function(sources, name, key, value)
+    sources[name][key] = value
+    local changes = checkpoint_changes[sources]
+    if not changes then changes = {}; checkpoint_changes[sources] = changes end
+    local changed = changes[name]
+    if not changed then changed = {}; changes[name] = changed end
+    changed[key] = value == nil and datasource_manager.checkpoint_deletion or value
+end
+
+datasource_manager.take_checkpoint_changes = function(sources)
+    local changes = checkpoint_changes[sources]
+    checkpoint_changes[sources] = nil
+    return changes
+end
+
 --Initializing the component, loads and registers the datasource templates--
 datasource_manager.init = function(input_table)
     PDI = input_table
     local return_value = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\templates\datasource_templates]])
+    return_value.bind_utilities(PDI.utilities)
     local datasource_templates = return_value.datasource_templates
     local data_locations = return_value.data_locations
 
     for _, datasource_template in ipairs(datasource_templates) do
         local datasource_name = datasource_template.name
-        data_locations[datasource_name] = mod.datasources.register_datasource(datasource_template)
+        local accessor = mod.datasources.register_datasource(datasource_template)
+        if datasource_name == "UnitSpawnerManager" or datasource_name == "PlayerProfiles" then
+            datasource_manager.checkpoint_modes[datasource_name] = "keyed"
+            data_locations[datasource_name] = function(key, value)
+                datasource_manager.record_keyed(PDI.data.session_data.datasources, datasource_name, key, value)
+            end
+        else
+            if datasource_name ~= "Players" then datasource_manager.checkpoint_modes[datasource_name] = "append" end
+            data_locations[datasource_name] = accessor
+        end
     end
 end
 
@@ -84,19 +114,28 @@ datasource_manager.activate_hooks = function()
     local registered_datasource_hooks = datasource_manager.registered_datasource_hooks
 
     for hook_class, hook_functions in pairs(registered_datasource_hooks) do
+        local installed = installed_hooks[hook_class] or {}
+        installed_hooks[hook_class] = installed
         for hook_function_name, registered_functions in pairs(hook_functions) do
-            if #registered_functions == 1 then
+            if not installed[hook_function_name] then
                 mod:hook(hook_class, hook_function_name, function(func, ...)
-                    registered_functions[1](...)
-                    func(...)
-                end)
-            else
-                mod:hook(hook_class, hook_function_name, function(func,...)
-                    for _, hook_function in ipairs(registered_functions) do
-                        hook_function(...)
+                    for _, capture in ipairs(registered_functions) do
+                        local ok, err = pcall(capture, ...)
+                        if not ok then
+                            local failures = capture_failures[registered_functions]
+                            if not failures then
+                                failures = {}
+                                capture_failures[registered_functions] = failures
+                            end
+                            if not failures[capture] then
+                                failures[capture] = true
+                                mod:error("Capture failed in %s: %s", hook_function_name, tostring(err))
+                            end
+                        end
                     end
-                    func(...)
+                    return func(...)
                 end)
+                installed[hook_function_name] = true
             end
         end
     end
@@ -104,16 +143,16 @@ end
 
 --Function to create the required datasource tables in the session data--
 datasource_manager.add_datasources = function(session)
-    session.datasources = {}
+    session.datasources = session.datasources or {}
 
-    for _, datasource_template in pairs(datasource_manager.registered_datasources) do
-        local datasource_name = datasource_template.name
-        session.datasources[datasource_name] = {}
+    for datasource_name in pairs(datasource_manager.registered_datasources) do
+        session.datasources[datasource_name] = session.datasources[datasource_name] or {}
     end
 end
 
 --Function to clear the cache used by some datasource functions--
 datasource_manager.clear_cache = function()
+    capture_failures = {}
     for k, v in pairs(mod.cache) do
         mod.cache[k] = {}
     end

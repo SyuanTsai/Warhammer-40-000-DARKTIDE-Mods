@@ -2311,4 +2311,7 @@ hostile.sub_widgets[#hostile.sub_widgets+1]={type="group",setting_id="section_en
 colors.sub_widgets=color_rows
 local _,diagnostics_index=find(data.options.widgets,"performance_diagnostics_enabled")
 table.insert(data.options.widgets,assert(diagnostics_index),colors)
+table.insert(data.options.widgets, diagnostics_index + 2, {
+    type = "checkbox", setting_id = "horde_outline_recording_enabled", default_value = false,
+})
 return data
