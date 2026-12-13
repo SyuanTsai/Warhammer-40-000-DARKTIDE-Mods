@@ -221,6 +221,19 @@ return {entry=dst.entry, added=dst.added}
         self.assertEqual(loaded['return["added"]']['["en"]'], ("string", "Added"))
         self.assertEqual(loaded.unverified_sites, [])
 
+    # Scenario：local 輔助表以 zh-tw 存放引號對等具體子表（Radar 的 _name_quote_marks）。
+    # Purpose：不誤判為非字串譯文，子表字串仍以 local 路徑記錄；回傳詞條的型別規則不變。
+    def test_InterT39_local_helper_zh_tw_table_is_flattened(self):
+        loaded = load_localization('''local marks = {en={"", ""}, ["zh-tw"]={"「", "」"}}
+local function quoted(lang, name) return marks[lang][1] .. name .. marks[lang][2] end
+return {label={en="A", ["zh-tw"]=quoted("zh-tw", "譯文")}}'''.encode())
+        self.assertEqual(loaded['return["label"]']['["zh-tw"]'], ("string", "「譯文」"))
+        self.assertEqual(loaded['local["marks"]["zh-tw"]']['[1]'], ("string", "「"))
+        self.assertEqual(loaded['local["marks"]["zh-tw"]']['[2]'], ("string", "」"))
+        self.assertNotIn('["zh-tw"]', loaded['local["marks"]'])
+        with self.assertRaisesRegex(LocalizationValidationError, "必須是字串"):
+            load_localization(b'return {broken = {en="A", ["zh-tw"]={"x"}}}')
+
     # Scenario：列舉 proxy 之後，執行期或回傳表的型別驗證失敗。
     # Purpose：直接檔案模式仍須彙整失敗前已收集的 proxy 診斷。
     def test_InterT38_direct_load_failure_retains_proxy_diagnostics(self):
