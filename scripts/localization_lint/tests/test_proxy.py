@@ -233,6 +233,11 @@ return {label={en="A", ["zh-tw"]=quoted("zh-tw", "譯文")}}'''.encode())
         self.assertNotIn('["zh-tw"]', loaded['local["marks"]'])
         with self.assertRaisesRegex(LocalizationValidationError, "必須是字串"):
             load_localization(b'return {broken = {en="A", ["zh-tw"]={"x"}}}')
+        source = '''local marks = {en={"", ""}, ["zh-tw"]={"「", "」"}}
+return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
+        validate_survival(source, source)
+        with self.assertRaisesRegex(LocalizationValidationError, r'local\["marks"\]\["zh-tw"\] 欄位 \[2\]'):
+            validate_survival(source, source.replace("」".encode(), b""))
 
     # Scenario：列舉 proxy 之後，執行期或回傳表的型別驗證失敗。
     # Purpose：直接檔案模式仍須彙整失敗前已收集的 proxy 診斷。
