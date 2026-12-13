@@ -12,3 +12,6 @@ AGENTS.md
 # MOD 測試與量測產出只留本機，不納入 Git
 /MOD Development/**/results/
 /MOD Development/**/__pycache__/
+
+# 測試在 repo 根目錄建立的暫存目錄（tempfile 預設 tmp 前綴），避免被 git add -A 收進來
+/tmp*/
