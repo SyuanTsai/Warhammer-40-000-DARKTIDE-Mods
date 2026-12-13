@@ -227,14 +227,15 @@ class FrozenReadmeTests(unittest.TestCase):
         self.git = lambda *args, **kwargs: (
             "" if args == ("status", "--porcelain", "--untracked-files=all") else run_git(*args, **kwargs))
 
-    # Scenario: An LF base checks out as CRLF and those bytes are staged for a removed update.
-    # Purpose: C7 protects the base blob instead of accepting checkout newline changes.
-    def test_InterT10_crlf_checkout_is_rejected_against_lf_base(self):
+    # Scenario: An LF base checks out as CRLF (core.autocrlf=true) before a removed update.
+    # Purpose: The edit starts from the base blob, so checkout newlines never reach the staged README.
+    def test_InterT10_crlf_checkout_keeps_lf_base_bytes(self):
         self.prepare(checkout_crlf=True)
         self.accept_simulated_checkout()
         self.execute()
-        self.assertFalse(self.published)
-        self.assertTrue(any("C7" in line for line in self.logs), self.logs)
+        self.assertEqual(len(self.published), 1, self.logs)
+        self.assertNotIn(b"\r\n", self.published[0]["readme"])
+        self.assertIn("- 移除原因：keep exactly\n".encode(), self.published[0]["readme"])
 
     # Scenario: The same LF base has equivalent working bytes under core.autocrlf=true.
     # Purpose: With no newline changes, the allowed metadata updates pass C7.
@@ -245,7 +246,7 @@ class FrozenReadmeTests(unittest.TestCase):
         self.assertNotIn(b"\r\n", self.published[0]["readme"])
 
     # Scenario: Git attributes normalize the staged README even though its working bytes are CRLF.
-    # Purpose: Accept legal staged bytes rather than testing the working file's line endings.
+    # Purpose: Publish from the LF base blob rather than the working file's line endings.
     def test_InterT25_normalized_index_is_used_instead_of_crlf_worktree(self):
         self.prepare(checkout_crlf=False)
         (self.root / ".gitattributes").write_text("README.md text eol=lf\n", encoding="utf-8")
@@ -254,7 +255,7 @@ class FrozenReadmeTests(unittest.TestCase):
         self.accept_simulated_checkout()
         self.execute()
         self.assertEqual(len(self.published), 1, self.logs)
-        self.assertIn(b"\r\n", self.published[0]["readme"])
+        self.assertNotIn(b"\r\n", self.published[0]["readme"])
 
     # Scenario: Only the final staged README has unauthorized bytes.
     # Purpose: Publication validates the exact index blob even if the worktree passed earlier.

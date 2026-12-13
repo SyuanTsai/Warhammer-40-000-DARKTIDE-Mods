@@ -437,7 +437,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
     if formal:
         require_current_terminology_target(git, github, number, receipt, route, base_oid)
     section, classification = None, {}
-    readme_base = None if removed_route else readme_blob(git, base_oid)
+    # Start from the committed blob so a CRLF working tree (core.autocrlf) cannot rewrite line endings.
+    readme_base = readme_blob(git, base_oid)
     if route == "new":
         section, abstract, classification = choose_section(
             skill, readme_sections(readme), mod.name, "" if values["filename"] == PENDING else values["filename"],
