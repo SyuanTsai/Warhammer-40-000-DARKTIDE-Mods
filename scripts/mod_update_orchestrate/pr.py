@@ -431,8 +431,11 @@ def _review_target(pull, branch, marker):
 
 def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_oid,
             paths, *, route="update", mod_staged=False, emit=print, branch=None,
-            review=None, terminology_evidence=None, keep_checkout=False, removed_review=False, expected_readme=None):
+            review=None, terminology_evidence=None, rename_from=None, keep_checkout=False,
+            removed_review=False, expected_readme=None):
     check_removed_readme = keep_checkout or removed_review
+    # Removed and rename routes restore their staged paths to base afterwards, so HEAD must not move.
+    preserve_head = keep_checkout or rename_from is not None
     if (keep_checkout or mentions_removed_route(body)) and not has_removed_route_receipt(body):
         raise TreeError("移除區還原 PR 缺少有效的 removedRoute 收據")
     removed_review = removed_review or mentions_removed_route(body)
@@ -502,7 +505,8 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
     changes = git("diff", "--cached", "--name-only", "--no-renames", "-z", base_oid, "--")
     if not changes:
         raise ValueError("Git index 無候選異動")
-    validate_paths(filter(None, changes.split("\0")), paths[0], paths[2])
+    from .gate import validate_candidate_paths
+    validate_candidate_paths(filter(None, changes.split("\0")), paths[0], paths[2], rename_from=rename_from)
     if check_removed_readme:
         validate_staged_removed_readme(git, base_oid, nexus_id)
     if expected_readme is not None:
@@ -524,9 +528,12 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
         if not set(paths[1:]) <= set(changes.split("\0")):
             raise ValueError("Gate 要求第二個提交包含 README 與新增 .hash")
         head = commit_tree(git, base_oid, f"chore(mod): translate and register Nexus MOD {nexus_id}")
-    elif keep_checkout:
-        # The removed-route caller cleans its staged paths against this unchanged HEAD.
-        head = commit_tree(git, base_oid, f"chore(mod): update Nexus MOD {nexus_id}")
+    elif preserve_head:
+        # The removed- and rename-route callers clean their staged paths against this unchanged HEAD.
+        message = f"chore(mod): update Nexus MOD {nexus_id}"
+        if trailers:
+            message += "\n\n" + "\n".join(trailers)
+        head = commit_tree(git, base_oid, message)
     else:
         subject = f"chore(mod): update Nexus MOD {nexus_id}"
         trailer_text = "\n".join(trailers)
@@ -541,7 +548,7 @@ def publish(git, github, previous, nexus_id, title, body, mode, conflicts, base_
                        f" verified_head={head} route={route} -->")
     body = body.replace(marker[0], verified_marker, 1)
     body = preserve_removed_review(github, previous, body)
-    push(git, branch, expected, head if route == "new" or reviewed or keep_checkout else "HEAD")
+    push(git, branch, expected, head if route == "new" or reviewed or preserve_head else "HEAD")
     if reviewed and previous:
         live = _verify_pull_head(git, github, branch, github.pull(previous["number"]), head, expected)
         if (live.get("number") != previous["number"]
