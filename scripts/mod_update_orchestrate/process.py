@@ -169,7 +169,7 @@ def protect_removed_old(ours, merged):
             old = load_localization(source)
             new = load_localization(merged.get(path, b"return {}"))
             for key, fields in old.items():
-                for field in _protected(fields):
+                for field in _protected(fields, key):
                     if new.get(key, {}).get(field) != fields[field]:
                         raise ValueError(f"OLD zh-TW 被覆蓋或遺失：{key} {field}")
     except ValueError as error:
