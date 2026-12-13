@@ -85,6 +85,9 @@ def admit(root, git, base_oid, mod, extracted):
     for path in (root / ".hash").glob("*"):
         if path.is_file():
             fields = _read_hash(path)
+            # The renamed MOD's own record names O, or may already use the new display name.
+            if fields.get("nexus_id") == str(mod.nexus_id):
+                continue
             if (path.stem.casefold() == folded or fields.get("repo_directory", "").casefold() == folded
                     or any(_normalized_name(value) == normalized for value in
                            (fields.get("mod", ""), re.split(r"[\s-]", fields.get("filename", ""))[0]))):
@@ -94,7 +97,8 @@ def admit(root, git, base_oid, mod, extracted):
     overrides, _ = _load_overrides(root, errors)
     if errors or any(value.casefold() == folded for value in overrides.values()):
         raise reject("R3-3 overrides 已占用或無效")
-    if any((match := README_MOD.match(line)) and _normalized_name(match[1]) == normalized
+    if any((match := README_MOD.match(line)) and int(match[2]) != mod.nexus_id
+           and _normalized_name(match[1]) == normalized
            for line in (root / "README.md").read_text(encoding="utf-8-sig").splitlines()):
         raise reject("R3-3 README 已占用目錄")
     new = read_tree(target, include_localization=True)

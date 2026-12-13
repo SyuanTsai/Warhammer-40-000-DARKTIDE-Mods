@@ -181,6 +181,17 @@ class RenameRouteTests(unittest.TestCase):
         self.assertEqual(len(self.published), 1, self.logs)
         self.assertEqual(self.published[0]["order"], committed.replace(b"--Old    ", b"--New    "))
 
+    # Scenario: Upstream renames the directory to match the MOD's own README display name and hash fields.
+    # Purpose: Only other owners collide; the renamed MOD's own records never block admission.
+    def test_InterT12_own_display_name_does_not_collide(self):
+        self.readme.write_bytes(self.original.replace(b"[Old]", b"[New]"))
+        (self.root / ".hash/legacy.hash").write_text(
+            "nexus_id=123\nrepo_directory=Old\nmod=New\nversion=1\nfilename=New-123-1.zip\n")
+        self.commit("display name already matches the new directory")
+        self.execute()
+        self.assertEqual(len(self.published), 1, self.logs)
+        self.assertIn("mod=New\n", self.published[0]["hash"])
+
     # Scenario: Given two registrations, when processed. Purpose: R3-1 unique ownership.
     def test_InterT20_duplicate_registration_blocks(self):
         (self.root / ".hash/other.hash").write_text("nexus_id=123\nrepo_directory=Old\n")
