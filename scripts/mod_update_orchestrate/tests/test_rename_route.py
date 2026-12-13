@@ -10,6 +10,7 @@ import unittest
 import zipfile
 from unittest.mock import Mock, patch
 
+from scripts.mod_update_orchestrate import pr
 from scripts.mod_update_orchestrate.pr import run_git
 from scripts.mod_update_orchestrate.tree import MODS
 from scripts.mod_update_orchestrate.loc_layout import _preserve_layout
@@ -191,6 +192,28 @@ class RenameRouteTests(unittest.TestCase):
         self.execute()
         self.assertEqual(len(self.published), 1, self.logs)
         self.assertIn("mod=New\n", self.published[0]["hash"])
+
+    # Scenario: A rename candidate reaches publication; the caller later restores its paths to base.
+    # Purpose: Publication builds a detached commit and pushes it, never moving HEAD with git commit.
+    def test_UnitT60_rename_publication_keeps_head(self):
+        base, built = "a" * 40, "c" * 40
+        paths = (self.target, "README.md", ".hash/legacy.hash", self.path, (MODS / "mod_load_order.txt").as_posix())
+        changes = "\0".join([self.target + "/New.mod", self.path + "/Old.mod", "README.md", ".hash/legacy.hash", paths[4]])
+        git = Mock(side_effect=lambda command, *args, **kwargs: changes if command == "diff" else "")
+        pushed = []
+
+        def push(git, branch, expected, ref):
+            pushed.append(ref)
+            raise RuntimeError("stop after push")
+
+        with patch.object(pr, "commit_tree", return_value=built) as commit_tree, patch.object(pr, "push", side_effect=push):
+            with self.assertRaisesRegex(RuntimeError, "stop after push"):
+                pr.publish(git, Mock(), None, 123, "Rename", "<!-- mod-update-orchestrate:pr nexus_id=123 file_id=9001 -->",
+                           "auto", [], base, paths, mod_staged=True, branch=pr.update_branch("Old", "2"),
+                           rename_from=self.path)
+        self.assertEqual(pushed, [built])
+        self.assertEqual(commit_tree.call_args.args[1], base)
+        self.assertFalse([item for item in git.call_args_list if "commit" in item.args])
 
     # Scenario: Given two registrations, when processed. Purpose: R3-1 unique ownership.
     def test_InterT20_duplicate_registration_blocks(self):
