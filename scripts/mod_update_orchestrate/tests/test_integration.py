@@ -384,20 +384,16 @@ class SkillTests(unittest.TestCase):
         generated_oid = self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                                  "commit-tree", self.git("write-tree"), "-m", "Synthetic generated fixture")
         mood = (fixtures / "vfx_swapper.lua").read_bytes()
-        (self.temp / "mood_settings.lua").write_bytes((fixtures / "mood_settings.lua").read_bytes())
-        mapping = read_json(fixtures / "mood-map.json")
-        del mapping["entries"]["knocked_down"]
-        map_path = self.temp / "mood-map.json"
-        map_path.write_text(json.dumps(mapping), encoding="utf-8")
         for case, base_oid, content, reason, extra in (
             ("third-column", generated_oid, generated.replace(',"處"', '').encode("utf-8"),
              "generated_locale_length_mismatch", ()),
             ("dynamic-zh-tw", generated_oid, generated.replace('"欄位："..tostring(i)', "nil").encode("utf-8"),
              "unproven_source_fields: zh-tw (unproven_language_expression)", ()),
-            ("mood-mapping", self.oid, mood, "dynamic_list_mapping_incomplete: knocked_down",
-             ("-DynamicListMapPath", map_path)),
+            # The orchestrator writes the mood list and in-file name map itself (SYP-832 R5);
+            # this upstream loop has no name table, so every listed mood is unmapped.
+            ("mood-mapping", self.oid, mood, "dynamic_list_mapping_incomplete: knocked_down", ()),
         ):
-            with self.subTest(case=case):
+            with self.subTest(case=case), patch.dict(os.environ, {"SYP_MOOD_TYPES": "knocked_down,zealot_combat_ability_dash"}):
                 self.loc = Localization(self.repo, self.repo / case, self.temp, self.skill, self.mod,
                                         base_oid, "nexus-123", self.temp / "cache")
                 powershell = self.loc.powershell
