@@ -30,6 +30,7 @@ PR_MARKER = re.compile(
 )
 AUTOMATION_BRANCHES = ("auto/mod-update/", "auto/private-fix/")
 AUTOMATION_MARKERS = ("<!-- mod-update-orchestrate:pr ", f"<!-- {MARKER} ")
+MARKER_MERGE_SKIP = "略過自動合併，需人工核對"
 
 
 def automation_pr(pull):
@@ -166,6 +167,9 @@ def publish_private(git, github, nexus_id, before, after, title, body, mode, blo
                         github.label(number, "needs-human", True)
                     except GitHubError as error:
                         emit(f"PR #{number} 無法設定 needs-human 標籤（{error}）。")
+            elif mark:
+                # A PR that records private_fix_commit always needs a human to confirm the provenance.
+                emit(f"PR #{number} 寫入私人修正標記，{MARKER_MERGE_SKIP}。")
             else:
                 github.merge_pr(number, head)
         else:
@@ -181,6 +185,7 @@ def check_mod(root, git, github, drive, processed, before, after, skill, workspa
     hash_file = root / hash_path
     fields = _read_hash(hash_file) if hash_file.is_file() else {}
     reason = "沿用 after 的 .hash（版本與 SHA-256 未變更）"
+    upstream_update = False
     if hash_path in changed:
         try:
             old = parse_hash(git("show", f"{before}:{hash_path}"))
@@ -188,12 +193,18 @@ def check_mod(root, git, github, drive, processed, before, after, skill, workspa
             old = {}
         if any(fields.get(key) != old.get(key) for key in ("version", "sha256")):
             reason = "此推送變更了版本或 SHA-256，使用 after 的 .hash"
+            upstream_update = True
     tree = read_tree(root / mod_path, include_localization=True)
     difference, evidence = compare_archive(drive, processed, nexus_id, fields, mod.directory,
                                            {path: data for path, data in tree.items() if not is_localization(path)},
                                            workspace)
     mark = bool(difference)
     status = "無法判定" if difference is None else "偵測到私人修正" if mark else "不是私人修正"
+    recorded = sorted({path.strip() for path in fields.get("private_fix_paths", "").split(",") if path.strip()})
+    # An upstream update that carries only already-recorded private fixes keeps the original provenance.
+    if mark and upstream_update and fields.get("private_fix") == "true" and recorded and set(difference) <= set(recorded):
+        mark = False
+        status = f"沿用既有私人修正（private_fix_commit='{fields.get('private_fix_commit', '')}'）"
     emit(f"- {cell(mod.directory)}（Nexus {nexus_id}）：{status}。{reason}。{evidence}。")
     branch = f"auto/private-fix/{nexus_id}"
     pulls = github.pulls(branch)
@@ -266,7 +277,8 @@ def check_mod(root, git, github, drive, processed, before, after, skill, workspa
         expected_readme = None
         if mark:
             expected_readme = mark_private_readme(root / "README.md", nexus_id, raw=readme_blob(git, after))
-            update_hash(hash_file, {"private_fix": "true", "private_fix_commit": after}, None)
+            update_hash(hash_file, {"private_fix": "true", "private_fix_commit": after,
+                                    "private_fix_paths": ",".join(sorted({*recorded, *difference}))}, None)
         if loc_name:
             (root / mod_path / loc_name).write_bytes(translated)
         number = publish_private(git, github, nexus_id, before, after, title, body, mode, blocked,

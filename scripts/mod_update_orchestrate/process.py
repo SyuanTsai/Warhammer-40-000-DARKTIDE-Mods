@@ -432,8 +432,10 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
             evidence = replace(evidence, repo_format_sha256=hashlib.sha256(repo_format).hexdigest())
 
     private_paths = {path.strip() for path in hash_fields.get("private_fix_paths", "").split(",") if path.strip()}
+    # A registered deletion stays preserved when neither the repository nor the candidate has the file.
     changed_private_paths = [path for path in sorted(private_paths)
-                             if path not in ours or normalize(ours[path]) != normalize(merged.get(path))]
+                             if (path in ours or path in merged)
+                             and (path not in ours or normalize(ours[path]) != normalize(merged.get(path)))]
     if changed_private_paths:
         raise NeedsHuman("private-fix", "更新候選變更已登記的私人修正檔，請確認修正仍有效。\n\n"
                          + "\n".join(f"- {cell(path)}" for path in changed_private_paths))
