@@ -14,7 +14,7 @@ from scripts.mod_update_orchestrate.gate import validate_private
 from scripts.mod_update_orchestrate.github import GitHub
 from scripts.mod_update_orchestrate.loc_layout import FALLBACK_NOTE
 from scripts.mod_update_orchestrate.localization import Localization, LocalizationBlocked
-from scripts.mod_update_orchestrate.private_fix import private_fix, translate_private
+from scripts.mod_update_orchestrate.private_fix import MARKER_MERGE_SKIP, private_fix, translate_private
 from scripts.mod_update_orchestrate.records import mark_private_readme
 from scripts.mod_update_orchestrate.tree import MODS
 from scripts.mod_update_watch.drive import FOLDER_MIME
@@ -291,23 +291,34 @@ class PrivateFixTests(unittest.TestCase):
 
         def inspect_candidate(*args):
             self.assertEqual(_read_hash(hash_file),
-                             {**original, "private_fix": "true", "private_fix_commit": AFTER})
+                             {**original, "private_fix": "true", "private_fix_commit": AFTER,
+                              "private_fix_paths": "Example.mod"})
             return self.github.write_pr.return_value
 
         self.github.write_pr.side_effect = inspect_candidate
         self.run_detection()
         self.github.write_pr.assert_called_once()
 
-    # Scenario: 自動模式碰到未解決討論串或遠端 head 已變更。
+    # Scenario: 自動模式的翻譯 PR 碰到未解決討論串或遠端 head 已變更。
     # Purpose: 只有討論串已解決且遠端指向 verified head 時呼叫合併。
+    # 私人修正標記 PR 一律不自動合併（UnitT97），所以這裡用只有翻譯的 PR 驗證合併守門。
     def test_UnitT55_auto_merge_requires_resolved_threads_and_verified_head(self):
+        self.enterContext(patch("scripts.mod_update_orchestrate.loc_layout.validate_survival", return_value=[]))
+        (self.root / MOD / "Example.mod").write_bytes(b"original\n")
+        self.changes.append(f"{MOD}/{LOC}")
+        self.gate_changes = f"{MOD}/{LOC}"
+        self.enterContext(patch("scripts.mod_update_orchestrate.private_fix.translate_private",
+                                return_value=(LOC, "翻譯\n".encode(), [], [])))
         for live_head, resolved in ((OLD, True), (HEAD, False), (HEAD, True)):
             with self.subTest(live_head=live_head, resolved=resolved):
                 # Given
                 self.github.reset_mock()
                 self.expected = ""
+                (self.root / MOD / LOC).write_bytes(b"English\n")
                 self.github.discussions_resolved.return_value = resolved
                 def write_pr(*args):
+                    self.assertTrue(args[2].startswith("[MOD 翻譯]"))
+                    self.assertNotIn("private_fix_commit", _read_hash(self.root / HASH))
                     self.expected = live_head
                     return self.github.write_pr.return_value
                 self.github.write_pr.side_effect = write_pr
@@ -318,6 +329,84 @@ class PrivateFixTests(unittest.TestCase):
                     self.github.merge_pr.assert_called_once_with(7, HEAD)
                 else:
                     self.github.merge_pr.assert_not_called()
+
+    def record_private_fix(self, paths):
+        with (self.root / HASH).open("a", encoding="utf-8") as output:
+            output.write(f"private_fix=true\nprivate_fix_commit={OLD}\nprivate_fix_paths={paths}\n")
+
+    # Scenario: 上游更新（#546）只把已記錄的私人修正原樣帶過去。
+    # Purpose: 沿用既有 private_fix_commit，不開標記 PR，也不改寫 .hash。
+    def test_UnitT96_upstream_update_with_recorded_private_fix_reuses_marker(self):
+        # Given
+        self.record_private_fix(f"Example.mod,{LOC}")
+        self.changes.append(HASH)
+        original = (self.root / HASH).read_bytes()
+        # When
+        self.run_detection(mode="auto")
+        # Then
+        self.github.write_pr.assert_not_called()
+        self.github.merge_pr.assert_not_called()
+        self.assertEqual((self.root / HASH).read_bytes(), original)
+        self.assertIn(f"沿用既有私人修正（private_fix_commit='{OLD}'）", str(self.emit.call_args_list))
+
+    # Scenario: 上游更新時多出一個未記錄的私人修正路徑，且自動合併條件全部成立。
+    # Purpose: 發標記 PR 並把 private_fix_paths 寫成聯集，但標記 PR 一律不自動合併。
+    def test_UnitT97_new_private_path_records_union_without_auto_merge(self):
+        # Given
+        self.record_private_fix("Example.mod")
+        (self.root / MOD / "Extra.lua").write_bytes(b"private extra\n")
+        self.changes.append(HASH)
+        self.github.discussions_resolved.return_value = True
+
+        def write_pr(*args):
+            fields = _read_hash(self.root / HASH)
+            self.assertEqual((fields["private_fix_commit"], fields["private_fix_paths"]),
+                             (AFTER, "Example.mod,Extra.lua"))
+            self.expected = HEAD
+            return self.github.write_pr.return_value
+
+        self.github.write_pr.side_effect = write_pr
+        # When
+        self.run_detection(mode="auto")
+        # Then
+        self.github.write_pr.assert_called_once()
+        self.github.merge_pr.assert_not_called()
+        self.assertIn(MARKER_MERGE_SKIP, str(self.emit.call_args_list))
+
+    # Scenario: 上游更新觸發（#538），但這個 MOD 從未記錄過私人修正。
+    # Purpose: 仍視為新的私人修正，照常發 PR 並寫入 private_fix_commit 與 private_fix_paths。
+    def test_UnitT98_upstream_update_without_recorded_private_fix_marks(self):
+        # Given
+        self.changes.append(HASH)
+
+        def write_pr(*args):
+            fields = _read_hash(self.root / HASH)
+            self.assertEqual((fields["private_fix"], fields["private_fix_commit"], fields["private_fix_paths"]),
+                             ("true", AFTER, "Example.mod"))
+            return self.github.write_pr.return_value
+
+        self.github.write_pr.side_effect = write_pr
+        # When
+        self.run_detection()
+        # Then
+        self.github.write_pr.assert_called_once()
+
+    # Scenario: 直接推送沒有改 .hash 的 version 或 SHA-256，且差異都已記錄。
+    # Purpose: 沿用判斷只適用上游更新，直接推送維持現行判定與標記。
+    def test_UnitT99_direct_push_keeps_current_marking(self):
+        # Given
+        self.record_private_fix("Example.mod")
+
+        def write_pr(*args):
+            self.assertEqual(_read_hash(self.root / HASH)["private_fix_commit"], AFTER)
+            return self.github.write_pr.return_value
+
+        self.github.write_pr.side_effect = write_pr
+        # When
+        self.run_detection()
+        # Then
+        self.github.write_pr.assert_called_once()
+        self.assertNotIn("沿用既有私人修正", str(self.emit.call_args_list))
 
     # Scenario: 一次 push 含兩個 MOD，事件 before 為全零。
     # Purpose: 使用 after 的第一父提交，每個 MOD 分別發布。

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from scripts.mod_update_orchestrate import pr
 from scripts.mod_update_orchestrate.github import GitHub
-from scripts.mod_update_orchestrate.private_fix import publish_private
+from scripts.mod_update_orchestrate.private_fix import MARKER_MERGE_SKIP, publish_private
 from scripts.mod_update_orchestrate.tests import test_removed_route_fix2 as fixtures
 from scripts.mod_update_orchestrate.tests.test_removed_route import ENTRY, README
 from scripts.mod_update_watch.issues import GitHubError
@@ -148,14 +148,20 @@ class FinalPublicationGuardTests(unittest.TestCase):
     def test_InterT50_private_blocks_remote_duplicate(self):
         self.assert_refused(RemotePublication(private=True, readme=DUPLICATE))
 
-    # Scenario: Private fix has a matching head and no manual merge evidence.
-    # Purpose: Preserve automatic merge after the same final observations.
-    def test_InterT60_private_merges_ordinary_update(self):
+    # Scenario: Private fix marker PR has a matching head and no manual merge evidence.
+    # Purpose: The same final observations still run, but a PR that records private_fix_commit
+    # always waits for a human (the ordinary-update merge order stays covered by InterT30).
+    def test_InterT60_private_marker_keeps_final_observations_without_merge(self):
         fx = RemotePublication(private=True)
         self.assertEqual(fx.run(), 22)
-        self.assertTrue(fx.merged)
-        self.assertEqual(fx.calls[-4:], [("POST", "/graphql"), ("GET", "pulls/22"),
-                                        ("GET", "contents/README.md?ref=main"), ("PUT", "pulls/22/merge")])
+        self.assertFalse(fx.merged)
+        self.assertNotIn(("PUT", "pulls/22/merge"), fx.calls)
+        self.assertEqual(fx.calls[-3:], [("POST", "/graphql"), ("GET", "pulls/22"),
+                                        ("GET", "contents/README.md?ref=main")])
+        last_read = len(fx.calls) - 1 - fx.calls[::-1].index(("GET", "contents/README.md?ref=main"))
+        self.assertFalse([call for call in fx.calls[last_read + 1:]
+                          if call[0] in ("PUT", "PATCH", "POST") and call[1].startswith("pulls/22")])
+        self.assertIn(MARKER_MERGE_SKIP, str(fx.emit.call_args_list))
 
     # Scenario: The latest PR has needs-human but carries no receipt.
     # Purpose: The label alone vetoes auto merge.
