@@ -1121,6 +1121,45 @@ class ExecutionTests(unittest.TestCase):
         self.github.write_pr.assert_not_called()
         self.assertFalse((self.root / "README.md").exists())
 
+    # Scenario: 私人修正刪除了上游檔案並登記在 private_fix_paths，之後的更新候選維持刪除或把檔案帶回。
+    # Purpose: 維持刪除時不再要求人工確認；候選重新帶回已刪除的檔案時仍然擋下。
+    def test_UnitT66_registered_private_deletion_passes_only_while_preserved(self):
+        loc_path = "Example_localization.lua"
+        hash_file = self.root / PATHS[2]
+        hash_file.parent.mkdir()
+        hash_file.write_text("private_fix_paths=Removed.lua\n", encoding="utf-8")
+        self.baseline.return_value = {loc_path: b"return {}\n"}
+        ready = {"units": []}
+        self.loc.relative = loc_path
+        self.loc.generate.return_value = ready
+        self.loc.translate.return_value = (0, {}, ready)
+        self.loc.apply.return_value = (b"return {}\n", [])
+
+        class PassedGuard(Exception):
+            pass
+
+        for upstream, blocked in (({loc_path: b"return {}"}, False),
+                                  ({loc_path: b"return {}", "Removed.lua": b"upstream"}, True)):
+            with self.subTest(blocked=blocked):
+                with (patch("scripts.mod_update_orchestrate.process.find_base", return_value=None),
+                      patch("scripts.mod_update_orchestrate.loc_layout.validate_survival", return_value=[]),
+                      patch("scripts.mod_update_orchestrate.process.folder_id",
+                            side_effect=PassedGuard) as after_guard):
+                    expected = NeedsHuman if blocked else PassedGuard
+                    with self.assertRaises(expected) as caught:
+                        candidate(
+                            self.root, self.git, self.github, Mock(), "processed", ISSUE, 7, RECEIPT,
+                            self.mod, PATHS, self.scratch / "new-archive", upstream,
+                            self.scratch, self.scratch / "cache", self.scratch / "skill", "a" * 40,
+                            max_items=1, dry_run=False, emit=self.emit,
+                        )
+                if blocked:
+                    self.assertEqual(caught.exception.reason, "private-fix")
+                    self.assertIn("Removed.lua", str(caught.exception))
+                    after_guard.assert_not_called()
+                else:
+                    after_guard.assert_called_once()
+
     # Scenario: 沒有封存基準，候選缺少已登記的程式檔，或改動本地化載入檔。
     # Purpose: 更新在安裝候選前列出受影響的檔案，讓既有 Issue 流程要求人工確認。
     def test_UnitT65_registered_private_fix_stops_changed_candidate(self):
