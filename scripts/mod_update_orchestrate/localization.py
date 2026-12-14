@@ -20,6 +20,7 @@ from scripts.localization_lint.workset_keys import lint_key_for_workset_unit as 
 
 from .blocking import classify_workset_result, is_blocked_workset_result, is_ready_workset_result
 from .loc_layout import literal_has_boundary_quote, unwrap_literal_outer_double_quotes
+from .mood_patch import reapply_mood_name_patch, write_mood_list_evidence
 from .report import blocked_units
 from .reviewed import (
     TERMINOLOGY_CORRECTION, TerminologyEvidence, canonical_json, verify_resume, verify_terminology_proof,
@@ -264,6 +265,15 @@ class Localization:
             raise LocalizationError("could not snapshot localization workset before Receipt") from error
         return snapshot, hashlib.sha256(snapshot).hexdigest(), _normalized_workset_path(self.workset, self.root)
 
+    def _base_bytes(self, relative):
+        """The localization file at the base commit, or None when it is not there."""
+        spec = f"{self.base_oid}:{Path(self.mod_path).as_posix()}/{Path(relative).as_posix()}"
+        try:
+            result = subprocess.run(["git", "show", spec], cwd=self.root, capture_output=True)
+        except OSError:
+            return None
+        return result.stdout if result.returncode == 0 else None
+
     def generate(self, new_files):
         locations = [path for path in new_files if is_localization(path)]
         if len(locations) != 1:
@@ -272,12 +282,17 @@ class Localization:
         staged = self.stage / self.relative
         staged.parent.mkdir(parents=True)
         self.artifacts.mkdir()
-        staged.write_bytes(new_files[self.relative])
-        (self.artifacts / "new.lua").write_bytes(new_files[self.relative])
+        # SYP-832 R5: reapply the private mood-name zh-TW patch before the Skill proves NEW.
+        content = reapply_mood_name_patch(self._base_bytes(self.relative), new_files[self.relative])
+        new_files[self.relative] = content
+        staged.write_bytes(content)
+        (self.artifacts / "new.lua").write_bytes(content)
+        mood_map = write_mood_list_evidence(self.run / "mood-list", content)
+        extra = ("-DynamicListMapPath", mood_map) if mood_map is not None else ()
         result = self.powershell(
             "New-LocalizationWorkset", "-RepositoryRoot", self.root, "-BaseOid", self.base_oid,
             "-ModRelativePath", self.mod_path, "-StagingModPath", self.stage,
-            "-OutputPath", self.workset, "-SourceId", self.source_id, "-TranslationMode", "update",
+            "-OutputPath", self.workset, "-SourceId", self.source_id, "-TranslationMode", "update", *extra,
         )
         if is_blocked_workset_result(result):
             raise LocalizationBlocked(classify_workset_result(result))
