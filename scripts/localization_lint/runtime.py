@@ -335,7 +335,9 @@ _LUA_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 # 與 runtime.lua 的沙盒環境一致：這些是真實內建，不會產生 proxy（Codex 4930585127）。
 # arg、utf8 不在沙盒環境內，會由環境的 metatable 給出 proxy，因此不算安全（Codex 4930909262）。
 _LENGTH_SAFE_GLOBALS = frozenset({"string", "table", "math", "select", "type", "tostring", "tonumber",
-                                  "pairs", "ipairs", "next", "assert", "error", "pcall", "unpack"})
+                                  "pairs", "ipairs", "next", "assert", "error", "pcall", "unpack",
+                                  # runtime.lua 的 Localize 回傳一般字串（Codex 4938112560）。
+                                  "Localize"})
 
 
 def _blank_lua_literals(source):
@@ -574,10 +576,42 @@ def dynamic_length_sites(source):
         parts.append((start, stop))
         return parts
 
+    def expands(begin, end):
+        """初始式可能產生多個值：以函式呼叫或 `...` 結尾。表格建構式、分組括號與單一值運算式不會
+        （Codex 4938112547）。無法判斷時視為會展開，維持保守。"""
+        while end > begin and words[end - 1] == "\n":
+            end -= 1
+        while begin < end and words[begin] == "\n":
+            begin += 1
+        if end <= begin:
+            return False
+        last = words[end - 1]
+        if last == "...":
+            return True
+        pairs = {")": "(", "}": "{", "]": "[", '"': '"', "'": "'"}
+        if last not in pairs:
+            return False
+        depth, cursor = 0, end - 1
+        if last in ('"', "'"):
+            cursor -= 1
+            while cursor >= begin and words[cursor] != last:
+                cursor -= 1
+        else:
+            while cursor >= begin:
+                depth += {last: 1, pairs[last]: -1}.get(words[cursor], 0)
+                if depth == 0:
+                    break
+                cursor -= 1
+        # 開頭的配對符號就是整個初始式：建構式、分組括號或字串字面值，只有一個值。
+        return cursor != begin
+
     def initializer_taints(first, stop, count):
-        """多重賦值依位置對應各自的初始式；多出來的名稱取最後一個初始式（多回傳值）。"""
-        taints = [tainted(begin, end) for begin, end in initializer_parts(first, stop)]
-        return [taints[min(position, len(taints) - 1)] for position in range(count)]
+        """多重賦值依位置對應各自的初始式；多出來的名稱在最後一個初始式會展開時沿用它（多回傳值），
+        否則是 nil（Codex 4938112547）。"""
+        parts = initializer_parts(first, stop)
+        taints = [tainted(begin, end) for begin, end in parts]
+        excess = taints[-1] if expands(*parts[-1]) else _STATIC
+        return [taints[position] if position < len(taints) else excess for position in range(count)]
 
     def member_chain(cursor):
         """名稱之後的 `.name`／`[k]` 成員鏈結束位置，以及是否至少有一段成員。"""
@@ -907,7 +941,8 @@ def dynamic_length_sites(source):
             # 右側先求值：別名來源與等級都在更新任何目標之前取得（Codex 4934773092）。
             links = [initializer_links(begin, end) for begin, end in initializer_parts(equals + 1, stop)]
             # 目標比初始式多時，多出來的目標也要更新（nil 或多回傳值），沿用最後一個初始式（Codex 4935607121）。
-            links += [links[-1]] * (len(targets) - len(links))
+            # 最後一個初始式不會展開時，多出來的目標是 nil，不連到任何來源（Codex 4938112547）。
+            links += [links[-1] if expands(*initializer_parts(equals + 1, stop)[-1]) else []] * (len(targets) - len(links))
             taints = initializer_taints(equals + 1, stop, len(targets))
             # 左側目標也先取得身分：成員目標寫進的是更新前的表格（Codex 4934969773）。
             target_bindings = [binding_of(name) for name, _ in targets]

@@ -424,7 +424,16 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local rows = require("game"); local unused; unused, rows = {}; rows = rows or {"a"}\n'
                       b'return #rows\n',
                       # 括號內的複合運算式依 and/or 的可能結果判定，不看第一個名稱（Codex 4935786458）。
-                      b'return {key = {en = tostring(#(Unknown and {"a"} or {"b"}))}}\n'):
+                      b'return {key = {en = tostring(#(Unknown and {"a"} or {"b"}))}}\n',
+                      # 不會展開的初始式讓多出來的目標是 nil（Codex 4938112547）。
+                      b'local unused, rows = {items = Unknown}; rows = rows or {items = {"a"}}\n'
+                      b'return {key = {en = tostring(#rows.items)}}\n',
+                      b'local rows = {items = require("game")}; local unused; unused, rows = (Unknown)\n'
+                      b'rows = rows or {items = {"a"}}\nreturn #rows.items\n',
+                      # 多出來的 nil 目標不和最後一個初始式成為別名（Codex 4938112547）。
+                      b'local src = {items = {"a"}}; local a, rows; a, rows = src\nrows.items = Unknown\nreturn #src.items\n',
+                      # runtime.lua 的 Localize 回傳一般字串（Codex 4938112560）。
+                      b'local text = Localize("some_key"); return {key = {en = tostring(#text)}}\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -447,6 +456,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
         for loader in (b'local require = {"a"}; local rows = require("game")\nreturn #rows\n',
                        # 多回傳值仍沿用最後一個初始式的來源（Codex 4935607121）。
                        b'local rows = {}; local a; a, rows = require("game")\nreturn #rows\n',
+                       # 以呼叫結尾的初始式仍會展開（Codex 4938112547）。
+                       b'local a, rows = {}, require("game")\nreturn #rows\n',
+                       b'local a, rows = Unknown("x")\nreturn #rows\n',
+                       b'local a; local rows = {}; a, rows = Unknown {"x"}\nreturn #rows\n',
                        b'local rows = require\nreturn #rows\n'):
             with self.subTest(source=loader):
                 self.assertEqual(dynamic_length_sites(loader), [(2, "rows")])
