@@ -25,7 +25,22 @@ from .report import blocked_units
 from .reviewed import (
     TERMINOLOGY_CORRECTION, TerminologyEvidence, canonical_json, verify_resume, verify_terminology_proof,
 )
-from .tree import is_localization
+from .tree import MODS, is_localization
+
+# SYP-868: the only enemy registry the orchestrator stages beside a localization
+# file, keyed by (MOD repository path, Skill source id). Adding an entry needs
+# its own Jira issue and counter-example tests.
+ENEMY_REGISTRIES = {
+    ((MODS / "AnotherScoreboard").as_posix(), "nexus-1203"):
+        "scripts/mods/AnotherScoreboard/AnotherScoreboard_enemies.lua",
+}
+ENEMY_REGISTRY_NEW = "new-enemy-registry.lua"
+ENEMY_REGISTRY_MERGED = "merged-enemy-registry.lua"
+
+
+def enemy_registry_path(mod_path, source_id):
+    """The allow-listed enemy registry path relative to the MOD root, or None."""
+    return ENEMY_REGISTRIES.get((Path(mod_path).as_posix(), source_id))
 
 
 def verified_localized_source_lint_keys(workset, receipt):
@@ -197,6 +212,9 @@ class Localization:
         self.workset = self.artifacts / "localization-workset.json"
         self.summary = workspace / "summary.json"
         self.localized_source_lint_keys = frozenset()
+        self.enemy_registry = enemy_registry_path(mod_path, source_id)
+        self.enemy_registry_staged = False
+        self.enemy_registry_output = None
 
     def powershell(self, script, *args):
         luajit, receipt = test_env.resolve_luajit_with_receipt()
@@ -287,6 +305,15 @@ class Localization:
         new_files[self.relative] = content
         staged.write_bytes(content)
         (self.artifacts / "new.lua").write_bytes(content)
+        # SYP-868: only the allow-listed registry is staged, at its own relative path.
+        # When NEW lacks it the Skill still blocks with enemy_registry_source_unavailable.
+        registry = self.enemy_registry
+        if registry is not None and registry != self.relative and registry in new_files:
+            staged_registry = self.stage / registry
+            staged_registry.parent.mkdir(parents=True, exist_ok=True)
+            staged_registry.write_bytes(new_files[registry])
+            (self.artifacts / ENEMY_REGISTRY_NEW).write_bytes(new_files[registry])
+            self.enemy_registry_staged = True
         mood_map = write_mood_list_evidence(self.run / "mood-list", content)
         extra = ("-DynamicListMapPath", mood_map) if mood_map is not None else ()
         result = self.powershell(
@@ -342,6 +369,9 @@ class Localization:
 
     def apply(self, document, summary, *, rewrite_workset=False, reviewed_ids=(), terminology=None):
         self.localized_source_lint_keys = frozenset()
+        self.enemy_registry_output = None
+        if terminology is not None and self.enemy_registry_staged:
+            raise LocalizationError("enemy registry: terminology correction cannot publish the enemy registry")
         if blocked_units(document, summary):
             raise LocalizationError("工作集含未核准或 BLOCKED 項目")
         units = []
@@ -370,20 +400,61 @@ class Localization:
         merged = self.artifacts / "merged.lua"
         shutil.copyfile(self.stage / self.relative, merged)
         workset_snapshot, workset_sha256, workset_path = self._snapshot_workset_for_receipt()
+        registry_args, registry_bytes = self._enemy_registry_evidence(workset_snapshot)
         checked = self.powershell(
             "Test-LocalizationWorksetReceipt", "-WorksetPath", self.workset,
             "-NewPath", self.artifacts / "new.lua", "-MergedPath", merged,
             "-RunRoot", self.run, "-RepositoryRoot", self.root,
             "-ExpectedBaseOid", self.base_oid, "-ExpectedModRelativePath", self.mod_path,
+            *registry_args,
         )
         if checked.get("result") != "passed":
             raise LocalizationError("Receipt 未通過")
+        if registry_bytes is not None and (self.artifacts / ENEMY_REGISTRY_MERGED).read_bytes() != registry_bytes:
+            raise LocalizationError("enemy registry: merged registry evidence changed during Receipt")
         localized_source_lint_keys = self._localized_source_lint_keys_from_receipt(
             workset_snapshot, workset_sha256, workset_path, checked,
         )
         merged_bytes = merged.read_bytes()
         self.localized_source_lint_keys = localized_source_lint_keys
+        self.enemy_registry_output = registry_bytes
         return merged_bytes, unquoted_keys
+
+    def _enemy_registry_evidence(self, workset_snapshot):
+        """Bind the staged registry to Apply's receipt and freeze it as Receipt evidence.
+
+        Returns the extra Receipt arguments and the registry bytes to publish, or
+        ((), None) when no registry was staged.
+        """
+        if not self.enemy_registry_staged:
+            return (), None
+        try:
+            workset = json.loads(workset_snapshot.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise LocalizationError("enemy registry: workset snapshot is invalid JSON") from None
+        new = (workset.get("new") or {}).get("enemyRegistry") if isinstance(workset, dict) else None
+        applied = (workset.get("apply") or {}).get("enemyRegistry") if isinstance(workset, dict) else None
+        if not isinstance(new, dict) or not isinstance(applied, dict):
+            raise LocalizationError("enemy registry: Apply produced no enemy registry output")
+        staged = self.stage / self.enemy_registry
+        if _normalized_workset_path(new.get("path"), self.root) != _normalized_workset_path(staged, self.root):
+            raise LocalizationError("enemy registry: workset NEW registry path differs from the staged registry")
+        raw_new_path = self.artifacts / ENEMY_REGISTRY_NEW
+        try:
+            raw_new = raw_new_path.read_bytes()
+            output = staged.read_bytes()
+        except OSError:
+            raise LocalizationError("enemy registry: unable to read the staged registry") from None
+        raw_sha256 = hashlib.sha256(raw_new).hexdigest()
+        if new.get("sha256") != raw_sha256 or applied.get("inputSha256") != raw_sha256:
+            raise LocalizationError("enemy registry: workset input differs from the raw NEW registry")
+        output_size = applied.get("outputSize")
+        if (applied.get("outputSha256") != hashlib.sha256(output).hexdigest()
+                or isinstance(output_size, bool) or output_size != len(output)):
+            raise LocalizationError("enemy registry: staged registry differs from Apply outputSha256")
+        merged = self.artifacts / ENEMY_REGISTRY_MERGED
+        merged.write_bytes(output)
+        return ("-EnemyRegistryNewPath", raw_new_path, "-EnemyRegistryMergedPath", merged), output
 
     def _apply_terminology(self, frozen_workset, request, nexus_id, file_id, frozen_new):
         relative_path = f"{self.mod_path}/{self.relative}"

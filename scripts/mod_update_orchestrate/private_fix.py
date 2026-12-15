@@ -67,6 +67,10 @@ def translate_private(root, workspace, skill, mod_path, tree, before, nexus_id, 
         report = api_usage({})
         try:
             doc = loc.generate(tree)
+            if loc.enemy_registry_staged:
+                # SYP-868: only the update route publishes the registry with its localization file.
+                return None, None, report, ["- enemy registry: the private-fix route cannot publish "
+                                            f"{cell(loc.enemy_registry)} with its localization file"]
             actions = workset_actions(doc)
             report = actions + report
             if any(unit["action"] == "BLOCKED" for unit in doc["units"]):

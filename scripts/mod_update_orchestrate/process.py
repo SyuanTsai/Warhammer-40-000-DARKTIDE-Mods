@@ -26,9 +26,11 @@ from .discover import block_fingerprint, blocked_unchanged, already_recorded, la
 from .eol import FORMAT_ONLY, MIXED_EOL, default_format, matches_except_uniform_eol, normalize, repo_bytes
 from .gameplay_context import gameplay_translation_args
 from .gate import validate_git, validate_paths, validate_upstream
-from .localization import Localization, LocalizationBlocked, LocalizationError, log_stage, read_json
+from .localization import (
+    Localization, LocalizationBlocked, LocalizationError, enemy_registry_path, log_stage, read_json,
+)
 from .loc_layout import FALLBACK_NOTE, preserve_layout
-from .merge import change_summary, merge_tree, private_changes
+from .merge import change_summary, mask_zh_tw_lines, merge_tree, private_changes
 from .pr import (
     branch_for, current_pr, publish, require_reviewed_input, resolve_update, stage_raw, sync_term_review, upstream_commit,
 )
@@ -294,15 +296,29 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         workset_tree[old_loc] = workset_tree.pop(new_loc)
         ours = dict(ours)
         ours[new_loc] = ours.pop(old_loc)
-    non_local = {path: value for path, value in new_tree.items() if not is_localization(path)}
+    # SYP-868: the allow-listed enemy registry is published only from Skill Apply output.
+    masked_registry = enemy_registry_path(rename_from or mod_path, f"nexus-{nexus_id}")
+    registry = masked_registry if masked_registry in new_tree else None
+    if registry is not None and rename_route:
+        raise LocalizationError("enemy registry: the rename route cannot publish the enemy registry")
+    non_local = {path: value for path, value in new_tree.items() if not is_localization(path) and path != registry}
     ours_non_local = {path: value for path, value in ours.items() if not is_localization(path)}
-    private_files = private_changes(base, ours_non_local) if base is not None else []
+    zh_tw_masked = (masked_registry,) if masked_registry is not None else ()
+    private_files = private_changes(base, ours_non_local, zh_tw_masked=zh_tw_masked) if base is not None else []
     private_recorded = hash_fields.get("private_fix") == "true"
-    merged, conflicts = (non_local, []) if route == "new" else merge_tree(
-        ours_non_local, base, non_local, workspace, repo=ours)
+    if registry is None:
+        merged, conflicts = (non_local, []) if route == "new" else merge_tree(
+            ours_non_local, base, non_local, workspace, repo=ours)
+    else:
+        # The registry never enters the 3-way merge or its conflict list.
+        merged, conflicts = (non_local, []) if route == "new" else merge_tree(
+            {path: value for path, value in ours_non_local.items() if path != registry},
+            None if base is None else {path: value for path, value in base.items() if path != registry},
+            non_local, workspace, repo=ours)
     with log_stage("Gate 路徑預檢"):
         validate_paths([*(f"{mod_path}/{path}" for path in merged),
                         *(f"{mod_path}/{path}" for path in new_tree if is_localization(path)),
+                        *((f"{mod_path}/{registry}",) if registry is not None else ()),
                         *paths[1:3]], mod_path, hash_path)
     formal = terminology_request is not None
     reviewing = review is not None or review_template_only or formal
@@ -409,6 +425,12 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
                 applied, unquoted_keys, evidence = result
             else:
                 applied, unquoted_keys = result
+            if registry is not None:
+                registry_output = loc.enemy_registry_output
+                if not isinstance(registry_output, bytes):
+                    raise LocalizationError("enemy registry: Apply produced no verified enemy registry output")
+                # Never the merge_tree result: only the Receipt-verified Apply bytes are published.
+                merged[registry] = registry_output
         if unquoted_keys and reviews:
             sync_term_review_translations(reviews, read_json(loc.workset), set(unquoted_keys))
         if reviews:
@@ -432,10 +454,16 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
             evidence = replace(evidence, repo_format_sha256=hashlib.sha256(repo_format).hexdigest())
 
     private_paths = {path.strip() for path in hash_fields.get("private_fix_paths", "").split(",") if path.strip()}
+
+    def private_bytes(path, data):
+        # SYP-868: the registry's pure zh-tw lines are translation output; every other line still counts.
+        return mask_zh_tw_lines(normalize(data)) if path == masked_registry else normalize(data)
+
     # A registered deletion stays preserved when neither the repository nor the candidate has the file.
     changed_private_paths = [path for path in sorted(private_paths)
                              if (path in ours or path in merged)
-                             and (path not in ours or normalize(ours[path]) != normalize(merged.get(path)))]
+                             and (path not in ours
+                                  or private_bytes(path, ours[path]) != private_bytes(path, merged.get(path)))]
     if changed_private_paths:
         raise NeedsHuman("private-fix", "更新候選變更已登記的私人修正檔，請確認修正仍有效。\n\n"
                          + "\n".join(f"- {cell(path)}" for path in changed_private_paths))
@@ -521,7 +549,7 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         validate_git(git, upstream_oid or base_oid, mod_path, hash_path,
                      **({"rename_from": rename_from} if rename_route else {}))
     code_changes = [(path, delta) for path, delta in change_summary({} if route == "new" else ours, merged, workspace)
-                    if not is_localization(path) or delta == FORMAT_ONLY or MIXED_EOL in delta]
+                    if path != registry and (not is_localization(path) or delta == FORMAT_ONLY or MIXED_EOL in delta)]
     if layout_note:
         code_changes.append((loc.relative, layout_note))
     if unquoted_keys:

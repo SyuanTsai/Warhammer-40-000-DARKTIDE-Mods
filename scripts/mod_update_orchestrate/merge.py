@@ -9,12 +9,27 @@ from pathlib import Path
 from .eol import FORMAT_ONLY, default_format, format_note, is_text, normalize, repo_bytes
 
 
-def private_changes(base, ours):
-    def normalize_newlines(data):
+# A whole line holding only one `["zh-tw"] = "..."` string literal, an optional comma and an
+# optional comment. Any other form (concatenation, call, multi-line string) is not masked.
+_ZH_TW_FIELD_LINE = re.compile(rb'\s*\["zh-tw"\]\s*=\s*"(?:[^"\\]|\\.)*"\s*,?\s*(?:--.*)?')
+
+
+def mask_zh_tw_lines(data):
+    """Drop pure zh-tw field lines so only non-translation differences remain (SYP-868)."""
+    if data is None or not is_text(data):
+        return data
+    lines = data.replace(b"\r\n", b"\n").split(b"\n")
+    return b"\n".join(line for line in lines if not _ZH_TW_FIELD_LINE.fullmatch(line))
+
+
+def private_changes(base, ours, *, zh_tw_masked=()):
+    def normalize_newlines(data, path):
+        if path in zh_tw_masked:
+            return mask_zh_tw_lines(data)
         return data.replace(b"\r\n", b"\n") if is_text(data) else data
 
     return [path for path in sorted(base.keys() | ours.keys())
-            if normalize_newlines(base.get(path)) != normalize_newlines(ours.get(path))]
+            if normalize_newlines(base.get(path), path) != normalize_newlines(ours.get(path), path)]
 
 
 def _merge_file(ours, base, theirs, workspace):
