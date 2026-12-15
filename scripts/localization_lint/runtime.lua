@@ -28,10 +28,36 @@ local function record_site(sites, name, line)
     sites[name][line] = true
 end
 
+-- LuaJIT 每個行程的字串雜湊種子不同，原生 pairs 的順序會跨行程改變；MOD 依迭代順序
+-- 留下的 local（例如迴圈最後一個值）也會跟著變。沙盒改以排序後的固定順序迭代，
+-- 讓同一份原始碼每次產生相同的診斷（SYP-736 增量 strict 需要可重現的集合）。
+-- Lua 本來就不保證 pairs 順序，排序後的順序仍是其中一種合法順序。
+local key_rank = {number = 1, string = 2, boolean = 3}
+local function key_before(a, b)
+    local ta, tb = type(a), type(b)
+    if ta ~= tb then return (key_rank[ta] or 4) < (key_rank[tb] or 4) end
+    if ta == 'number' or ta == 'string' then return a < b end
+    if ta == 'boolean' then return (not a) and b end
+    return tostring(a) < tostring(b)
+end
+local function ordered_next(state)
+    while true do
+        state.position = state.position + 1
+        local key = state.keys[state.position]
+        if key == nil then return nil end
+        local value = rawget(state.target, key)
+        -- 迭代中被移除的 key 不再出現，與原生 pairs 一致。
+        if value ~= nil then return key, value end
+    end
+end
 local function safe_pairs(t)
     local origin = proxy_sources[t]
     if origin then record_site(proxy_iterations, 'pairs(' .. origin .. ')', site_line()) end
-    return pairs(t)
+    if type(t) ~= 'table' then return pairs(t) end
+    local keys = {}
+    for key in next, t do keys[#keys + 1] = key end
+    table.sort(keys, key_before)
+    return ordered_next, {target = t, keys = keys, position = 0}, nil
 end
 local function safe_ipairs(t)
     local origin = proxy_sources[t]
@@ -341,7 +367,8 @@ local runtime_main = debug.getinfo(1, 'f').func
 debug.sethook(function()
     local current = debug.getinfo(2, 'f').func
     -- 原生迭代只多了一層固定分派。主程式也須在達到上限後清掉 hook 並輸出診斷。
-    if current == safe_next or current == safe_pairs or current == safe_ipairs or current == runtime_main then
+    if current == safe_next or current == safe_pairs or current == safe_ipairs or current == runtime_main
+        or current == ordered_next or current == key_before then
         return
     end
     ticks = ticks + 1
