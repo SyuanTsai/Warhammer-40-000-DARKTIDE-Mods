@@ -95,7 +95,9 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
                 try:
                     before = read_baseline(path)
                     if before is not None:
-                        old = load_localization(before, mood_types=moods)
+                        # 基準的畸形 zh-tw 不擋修復它的候選；候選仍畸形時由 translation_coverage
+                        # 的型別檢查擋下（SYP-739 lint-invalid-baseline-blocks-repair）。
+                        old = load_localization(before, mood_types=moods, allow_invalid_tw=True)
                         if check_dynamic:
                             unchanged_localized_source_keys = {
                                 key for key in localized_source_keys
