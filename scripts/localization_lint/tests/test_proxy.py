@@ -416,7 +416,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local rows = {}; local alias = rows; rows, alias = {items = {"a"}}, rows; '
                       b'alias.items = require("game")\nreturn #rows.items\n',
                       # 左側成員目標寫進更新前的表格（Codex 4934969773）。
-                      b'local rows = {}; rows, rows.items = {items = {"a"}}, require("game")\nreturn #rows.items\n'):
+                      b'local rows = {}; rows, rows.items = {items = {"a"}}, require("game")\nreturn #rows.items\n',
+                      # 遮蔽 loader 名稱的靜態繫結只是一般表格（Codex 4935367790）。
+                      b'local require = {"a"}; local rows = require\nreturn #rows\n',
+                      b'require = {"a"}\nlocal rows = require\nreturn #rows\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -430,6 +433,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                           b'local rows = mod\n  :io_dofile("data")\nreturn #rows\n'):
             with self.subTest(source=continued):
                 self.assertEqual(dynamic_length_sites(continued), [(3, "rows")])
+        # 遮蔽後呼叫與未遮蔽的讀取仍是動態（Codex 4935367790）。
+        for loader in (b'local require = {"a"}; local rows = require("game")\nreturn #rows\n',
+                       b'local rows = require\nreturn #rows\n'):
+            with self.subTest(source=loader):
+                self.assertEqual(dynamic_length_sites(loader), [(2, "rows")])
         # 緊接在區塊關鍵字後的重新賦值也要追蹤（Codex 4930055075）。
         for reassigned in (b'local rows = {}; if true then rows = require("game") end\nreturn #rows\n',
                            b'local rows = {}\nlocal api\napi, rows = 1, require("game")\nreturn #rows\n',

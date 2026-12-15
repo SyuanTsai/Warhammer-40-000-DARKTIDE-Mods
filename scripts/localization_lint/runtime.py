@@ -456,6 +456,10 @@ def dynamic_length_sites(source):
             return assigned_globals[name]
         return _STATIC if name in _LENGTH_SAFE_GLOBALS else _DYNAMIC
 
+    def shadowed(name):
+        """名稱已有區域繫結或全域賦值。"""
+        return name in assigned_globals or any(name in scope for scope in scopes)
+
     def next_word(cursor, last):
         """`cursor` 起第一個不是換行的 token 位置。"""
         while cursor < last and words[cursor] == "\n":
@@ -534,8 +538,9 @@ def dynamic_length_sites(source):
             elif word == "}":
                 braces -= 1
             elif (word in _LUA_TAINT_CALLS and not (braces > 0 and is_field_key(i, last))
-                  and not (is_member_name(i) and not is_call_suffix(i, last))):
+                  and not ((is_member_name(i) or shadowed(word)) and not is_call_suffix(i, last))):
                 # 讀取叫 require 的成員不是 loader 呼叫；`mod:io_dofile(...)` 仍是（Codex 4933746907、4933929817）。
+                # 被區域或已賦值全域遮蔽的 loader 名稱只在讀取時沿用繫結來源；呼叫仍視為動態（Codex 4935367790）。
                 # 欄位鍵剛好叫 require／dofile 不是 loader 呼叫（Codex 4933746907）。
                 level = max(level, _DYNAMIC if braces <= 0 else _HOLDS_DYNAMIC)
             elif (re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
