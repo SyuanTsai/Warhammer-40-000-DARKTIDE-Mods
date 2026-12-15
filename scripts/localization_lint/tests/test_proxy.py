@@ -443,6 +443,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       # 初始式的值依 and/or 可能的結果判定，條件不是值（Codex 4938464904）。
                       b'local rows = Unknown and {"a"} or {"b"}; return {key={en=tostring(#rows)}}\n',
                       b'local rows; rows = require("game") and {"a"} or {"b"}\nreturn #rows\n',
+                      # 分組括號內的 and/or 也依可能的結果判定（Codex 4938613667）。
+                      b'local rows = (Unknown and {"a"} or {"b"}); return {key={en=tostring(#rows)}}\n',
+                      b'local rows = Unknown and (Unknown and {"a"} or {"b"}) or {"c"}\nreturn #rows\n',
+                      b'local rows = (Unknown) and ({"a"})\nreturn #rows\n',
                       # runtime.lua 的 Localize 回傳一般字串（Codex 4938112560）。
                       b'local text = Localize("some_key"); return {key = {en = tostring(#text)}}\n'):
             with self.subTest(source=quiet):
@@ -476,6 +480,7 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                        b'local rows = {"a"} and Unknown or {"b"}\nreturn #rows\n',
                        b'local rows = {"a"} and {"b"} or require("game")\nreturn #rows\n',
                        b'local a, rows = {}, (f or g)(1)\nreturn #rows\n',
+                       b'local rows = ({"a"} and (Unknown or {"b"}))\nreturn #rows\n',
                        b'local a, rows = Unknown [==[x]==]\nreturn #rows\n',
                        b'local a, rows = Unknown["f"]("x")\nreturn #rows\n',
                        b'local rows = require\nreturn #rows\n'):

@@ -618,7 +618,20 @@ def dynamic_length_sites(source):
         return cursor != begin
 
     def result_operands(begin, end):
-        """運算式可能的結果片段：依頂層 or 分開，每段取最後一個 and 運算元；沒有 and／or 時是整段。"""
+        """運算式可能的結果片段：依頂層 or 分開，每段取最後一個 and 運算元；沒有 and／or 時是整段。
+        整段被分組括號包住時先拆開，每個運算元也一樣（Codex 4938613667）。"""
+        while end > begin and words[end - 1] == "\n":
+            end -= 1
+        while begin < end and words[begin] == "\n":
+            begin += 1
+        if end - begin >= 2 and words[begin] == "(" and words[end - 1] == ")":
+            depth = 0
+            for i in range(begin, end):
+                depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(words[i], 0)
+                if depth == 0:
+                    break
+            if i == end - 1:
+                return result_operands(begin + 1, end - 1)
         operands, depth, start = [], 0, begin
         for i in range(begin, end):
             word = words[i]
@@ -632,7 +645,9 @@ def dynamic_length_sites(source):
                 operands.append((start, i))
                 start = i + 1
         operands.append((start, end))
-        return [(b, e) for b, e in operands if b < e] or [(begin, end)]
+        if len(operands) == 1 and operands[0] == (begin, end):
+            return operands
+        return [part for b, e in operands if b < e for part in result_operands(b, e)] or [(begin, end)]
 
     def initializer_taints(first, stop, count):
         """多重賦值依位置對應各自的初始式；多出來的名稱在最後一個初始式會展開時沿用它（多回傳值），
