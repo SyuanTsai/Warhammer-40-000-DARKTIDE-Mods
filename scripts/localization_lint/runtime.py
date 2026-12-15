@@ -567,6 +567,27 @@ def dynamic_length_sites(source):
                 return None
         return tokens_in[0]
 
+    def contained_names(first, stop):
+        """表格建構式內以值引用的名稱（不含欄位鍵、成員名與關鍵字）。"""
+        names, braces_in = [], 0
+        for i in range(first, stop):
+            word = words[i]
+            if word == "{":
+                braces_in += 1
+            elif word == "}":
+                braces_in -= 1
+            elif (braces_in > 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
+                  and (i == 0 or words[i - 1] not in (".", ":"))
+                  and not (i + 1 < stop and words[i + 1] == "=")):
+                names.append(word)
+        return names
+
+    def link_contents(container, first, stop):
+        """把建構式內引用的表格和容器連成同一群組：之後寫入被引用的表格時，容器也標成成員含動態
+        （Codex 4931936643）。這是保守的處理，偏向回報。"""
+        for name in contained_names(first, stop):
+            link_alias(container, binding_of(name))
+
     def length_operand(cursor):
         """`#` 之後的名稱與其後一個 token 的位置；略過換行與左括號。"""
         while cursor < len(words) and words[cursor] in ("\n", "("):
@@ -626,6 +647,7 @@ def dynamic_length_sites(source):
                 for name, (begin, end) in zip(names, initializer_parts(cursor + 1, stop)):
                     if (source := single_name(begin, end)) is not None:
                         link_alias(local_binding(scopes[-1], name), binding_of(source))
+                    link_contents(local_binding(scopes[-1], name), begin, end)
             # 新 local 在初始式結束後才生效；初始式內的同名引用仍指外層繫結（Codex 4930400226）。
             installs.append((stop, scopes[-1], names, taints))
             index = cursor
@@ -678,8 +700,10 @@ def dynamic_length_sites(source):
             targets, equals = targets
             stop = _expression_end(words, equals + 1)
             for (name, member), (begin, end) in zip(targets, initializer_parts(equals + 1, stop)):
-                if not member and (source := single_name(begin, end)) is not None:
+                # 名稱目標建立別名；成員目標存入表格參照時，所屬表格與被存入的表格同群組。
+                if (source := single_name(begin, end)) is not None:
                     link_alias(binding_of(name), binding_of(source))
+                link_contents(binding_of(name), begin, end)
             for (name, member), dynamic in zip(targets, initializer_taints(equals + 1, stop, len(targets))):
                 if member:
                     # 動態值寫進成員時，所屬表格（含其別名）標成成員含動態。

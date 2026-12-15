@@ -453,6 +453,13 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
         source = (b'local root = {items = {}}; local alias = root.items; alias.rows = require("game")\n'
                   b'return #root.items.rows\n')
         self.assertEqual(dynamic_length_sites(source), [(2, "root")])
+        # 存進建構式或成員的表格參照，之後被寫入動態成員時也回推到容器（Codex 4931936643）。
+        for contained in (b'local rows = {}; local root = {items = rows}; rows.data = require("game")\n'
+                          b'return #root.items.data\n',
+                          b'local rows = {}; local root = {}; root.items = rows; rows.data = require("game")\n'
+                          b'return #root.items.data\n'):
+            with self.subTest(source=contained):
+                self.assertEqual(dynamic_length_sites(contained), [(2, "root")])
 
     # Scenario: Globals the sandbox does not provide (arg, utf8).
     # Purpose: The sandbox's environment metatable returns proxies for them, so their length is reported
