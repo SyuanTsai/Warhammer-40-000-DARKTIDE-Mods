@@ -53,6 +53,10 @@ def marker(head=PREVIOUS):
     return f"<!-- mod-update-orchestrate:pr nexus_id=417 file_id=9786 verified_head={head} route=update -->"
 
 
+# SYP-738: every passing Skill result reports document-proof-v2 coverage.
+PASSED_V2 = {"result": "passed", "coverageAssurance": "document-proof-v2"}
+
+
 class TerminologyBridgeTests(unittest.TestCase):
     def setUp(self):
         stack = self.enterContext(ExitStack())
@@ -117,6 +121,7 @@ class TerminologyBridgeTests(unittest.TestCase):
         self.ai = {"key": "start", "unitId": "start-unit", "action": "AI_REQUIRED", "reviewStatus": "pending",
                    "new": {"sourceExpression": {"raw": '"Start now"'}}}
         self.apply_result = self.receipt_result = None
+        self.apply_assurance = self.receipt_assurance = "document-proof-v2"
         self.store_proof = True
         self.change_workset_on_receipt = False
         self.change_merged_on_receipt = False
@@ -208,7 +213,7 @@ class TerminologyBridgeTests(unittest.TestCase):
             options["-OutputPath"].write_text(json.dumps(self.document), encoding="utf-8")
             if self.request_on_generate is not None:
                 self.request_path.write_bytes(self.request_on_generate)
-            return {"status": "ready"}
+            return {"status": "ready", "coverageAssurance": "document-proof-v2"}
         artifacts = loc.run / "artifacts" / "localization" / sha(LOCATION.encode())[:16]
         for key, value in {
             "-ExpectedNexusId": 417, "-ExpectedMainFileId": 9786, "-RepositoryRoot": self.root,
@@ -241,7 +246,8 @@ class TerminologyBridgeTests(unittest.TestCase):
             if self.store_proof:
                 workset["apply"] = {"terminologyCorrection": (self.apply_result or {}).get("terminologyCorrection", proof)}
                 loc.workset.write_text(json.dumps(workset), encoding="utf-8")
-            return self.apply_result if self.apply_result is not None else {"result": "passed", "terminologyCorrection": proof}
+            return self.apply_result if self.apply_result is not None else {
+                "result": "passed", "coverageAssurance": self.apply_assurance, "terminologyCorrection": proof}
         self.assertEqual(script, "Test-LocalizationWorksetReceipt")
         self.assertEqual(options["-RunRoot"], loc.run)
         self.assertEqual(options["-MergedPath"], artifacts / "merged.lua")
@@ -257,7 +263,7 @@ class TerminologyBridgeTests(unittest.TestCase):
         if self.advance_base_on_receipt:
             self.latest = "5" * 40
         return self.receipt_result if self.receipt_result is not None else {
-            "result": "passed", "coverageAssurance": "document-proof-v2",
+            "result": "passed", "coverageAssurance": self.receipt_assurance,
             "worksetPath": str(loc.workset.resolve()),
             "terminologyCorrection": proof, "outputSha256": sha(self.applied),
         }
@@ -429,25 +435,41 @@ class TerminologyBridgeTests(unittest.TestCase):
         receipt = (*apply, "Test-LocalizationWorksetReceipt")
         for result, stored, checked, scripts in (
             (LocalizationError("unsupported parameters"), True, None, apply),
-            ({"result": "passed"}, True, None, apply),
-            ({"result": "passed", "terminologyCorrection": {**proof, "fileId": 11111}}, True, None, apply),
-            ({"result": "passed", "terminologyCorrection": {
+            ({**PASSED_V2}, True, None, apply),
+            ({**PASSED_V2, "terminologyCorrection": {**proof, "fileId": 11111}}, True, None, apply),
+            ({**PASSED_V2, "terminologyCorrection": {
                 **proof, "edit": {**proof["edit"], "replacementSha256": "0" * 64}}}, True, None, apply),
-            ({"result": "passed", "terminologyCorrection": {
+            ({**PASSED_V2, "terminologyCorrection": {
                 **proof, "edit": {**proof["edit"], "replacementSha256": sha(wrong_replacement),
                                   "replacementBase64": base64.b64encode(wrong_replacement).decode()}}}, True, None, apply),
             (None, False, None, apply),
             (None, True, LocalizationError("unsupported parameters"), receipt),
             (None, True, {"result": "failed", "terminologyCorrection": proof}, receipt),
-            (None, True, {"result": "passed"}, receipt),
-            (None, True, {"result": "passed", "terminologyCorrection": {**proof, "requestSha256": "0" * 64}}, receipt),
-            (None, True, {"result": "passed", "terminologyCorrection": {
+            (None, True, {**PASSED_V2}, receipt),
+            (None, True, {**PASSED_V2, "terminologyCorrection": {**proof, "requestSha256": "0" * 64}},
+             receipt),
+            (None, True, {**PASSED_V2, "terminologyCorrection": {
                 **proof, "edit": {**proof["edit"], "startByte": proof["edit"]["startByte"] + 1}}}, receipt),
         ):
             with self.subTest(result=result, stored=stored, checked=checked):
                 self.apply_result, self.store_proof, self.receipt_result = result, stored, checked
                 self.assertEqual(self.formal(), 1, self.stderr.getvalue())
                 self.assert_stopped(*scripts)
+
+    # Scenario: SYP-738: terminology Apply or terminology Receipt reports legacy-no-document-proof, or null.
+    # Purpose: Each terminology Skill result is rejected; OLD zh-TW stays and nothing is published.
+    def test_InterT738_legacy_terminology_apply_or_receipt_stops_publication(self):
+        self.save_request()
+        apply = ("New-LocalizationWorkset", "Apply-LocalizationWorkset")
+        receipt = (*apply, "Test-LocalizationWorksetReceipt")
+        for attribute, stage, scripts in (("apply_assurance", "terminology Apply", apply),
+                                          ("receipt_assurance", "terminology Receipt", receipt)):
+            for value in ("legacy-no-document-proof", None):
+                with self.subTest(stage=stage, value=value), patch.object(self, attribute, value):
+                    self.assertEqual(self.formal(), 1, self.stderr.getvalue())
+                    self.assertIn(f"coverage_assurance_not_v2: Skill {stage} ", self.stderr.getvalue())
+                    self.assertIn("regenerate the workset", self.stderr.getvalue())
+                    self.assert_stopped(*scripts)
 
     # Scenario: Receipt returns matching evidence but also changes the merged file or a frozen ordinary approval.
     # Purpose: Require the receipted inputs and the operator's accepted workset to survive both calls.
@@ -470,7 +492,7 @@ class TerminologyBridgeTests(unittest.TestCase):
         self.staged_new = NEW.replace(b"\n", b"\r\n")
         self.document["new"]["sha256"] = sha(self.staged_new)
         self.save_request()
-        receipt = {"result": "passed", "terminologyCorrection": self.make_proof()}
+        receipt = {**PASSED_V2, "terminologyCorrection": self.make_proof()}
         scripts = ("New-LocalizationWorkset", "Apply-LocalizationWorkset", "Test-LocalizationWorksetReceipt")
         repo_sha = sha(NEW.replace(OLD_LITERAL.encode(), NEW_LITERAL.encode()))
         for fields in ({}, {"outputSha256": ""}, {"outputSha256": "0" * 64}, {"outputSha256": repo_sha}):
