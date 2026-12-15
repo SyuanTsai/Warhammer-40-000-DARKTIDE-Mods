@@ -462,6 +462,13 @@ def dynamic_length_sites(source):
             cursor += 1
         return cursor
 
+    def is_member_name(i):
+        """`.`／`:` 之後的名稱是成員名稱，兩者之間可以換行（Codex 4934548527）。"""
+        previous = i - 1
+        while previous >= 0 and words[previous] == "\n":
+            previous -= 1
+        return previous >= 0 and words[previous] in (".", ":")
+
     def is_call_suffix(i, last):
         """名稱之後是呼叫：`(`、字串、表格建構式或長字串。"""
         following = next_word(i + 1, last)
@@ -527,12 +534,12 @@ def dynamic_length_sites(source):
             elif word == "}":
                 braces -= 1
             elif (word in _LUA_TAINT_CALLS and not (braces > 0 and is_field_key(i, last))
-                  and not (i > 0 and words[i - 1] in (".", ":") and not is_call_suffix(i, last))):
+                  and not (is_member_name(i) and not is_call_suffix(i, last))):
                 # 讀取叫 require 的成員不是 loader 呼叫；`mod:io_dofile(...)` 仍是（Codex 4933746907、4933929817）。
                 # 欄位鍵剛好叫 require／dofile 不是 loader 呼叫（Codex 4933746907）。
                 level = max(level, _DYNAMIC if braces <= 0 else _HOLDS_DYNAMIC)
             elif (re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
-                  and (i == 0 or words[i - 1] not in (".", ":"))
+                  and not is_member_name(i)
                   and not (braces > 0 and is_field_key(i, last))):
                 # 別名與成員存取沿用來源繫結（Codex 4930226048、4930400207）；表格建構式的欄位鍵不是引用。
                 source = resolve(word)
@@ -711,7 +718,7 @@ def dynamic_length_sites(source):
             elif word == "}":
                 braces_in -= 1
             elif (braces_in > 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
-                  and (i == 0 or words[i - 1] not in (".", ":"))
+                  and not is_member_name(i)
                   and not is_field_key(i, stop)):
                 names.append(word)
         return names

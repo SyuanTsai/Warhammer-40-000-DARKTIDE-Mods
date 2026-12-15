@@ -407,7 +407,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local x = 1 y = require("game")\nreturn #x\n',
                       # 同一區塊內無條件改指向別的表格，舊別名關係解除（Codex 4934333677）。
                       b'local rows = {items = {"a"}}; local alias = rows; alias = {}; alias.items = require("game")\n'
-                      b'return #rows.items\n'):
+                      b'return #rows.items\n',
+                      # `.` 之後換行的成員名稱不是獨立的全域（Codex 4934548527）。
+                      b'local helper = {items = {"a"}}; local root = {rows = helper.\nitems}\nreturn #root.rows\n',
+                      b'local helper = {items = {"a"}}; local rows = helper.\nitems\nreturn #rows\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
