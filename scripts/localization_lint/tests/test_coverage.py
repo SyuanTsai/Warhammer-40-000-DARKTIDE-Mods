@@ -356,6 +356,31 @@ class ChangedTranslationTests(unittest.TestCase):
         self.write(EXISTING, 'legacy = {en="Updated"}')
         self.assert_diff_rejected(f'{EXISTING}: return["legacy"] 欄位 ["zh-tw"]：缺少繁中翻譯')
 
+    # Scenario：基準檔有畸形的 zh-tw（false），候選修好、未修好，或修好但刪掉其他既有繁中。
+    # Purpose：基準畸形不擋修復它的 PR；未修好仍失敗；其他 OLD 繁中的存續檢查不放寬（SYP-739）。
+    def test_InterT32_invalid_baseline_translation_does_not_block_its_repair(self):
+        kept = 'kept = {en="Kept", ["zh-tw"]="保留"}'
+        self.write(EXISTING, 'broken = {en="Broken", ["zh-tw"]=false}', kept)
+        self.base = self.commit("畸形基準")
+        self.write(EXISTING, 'broken = {en="Broken", ["zh-tw"]="修好"}', kept)
+        head = self.commit("修復候選")
+        lint_changes(self.git, self.base, head)
+        result = self.run_diff(head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.write(EXISTING, 'broken = {en="Broken", ["zh-tw"]=false}', kept, 'added = {en="Added", ["zh-tw"]="新增"}')
+        head = self.commit("仍畸形的候選")
+        with self.assertRaises(LocalizationSyntaxError) as context:
+            lint_changes(self.git, self.base, head)
+        self.assertIn(f'{EXISTING}: return["broken"] 欄位 ["zh-tw"] 必須是字串', str(context.exception).splitlines())
+        result = self.run_diff(head)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("必須是字串", result.stderr)
+        self.write(EXISTING, 'broken = {en="Broken", ["zh-tw"]="修好"}', 'kept = {en="Kept"}')
+        head = self.commit("修復但刪除既有繁中")
+        with self.assertRaises(LocalizationSyntaxError) as context:
+            lint_changes(self.git, self.base, head)
+        self.assertIn('return["kept"]', str(context.exception))
+
     def test_InterT31_diff_uses_only_explicitly_supplied_receipt_verified_keys(self):
         self.write(ADDED, 'game_localized = {en="Game localized text"}')
         head = self.commit("新增由遊戲依語系解析的詞條")

@@ -297,6 +297,50 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
         with self.assertRaisesRegex(LocalizationValidationError, "(?s)動態 key 清單改變.*x_a"):
             validate_survival(source(["a", "b"]), source(["b", "c"]))
 
+    # Scenario: Only a comment mentions a dynamic-key generator, and upstream removes a static key.
+    # Purpose: Commented-out code generates no keys, so the removal is reported as deleted, not blocked (SYP-739).
+    def test_InterT58_commented_generator_prefix_does_not_block_static_removal(self):
+        for comment in (b'-- t["group_" .. id] = {...}\n', b'--[==[ t["group_" .. id] ]==]\n'):
+            old = comment + 'return {group_a={en="A", ["zh-tw"]="甲"}, group_b={en="B", ["zh-tw"]="乙"}}\n'.encode()
+            new = comment + 'return {group_b={en="B", ["zh-tw"]="乙"}, group_c={en="C", ["zh-tw"]="丙"}}\n'.encode()
+            with self.subTest(comment=comment):
+                self.assertEqual(validate_survival(old, new), ['return["group_a"]'])
+
+    # Scenario: A real generator's prefix string itself contains "--" and loses an instance.
+    # Purpose: Comment stripping must not treat "--" inside a string as a comment; the drop still blocks.
+    def test_InterT59_generator_prefix_containing_dashes_still_blocks(self):
+        def source(names):
+            listed = ", ".join(f'"{name}"' for name in names)
+            return (f'local t = {{}}\nfor _, n in ipairs({{{listed}}}) do\n'
+                    f'    t["x--" .. n] = {{en = n, ["zh-tw"] = "甲" .. n}} -- trailing note\nend\nreturn t\n').encode()
+        with self.assertRaisesRegex(LocalizationValidationError, "(?s)動態 key 清單改變.*x--a"):
+            validate_survival(source(["a", "b"]), source(["b", "c"]))
+
+    # Scenario: A CR-only source has a line comment followed by a real generator that loses an instance.
+    # Purpose: A line comment ends at CR as in Lua, so the generator after it is still scanned and blocks.
+    def test_InterT59a_line_comment_ends_at_carriage_return(self):
+        def source(names):
+            listed = ", ".join(f'"{name}"' for name in names)
+            return (f'-- header note\rlocal t = {{}}\rfor _, n in ipairs({{{listed}}}) do\r'
+                    f'    t["x_" .. n] = {{en = n, ["zh-tw"] = "甲" .. n}}\rend\rreturn t\r').encode()
+        with self.assertRaisesRegex(LocalizationValidationError, "(?s)動態 key 清單改變.*x_a"):
+            validate_survival(source(["a", "b"]), source(["b", "c"]))
+
+    # Scenario: A short string continues across an escaped newline (CRLF, LF, CR) or a \\z escape,
+    # and its next line starts with "--", followed by a real generator that loses an instance.
+    # Purpose: String continuations are not comments, so the generator is still scanned and blocks.
+    def test_InterT59b_escaped_newline_in_string_is_not_a_comment(self):
+        for newline in ("\r\n", "\n", "\r"):
+            for escape in ("\\", "\\z"):
+                def source(names, newline=newline, escape=escape):
+                    listed = ", ".join(f'"{name}"' for name in names)
+                    return (f'local t = {{}}\nlocal note = "header{escape}{newline}--continued"; '
+                            f'for _, n in ipairs({{{listed}}}) do t["x_" .. n] = {{en = n, ["zh-tw"] = "甲" .. n}} end\n'
+                            f'return t\n').encode()
+                with self.subTest(newline=newline, escape=escape), \
+                        self.assertRaisesRegex(LocalizationValidationError, "(?s)動態 key 清單改變.*x_a"):
+                    validate_survival(source(["a", "b"]), source(["b", "c"]))
+
     # Scenario: A proxy translation disappears or becomes an empty string.
     # Purpose: An unknown prior value does not excuse deleting its translation slot.
     def test_InterT57_missing_proxy_translation_is_still_blocked(self):
