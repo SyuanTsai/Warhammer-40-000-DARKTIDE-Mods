@@ -499,7 +499,8 @@ def dynamic_length_sites(source):
                 braces += 1
             elif word == "}":
                 braces -= 1
-            elif word in _LUA_TAINT_CALLS:
+            elif word in _LUA_TAINT_CALLS and not (braces > 0 and is_field_key(i, last)):
+                # 欄位鍵剛好叫 require／dofile 不是 loader 呼叫（Codex 4933746907）。
                 level = max(level, _DYNAMIC if braces <= 0 else _HOLDS_DYNAMIC)
             elif (re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
                   and (i == 0 or words[i - 1] not in (".", ":"))
@@ -617,6 +618,13 @@ def dynamic_length_sites(source):
         # 分組括號不改變表格身分：`(rows)` 與 `rows` 相同（Codex 4932401041）。
         while len(tokens_in) >= 2 and tokens_in[0] == "(" and tokens_in[-1] == ")":
             tokens_in = tokens_in[1:-1]
+        # 分組括號只包住成員路徑的基底：`(root).items` 的根仍是 root（Codex 4933746919）。
+        opening = 0
+        while opening < len(tokens_in) and tokens_in[opening] == "(":
+            opening += 1
+        if opening and opening + 1 + opening <= len(tokens_in) \
+                and all(token == ")" for token in tokens_in[opening + 1:opening + 1 + opening]):
+            tokens_in = [tokens_in[opening]] + tokens_in[opening + 1 + opening:]
         if not tokens_in or not re.fullmatch(_LUA_NAME, tokens_in[0]) or tokens_in[0] in _LUA_KEYWORDS:
             return None
         position = 1

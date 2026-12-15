@@ -397,7 +397,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local function f(x) return {"a"} end\n'
                       b'local api = {rows = require("game")}; local rows = f(api).rows\nreturn #rows\n',
                       # 建構式內的函式本體有自己的作用域（Codex 4932863196）。
-                      b'local root = {rows = {"a"}, count = function(list) return #list end}\nreturn #root.rows\n'):
+                      b'local root = {rows = {"a"}, count = function(list) return #list end}\nreturn #root.rows\n',
+                      # 欄位鍵叫 require 不是 loader（Codex 4933746907）。
+                      b'local rows = {require = {"a", "b"}}\nreturn #rows.require\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -473,6 +475,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
         source = (b'local root = {items = {}}; local alias = root.items; alias.rows = require("game")\n'
                   b'return #root.items.rows\n')
         self.assertEqual(dynamic_length_sites(source), [(2, "root")])
+        # 分組括號只包住成員路徑的基底（Codex 4933746919）。
+        grouped = (b'local root = {items = {}}; local alias = (root).items; alias.rows = require("game")\n'
+                   b'return #root.items.rows\n')
+        self.assertEqual(dynamic_length_sites(grouped), [(2, "root")])
         # 存進建構式或成員的表格參照，之後被寫入動態成員時也回推到容器（Codex 4931936643）。
         for contained in (b'local rows = {}; local root = {items = rows}; rows.data = require("game")\n'
                           b'return #root.items.data\n',
