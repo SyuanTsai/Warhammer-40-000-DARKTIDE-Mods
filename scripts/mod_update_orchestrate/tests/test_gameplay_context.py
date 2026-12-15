@@ -62,6 +62,7 @@ class GameplayContextTests(unittest.TestCase):
         self.enterContext(patch.object(Localization, "powershell", autospec=True, side_effect=self.generate))
         translate = Localization.translate
         self.adapter = Mock(side_effect=self.review)
+        self.assurance = "document-proof-v2"
         self.enterContext(patch.object(Localization, "translate", autospec=True,
                                        side_effect=lambda loc, *args, **kwargs:
                                        translate(loc, *args, adapter=self.adapter, **kwargs)))
@@ -74,7 +75,7 @@ class GameplayContextTests(unittest.TestCase):
         self.assertEqual((loc.stage / LOCALIZATION).read_bytes(), self.new[LOCALIZATION])
         self.document["new"].update(root=str(loc.stage), path=str(loc.stage / LOCALIZATION))
         loc.workset.write_text(json.dumps(self.document), encoding="utf-8")
-        return {"status": "ready"}
+        return {"status": "ready", "coverageAssurance": self.assurance}
 
     def review(self, argv):
         self.assertIn("--dry-run", argv)
@@ -93,13 +94,13 @@ class GameplayContextTests(unittest.TestCase):
         Path(argv[argv.index("--summary-out") + 1]).write_text('{"apiItemCount": 1}', encoding="utf-8")
         return 0
 
-    def build(self):
+    def build(self, dry_run=True):
         return candidate(
             self.repo, self.git, Mock(), Mock(), "processed", {}, 7,
             SimpleNamespace(nexus_id=123, version="2", drive_file_id="archive"), SimpleNamespace(directory="ChatBlock"),
             (MOD, "README.md", ".hash/ChatBlock.hash"), None, self.new,
             self.workspace, self.workspace / "cache", self.workspace / "skill", self.base,
-            max_items=None, dry_run=True, emit=Mock(),
+            max_items=None, dry_run=dry_run, emit=Mock(),
         )
 
     # Scenario: The target tooltip needs translation after a three-way runtime merge.
@@ -134,6 +135,16 @@ class GameplayContextTests(unittest.TestCase):
         self.assertEqual((self.repo / ".git" / "index").read_bytes(), index)
         self.assertEqual(self.git("for-each-ref"), refs)
         self.assertEqual(self.git(*status_args), status)
+
+    # Scenario: SYP-738: New reports legacy-no-document-proof for a workset whose unit still needs translation.
+    # Purpose: The run stops at the New result; the paid translation adapter is called zero times.
+    def test_InterT738_legacy_new_result_never_reaches_translation(self):
+        for value in ("legacy-no-document-proof", None):
+            with self.subTest(value=value):
+                self.assurance = value
+                with self.assertRaisesRegex(LocalizationError, "coverage_assurance_not_v2: .*regenerate the workset"):
+                    self.build(dry_run=False)
+                self.assertEqual(self.adapter.call_count, 0)
 
     # Scenario: The target needs translation without trustworthy runtime or localization evidence.
     # Purpose: Stop before the adapter or candidate publication can use mismatched evidence.

@@ -74,8 +74,9 @@ class FakeSkill:
     """Stands in for the pinned Skill entry points; it only writes what a real run would record."""
 
     def __init__(self, loc, *, registry_output=REG_APPLIED, recorded_output=None, apply_registry=True,
-                 record_registry=True):
+                 record_registry=True, receipt_assurance="document-proof-v2"):
         self.loc = loc
+        self.receipt_assurance = receipt_assurance
         self.registry_output = registry_output
         self.recorded_output = registry_output if recorded_output is None else recorded_output
         self.apply_registry = apply_registry
@@ -93,7 +94,7 @@ class FakeSkill:
                 workset["new"]["enemyRegistry"] = {"path": str(staged_registry.resolve()), "sha256": sha256(raw),
                                                    "size": len(raw)}
             loc.workset.write_text(json.dumps(workset), encoding="utf-8")
-            return {"status": "ready"}
+            return {"status": "ready", "coverageAssurance": "document-proof-v2"}
         if script == "Apply-LocalizationWorkset":
             workset = json.loads(loc.workset.read_text(encoding="utf-8"))
             (loc.stage / loc.relative).write_bytes(LOC_BYTES)
@@ -105,9 +106,9 @@ class FakeSkill:
                     "inputSha256": sha256(raw), "outputSha256": sha256(self.recorded_output),
                     "outputSize": len(self.recorded_output), "edits": []}
             loc.workset.write_text(json.dumps(workset), encoding="utf-8")
-            return {"result": "passed"}
+            return {"result": "passed", "coverageAssurance": "document-proof-v2"}
         if script == "Test-LocalizationWorksetReceipt":
-            return {"result": "passed"}
+            return {"result": "passed", "coverageAssurance": self.receipt_assurance}
         raise AssertionError(script)
 
 
@@ -150,6 +151,16 @@ class RegistryLocalizationTests(unittest.TestCase):
         self.assertEqual(args[args.index("-EnemyRegistryNewPath") + 1], str(loc.artifacts / ENEMY_REGISTRY_NEW))
         self.assertEqual(args[args.index("-EnemyRegistryMergedPath") + 1], str(loc.artifacts / ENEMY_REGISTRY_MERGED))
         self.assertEqual((loc.artifacts / ENEMY_REGISTRY_MERGED).read_bytes(), REG_APPLIED)
+
+    # Scenario: SYP-738: Apply binds the registry, but the paired registry Receipt reports legacy-no-document-proof.
+    # Purpose: The Receipt is rejected and no registry bytes are released for publication.
+    def test_legacy_registry_receipt_publishes_no_registry(self):
+        loc, skill = self.localization(receipt_assurance="legacy-no-document-proof")
+        loc.generate({LOC: LOC_BYTES, REG: REG_NEW})
+        with self.assertRaisesRegex(LocalizationError, "coverage_assurance_not_v2: .*regenerate the workset"):
+            loc.apply(READY, {})
+        self.assertIn("-EnemyRegistryNewPath", self.receipt_args(skill))
+        self.assertIsNone(loc.enemy_registry_output)
 
     # Scenario: The registry was staged but Apply recorded no registry output.
     # Purpose: Fail closed before Receipt so the localization file is never returned alone.

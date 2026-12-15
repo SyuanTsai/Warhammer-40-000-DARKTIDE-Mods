@@ -34,6 +34,10 @@ TRANSLATION = '"興奮劑延遲（秒）"'
 WRAPPED = r'"\"興奮劑延遲（秒）\""'
 
 
+# SYP-738: every passing Skill result reports document-proof-v2 coverage.
+PASSED_V2 = {"result": "passed", "coverageAssurance": "document-proof-v2"}
+
+
 class LocalizedSourceWorksetTests(unittest.TestCase):
     @staticmethod
     def unit(container_path, key, *, change_type="localized_source", action="NONE"):
@@ -64,7 +68,7 @@ class LocalizedSourceWorksetTests(unittest.TestCase):
             'return["section"]["loc_loading_difficulty"]',
             'return[global]["section"]["loc_loading_circumstances"]',
         }
-        receipt = {"result": "passed", "coverageAssurance": "document-proof-v2"}
+        receipt = {**PASSED_V2}
         self.assertEqual(verified_localized_source_lint_keys(workset, receipt), expected)
 
     def test_UnitT22_conflicting_duplicate_unit_disables_lint_exemption(self):
@@ -72,12 +76,12 @@ class LocalizedSourceWorksetTests(unittest.TestCase):
             self.unit("$", "duplicate"),
             self.unit("$", "duplicate", action="AI_REQUIRED"),
         ]}
-        receipt = {"result": "passed", "coverageAssurance": "document-proof-v2"}
+        receipt = {**PASSED_V2}
         self.assertEqual(verified_localized_source_lint_keys(workset, receipt), frozenset())
 
     def test_UnitT16_missing_or_unverified_workset_has_no_lint_exceptions(self):
         workset = {"units": [self.unit("$", "eligible")]}
-        receipt = {"result": "passed", "coverageAssurance": "document-proof-v2"}
+        receipt = {**PASSED_V2}
         self.assertEqual(verified_localized_source_lint_keys(None, receipt), frozenset())
         self.assertEqual(verified_localized_source_lint_keys(workset, None), frozenset())
         self.assertEqual(verified_localized_source_lint_keys(workset, {"result": "failed"}), frozenset())
@@ -94,7 +98,7 @@ class LocalizedSourceWorksetTests(unittest.TestCase):
             self.unit("$", "key.with.dot"),
         ]}
         self.assertEqual(verified_localized_source_lint_keys(
-            workset, {"result": "passed", "coverageAssurance": "document-proof-v2"},
+            workset, {**PASSED_V2},
         ), frozenset())
 
     def test_UnitT18_apply_sets_lint_keys_only_after_receipt_passes(self):
@@ -110,14 +114,14 @@ class LocalizedSourceWorksetTests(unittest.TestCase):
 
         receipt = self.receipt(loc)
         with patch.object(loc, "powershell", side_effect=lambda script, *args: (
-                {"result": "passed"} if script == "Apply-LocalizationWorkset" else receipt)) as powershell:
+                {**PASSED_V2} if script == "Apply-LocalizationWorkset" else receipt)) as powershell:
             loc.apply({"units": units}, {})
         self.assertEqual(loc.localized_source_lint_keys, {'return["eligible"]'})
         self.assertEqual([call.args[0] for call in powershell.call_args_list],
                          ["Apply-LocalizationWorkset", "Test-LocalizationWorksetReceipt"])
 
         loc.localized_source_lint_keys = frozenset()
-        with patch.object(loc, "powershell", side_effect=[{"result": "passed"}, {"result": "failed"}]):
+        with patch.object(loc, "powershell", side_effect=[{**PASSED_V2}, {"result": "failed"}]):
             with self.assertRaisesRegex(LocalizationError, "Receipt 未通過"):
                 loc.apply({"units": units}, {})
         self.assertEqual(loc.localized_source_lint_keys, frozenset())
@@ -141,11 +145,17 @@ class LocalizedSourceWorksetTests(unittest.TestCase):
                     receipt["coverageAssurance"] = assurance
 
                 def skill_step(script, *args):
-                    return {"result": "passed"} if script == "Apply-LocalizationWorkset" else receipt
+                    return {**PASSED_V2} if script == "Apply-LocalizationWorkset" else receipt
 
                 with patch.object(loc, "powershell", side_effect=skill_step), patch.object(localization, "_log") as log:
-                    loc.apply({"units": units}, {})
-                self.assertEqual(loc.localized_source_lint_keys, frozenset())
+                    # SYP-738: a non-v2 Receipt now stops the run instead of only losing the exemption.
+                    with self.assertRaisesRegex(LocalizationError, "coverage_assurance_not_v2: .*regenerate the workset"):
+                        loc.apply({"units": units}, {})
+                    self.assertEqual(loc.localized_source_lint_keys, frozenset())
+                    # The lint-exemption guard still refuses the same Receipt on its own.
+                    snapshot, digest, path = loc._snapshot_workset_for_receipt()
+                    self.assertEqual(
+                        loc._localized_source_lint_keys_from_receipt(snapshot, digest, path, receipt), frozenset())
                 self.assertIn("coverageAssurance", log.call_args.args[0])
 
     def test_UnitT20_apply_denies_workset_hash_or_path_mismatch(self):
@@ -164,7 +174,7 @@ class LocalizedSourceWorksetTests(unittest.TestCase):
 
                 def skill_step(script, *args):
                     if script == "Apply-LocalizationWorkset":
-                        return {"result": "passed"}
+                        return {**PASSED_V2}
                     if mismatch == "changed":
                         loc.workset.write_bytes(loc.workset.read_bytes() + b" ")
                     else:
@@ -196,7 +206,7 @@ class LocalizedSourceWorksetTests(unittest.TestCase):
                 saved = json.loads(loc.workset.read_text(encoding="utf-8"))
                 saved["apply"] = {"terminologyCorrection": proof}
                 loc.workset.write_text(json.dumps(saved), encoding="utf-8")
-                return {"result": "passed", "terminologyCorrection": proof}
+                return {**PASSED_V2, "terminologyCorrection": proof}
             saved = json.loads(loc.workset.read_text(encoding="utf-8"))
             saved["receiptMutation"] = True
             loc.workset.write_text(json.dumps(saved), encoding="utf-8")
@@ -238,7 +248,7 @@ class LocalizedSourceWorksetTests(unittest.TestCase):
                         saved = json.loads(loc.workset.read_text(encoding="utf-8"))
                         saved["apply"] = {"terminologyCorrection": proof}
                         loc.workset.write_text(json.dumps(saved), encoding="utf-8")
-                        return {"result": "passed", "terminologyCorrection": proof}
+                        return {**PASSED_V2, "terminologyCorrection": proof}
                     snapshot_hash = hashlib.sha256(loc.workset.read_bytes()).hexdigest()
                     return {
                         "result": "passed", "coverageAssurance": "document-proof-v2",
@@ -529,7 +539,7 @@ class LocalizationQuoteTests(unittest.TestCase):
             self.assertEqual(saved, TRANSLATION)
             if script == "Apply-LocalizationWorkset":
                 self.staged.write_bytes(UPSTREAM.replace(TRANSLATION, saved).encode("utf-8"))
-            return {"result": "passed"}
+            return {**PASSED_V2}
 
         with patch.object(self.loc, "powershell", side_effect=skill_step) as powershell:
             applied, keys = self.loc.apply(document, {})
@@ -562,7 +572,7 @@ class LocalizationQuoteTests(unittest.TestCase):
         def skill_step(script, *args):
             if script == "Apply-LocalizationWorkset":
                 self.staged.write_bytes(UPSTREAM.encode("utf-8"))
-            return {"result": "passed"}
+            return {**PASSED_V2}
 
         with patch.object(self.loc, "powershell", side_effect=skill_step) as powershell:
             applied, keys = self.loc.apply({"units": [self.unit]}, {})
@@ -615,7 +625,7 @@ class LocalizationQuoteTests(unittest.TestCase):
                 document = {"units": [unit]}
                 original = json.dumps(document).encode("utf-8")
                 self.loc.workset.write_bytes(original)
-                with patch.object(self.loc, "powershell", return_value={"result": "passed"}):
+                with patch.object(self.loc, "powershell", return_value={**PASSED_V2}):
                     self.assertEqual(self.loc.apply(document, {}), (UPSTREAM.encode("utf-8"), []))
                 self.assertEqual(self.loc.workset.read_bytes(), original)
 
@@ -646,7 +656,7 @@ class LocalizationQuoteTests(unittest.TestCase):
             self.assertEqual(saved["immutableContractSha256"], "digest")
             self.assertEqual(saved["units"][0]["reviewStatus"], "approved")
             self.assertEqual(saved["units"][0]["suggestedZhTwExpression"], r'"延遲 \\ \"5\" 秒\010"')
-            return {"result": "passed"}
+            return {**PASSED_V2}
 
         with patch.object(self.loc, "powershell", side_effect=skill_step) as powershell:
             self.loc.apply(updated, summary, rewrite_workset=True)

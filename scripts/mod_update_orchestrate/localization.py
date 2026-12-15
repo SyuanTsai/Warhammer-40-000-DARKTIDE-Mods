@@ -98,6 +98,23 @@ class LocalizationBlocked(LocalizationError):
         super().__init__("unsupported-localization-layout：Skill 無法建立靜態工作集")
 
 
+COVERAGE_ASSURANCE_V2 = "document-proof-v2"
+
+
+def require_coverage_v2(result, stage):
+    """SYP-738: accept a Skill New/Apply/Receipt result only with document-proof-v2 coverage.
+
+    A workset whose coverage fields were stripped (or one made before coverage
+    existed) reports legacy-no-document-proof and is never trusted: the run stops.
+    """
+    assurance = result.get("coverageAssurance") if isinstance(result, dict) else None
+    if assurance != COVERAGE_ASSURANCE_V2:
+        raise LocalizationError(
+            f"coverage_assurance_not_v2: Skill {stage} reported coverageAssurance={assurance!r} "
+            f"instead of {COVERAGE_ASSURANCE_V2}; regenerate the workset")
+    return result
+
+
 def _skill_script_path(skill_root, script):
     return Path(skill_root) / "skills/auto-update-darktide-mod/scripts" / f"{script}.ps1"
 
@@ -331,6 +348,7 @@ class Localization:
             raise LocalizationBlocked(classify_workset_result(result))
         if not is_ready_workset_result(result):
             raise LocalizationError("unsupported-localization-layout：Skill 無法建立靜態工作集")
+        require_coverage_v2(result, "New")
         document = read_json(self.workset)
         binding = document.get("translationBinding") or {}
         if not all(binding.get(key) for key in ("rulesSha256", "glossarySha256")):
@@ -403,6 +421,7 @@ class Localization:
         result = self.powershell("Apply-LocalizationWorkset", "-WorksetPath", self.workset)
         if result.get("result") != "passed":
             raise LocalizationError("Apply 未通過")
+        require_coverage_v2(result, "Apply")
         merged = self.artifacts / "merged.lua"
         shutil.copyfile(self.stage / self.relative, merged)
         workset_snapshot, workset_sha256, workset_path = self._snapshot_workset_for_receipt()
@@ -416,6 +435,7 @@ class Localization:
         )
         if checked.get("result") != "passed":
             raise LocalizationError("Receipt 未通過")
+        require_coverage_v2(checked, "Receipt")
         if registry_bytes is not None and (self.artifacts / ENEMY_REGISTRY_MERGED).read_bytes() != registry_bytes:
             raise LocalizationError("enemy registry: merged registry evidence changed during Receipt")
         localized_source_lint_keys = self._localized_source_lint_keys_from_receipt(
@@ -483,6 +503,7 @@ class Localization:
         result = self.powershell("Apply-LocalizationWorkset", *options)
         if not isinstance(result, dict) or result.get("result") != "passed":
             raise LocalizationError("terminology Apply did not pass")
+        require_coverage_v2(result, "terminology Apply")
         proof = result.get(TERMINOLOGY_CORRECTION)
         verify_terminology_proof(proof, request, frozen_new, {
             "nexusId": nexus_id, "fileId": file_id, "baseOid": self.base_oid, "modRelativePath": self.mod_path,
@@ -507,6 +528,7 @@ class Localization:
                                   "-RunRoot", self.run, "-MergedPath", merged)
         if not isinstance(checked, dict) or checked.get("result") != "passed":
             raise LocalizationError("terminology Receipt did not pass")
+        require_coverage_v2(checked, "terminology Receipt")
         localized_source_lint_keys = self._localized_source_lint_keys_from_receipt(
             workset_snapshot, workset_sha256, workset_path, checked,
         )
