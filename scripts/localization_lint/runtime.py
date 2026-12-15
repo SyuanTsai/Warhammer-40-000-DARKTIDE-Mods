@@ -394,11 +394,29 @@ def _neighbour(tokens, index, step):
     return tokens[index] if 0 <= index < len(tokens) else None
 
 
+def _ends_operand(token):
+    """這個 token 可以結束一個完整的運算元（名稱、數字、字串、右括號、true／false／nil、`...`）。"""
+    if token is None:
+        return False
+    if token in (")", "]", "}", '"', "'", "...", "true", "false", "nil"):
+        return True
+    return bool(re.fullmatch(_LUA_NUMBER, token)) or (bool(re.fullmatch(_LUA_NAME, token)) and token not in _LUA_KEYWORDS)
+
+
+def _starts_statement(tokens, index):
+    """名稱直接接在完整運算元之後：Lua 不需要分號，這是新敘述的開頭（Codex 4934120274）。"""
+    token = tokens[index]
+    return (bool(re.fullmatch(_LUA_NAME, token)) and token not in _LUA_KEYWORDS
+            and _ends_operand(_neighbour(tokens, index, -1)))
+
+
 def _expression_end(tokens, index):
-    """右側運算式結束的位置：`;`、括號外且運算式已完整的換行，或括號外的下一個敘述關鍵字。"""
-    depth = 0
+    """右側運算式結束的位置：`;`、括號外且運算式已完整的換行或下一個敘述，或括號外的下一個敘述關鍵字。"""
+    depth, first = 0, index
     while index < len(tokens):
         token = tokens[index]
+        if depth <= 0 and index > first and _starts_statement(tokens, index):
+            return index
         if token in ("(", "[", "{"):
             depth += 1
         elif token in (")", "]", "}"):
@@ -549,6 +567,30 @@ def dynamic_length_sites(source):
         taints = [tainted(begin, end) for begin, end in initializer_parts(first, stop)]
         return [taints[min(position, len(taints) - 1)] for position in range(count)]
 
+    def member_chain(cursor):
+        """名稱之後的 `.name`／`[k]` 成員鏈結束位置，以及是否至少有一段成員。"""
+        member = False
+        while cursor < len(words):
+            # 成員鏈中間可以換行（Codex 4932161983）。
+            peek = skip_newlines(cursor)
+            if peek < len(words) and words[peek] in (".", "["):
+                cursor = peek
+            after_dot = skip_newlines(cursor + 1)  # `.` 與成員名稱之間也可以換行（Codex 4932401028）。
+            if cursor < len(words) and words[cursor] == "." and after_dot < len(words) \
+                    and re.fullmatch(_LUA_NAME, words[after_dot]):
+                cursor, member = after_dot + 1, True
+            elif cursor < len(words) and words[cursor] == "[":
+                depth = 0
+                while cursor < len(words):
+                    depth += {"[": 1, "]": -1}.get(words[cursor], 0)
+                    cursor += 1
+                    if depth == 0:
+                        break
+                member = True
+            else:
+                break
+        return cursor, member
+
     def assignment_targets(cursor):
         """`a, t.x, b[k] = ...` 的目標清單（名稱, 是否為成員）與 `=` 位置；不是賦值時回傳 None。
 
@@ -556,39 +598,23 @@ def dynamic_length_sites(source):
         """
         targets = []
         while cursor < len(words):
-            # 分組括號可以包住成員賦值的基底：`(root).items = ...`（Codex 4933929788）。
+            # 分組括號可以包住成員賦值的基底：`(root).items`、`(root.items).rows`（Codex 4933929788、4934120300）。
             grouped = 0
             while cursor < len(words) and words[cursor] == "(":
                 grouped, cursor = grouped + 1, skip_newlines(cursor + 1)
             if cursor >= len(words) or not re.fullmatch(_LUA_NAME, words[cursor]) or words[cursor] in _LUA_KEYWORDS:
                 return None
-            name, cursor, member = words[cursor], cursor + 1, False
+            name = words[cursor]
+            cursor, inner_member = member_chain(cursor + 1) if grouped else (cursor + 1, False)
             for _ in range(grouped):
                 cursor = skip_newlines(cursor)
                 if cursor >= len(words) or words[cursor] != ")":
                     return None
                 cursor += 1
-            while cursor < len(words):
-                # 成員鏈中間可以換行（Codex 4932161983）。
-                peek = skip_newlines(cursor)
-                if peek < len(words) and words[peek] in (".", "["):
-                    cursor = peek
-                after_dot = skip_newlines(cursor + 1)  # `.` 與成員名稱之間也可以換行（Codex 4932401028）。
-                if words[cursor] == "." and after_dot < len(words) and re.fullmatch(_LUA_NAME, words[after_dot]):
-                    cursor, member = after_dot + 1, True
-                elif words[cursor] == "[":
-                    depth = 0
-                    while cursor < len(words):
-                        depth += {"[": 1, "]": -1}.get(words[cursor], 0)
-                        cursor += 1
-                        if depth == 0:
-                            break
-                    member = True
-                else:
-                    break
-            if grouped and not member:
-                return None  # `(x) = 1` 不是合法的賦值目標。
-            targets.append((name, member))
+            cursor, outer_member = member_chain(cursor)
+            if grouped and not outer_member:
+                return None  # `(x) = 1`、`(t.x) = 1` 不是合法的賦值目標。
+            targets.append((name, inner_member or outer_member))
             # 目標、逗號與 `=` 之間可以換行（Codex 4931446271）。
             cursor = skip_newlines(cursor)
             if cursor < len(words) and words[cursor] == ",":
@@ -806,7 +832,7 @@ def dynamic_length_sites(source):
             if source == _DYNAMIC or (member and source == _HOLDS_DYNAMIC):
                 sites.append((tokens[index][1], name))
         elif (braces <= 0 and (word == "(" or (re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS))
-              and (index == 0 or words[index - 1] in _LUA_STATEMENT_BOUNDARY)
+              and (index == 0 or words[index - 1] in _LUA_STATEMENT_BOUNDARY or _starts_statement(words, index))
               and (targets := assignment_targets(index)) is not None):
             targets, equals = targets
             stop = _expression_end(words, equals + 1)

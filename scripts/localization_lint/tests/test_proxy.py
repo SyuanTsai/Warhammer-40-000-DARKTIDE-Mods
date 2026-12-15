@@ -402,7 +402,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local rows = {require = {"a", "b"}}\nreturn #rows.require\n',
                       # 冒號方法的隱含 self（Codex 4933929804）；讀取叫 require 的成員（Codex 4933929817）。
                       b'local obj = {rows = {"a"}}; function obj:count() return #self.rows end\n',
-                      b'local helper = {require = {"a"}}; local rows = helper.require\nreturn #rows\n'):
+                      b'local helper = {require = {"a"}}; local rows = helper.require\nreturn #rows\n',
+                      # 不加分號的下一個敘述不屬於前一個初始式（Codex 4934120274）。
+                      b'local x = 1 y = require("game")\nreturn #x\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -457,6 +459,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            # 分組括號包住成員賦值的基底（Codex 4933929788）；成員裡的 loader 呼叫仍是動態。
                            b'local rows = {}; (rows).items = require("game")\nreturn #rows.items\n',
                            b'local rows = helper.require("x")\nreturn #rows\n',
+                           # 不加分號的相鄰敘述（Codex 4934120274）；括號內的成員路徑基底（Codex 4934120300）。
+                           b'local rows = {}; local x = 1 rows = require("game")\nreturn #rows\n',
+                           b'local rows = {items = {}}; (rows.items).data = require("game")\nreturn #rows.items.data\n',
                            # 宣告的 `=` 前換行（Codex 4930909249）。
                            b'local rows\n = require("game")\nreturn #rows\n',
                            # 表格內函式本體的賦值敘述（Codex 4930909275）。
