@@ -1,5 +1,6 @@
 import gzip
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -334,6 +335,9 @@ class RouteTests(unittest.TestCase):
 
     # Scenario: 假 transport 回傳有效分類、無效分類或拋出例外。
     # Purpose: 驗證 enum、用量、安全提示與 fallback。
+    @unittest.skipIf(importlib.util.find_spec("jsonschema") is None and not os.environ.get("CI"),
+                     "jsonschema 未安裝：choose_section 會走 fallback。CI 由 claude-runner requirements.lock "
+                     "安裝，CI 上不跳過（SYP-871）")
     def test_UnitT40_model_section_and_fallback(self):
         # Given
         config = self.root / "skills/auto-update-darktide-mod/assets/api-translation.json"
