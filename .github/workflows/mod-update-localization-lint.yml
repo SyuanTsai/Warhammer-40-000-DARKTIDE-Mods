@@ -72,11 +72,11 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: python3 -m scripts.localization_lint --diff "$PR_BASE" "$PR_HEAD"
+        run: python3 -m scripts.localization_lint --diff "$PR_BASE" "$PR_HEAD" --strict-new-dynamic
       - name: Final localization lint with Skill classifications
         if: steps.precheck.outputs.has_requests == 'true'
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           CLASSIFICATION_PATH: ${{ runner.temp }}/localization-skill-classifications.json
-        run: python3 -m scripts.localization_lint --diff "$PR_BASE" "$PR_HEAD" --skill-classifications "$CLASSIFICATION_PATH"
+        run: python3 -m scripts.localization_lint --diff "$PR_BASE" "$PR_HEAD" --skill-classifications "$CLASSIFICATION_PATH" --strict-new-dynamic
