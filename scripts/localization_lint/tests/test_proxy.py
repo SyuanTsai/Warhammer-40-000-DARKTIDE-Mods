@@ -377,7 +377,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       # 大括號裡的 loader 只讓元素成為 proxy，表格長度已知（Codex 4929221012）。
                       b'local rows = {require("game")}\nlocal n = #rows\n',
                       # repeat 區塊的 local 在 until 條件內仍可見（Codex 4929221025）。
-                      b'repeat local rows = {"a"} until #rows == 1\n'):
+                      b'repeat local rows = {"a"} until #rows == 1\n',
+                      # 多重賦值依位置對應初始式（Codex 4930055060）。
+                      b'local rows, api = {"a", "b"}, require("game")\nlocal n = #rows\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -391,6 +393,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                           b'local rows = mod\n  :io_dofile("data")\nreturn #rows\n'):
             with self.subTest(source=continued):
                 self.assertEqual(dynamic_length_sites(continued), [(3, "rows")])
+        # 緊接在區塊關鍵字後的重新賦值也要追蹤（Codex 4930055075）。
+        for reassigned in (b'local rows = {}; if true then rows = require("game") end\nreturn #rows\n',
+                           b'local rows = {}\nlocal api\napi, rows = 1, require("game")\nreturn #rows\n'):
+            with self.subTest(source=reassigned):
+                self.assertEqual([name for _, name in dynamic_length_sites(reassigned)], ["rows"])
 
     # Scenario: A large returned table with thousands of fields.
     # Purpose: The scan stays linear; a quadratic scan of this size takes minutes (Codex 4929221040).

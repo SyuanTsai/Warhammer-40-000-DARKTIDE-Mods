@@ -362,6 +362,8 @@ _LUA_CLOSERS = frozenset({"end", "until"})
 _LUA_STATEMENT_KEYWORDS = frozenset({"local", "return", "if", "for", "while", "function", "do", "end", "else",
                                      "elseif", "until", "repeat", "break", "goto"})
 _LUA_TAINT_CALLS = frozenset({"io_dofile", "require", "dofile"})
+# 賦值敘述可以直接接在這些 token 之後開始（同一行的區塊關鍵字或前一個呼叫敘述）。
+_LUA_STATEMENT_BOUNDARY = frozenset({";", "\n", "then", "do", "else", "repeat", "end", ")"})
 
 
 # 換行前是這些 token，或換行後以這些 token 開頭時，運算式延續到下一行。
@@ -434,6 +436,35 @@ def dynamic_length_sites(source):
                 return True
         return False
 
+    def initializer_taints(first, stop, count):
+        """多重賦值依位置對應各自的初始式；多出來的名稱取最後一個初始式（多回傳值）。"""
+        parts, depth, start = [], 0, first
+        for i in range(first, stop):
+            if words[i] in ("(", "[", "{"):
+                depth += 1
+            elif words[i] in (")", "]", "}"):
+                depth -= 1
+            elif depth == 0 and words[i] == ",":
+                parts.append((start, i))
+                start = i + 1
+        parts.append((start, stop))
+        taints = [tainted(begin, end) for begin, end in parts]
+        return [taints[min(position, len(taints) - 1)] for position in range(count)]
+
+    def assignment_targets(cursor):
+        """`a, b = ...` 的目標名稱與 `=` 位置；任一目標不是單純名稱時回傳 None。"""
+        names = []
+        while cursor < len(words) and re.fullmatch(_LUA_NAME, words[cursor]) \
+                and words[cursor] not in _LUA_STATEMENT_KEYWORDS:
+            names.append(words[cursor])
+            if cursor + 1 < len(words) and words[cursor + 1] == ",":
+                cursor += 2
+            elif cursor + 1 < len(words) and words[cursor + 1] == "=":
+                return names, cursor + 1
+            else:
+                return None
+        return None
+
     index, repeat_ends, braces = 0, [], 0
     while index < len(words):
         # repeat 區塊的 local 在 until 條件內仍可見，條件掃完才關閉作用域。
@@ -460,11 +491,11 @@ def dynamic_length_sites(source):
                 else:
                     cursor += 1
                     break
-            dynamic = False
+            taints = [False] * len(names)
             if cursor < len(words) and words[cursor] == "=":
                 stop = _expression_end(words, cursor + 1)
-                dynamic = tainted(cursor + 1, stop)
-            for name in names:
+                taints = initializer_taints(cursor + 1, stop, len(names))
+            for name, dynamic in zip(names, taints):
                 scopes[-1][name] = dynamic
             index = cursor
             continue
@@ -504,16 +535,17 @@ def dynamic_length_sites(source):
             if name not in _LUA_STATEMENT_KEYWORDS and resolve(name):
                 sites.append((tokens[index][1], name))
         elif (braces <= 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_STATEMENT_KEYWORDS
-              and index + 1 < len(words) and words[index + 1] == "="
-              and (index == 0 or words[index - 1] in (";", "\n"))):
-            stop = _expression_end(words, index + 2)
-            dynamic = tainted(index + 2, stop)
-            for scope in reversed(scopes):
-                if word in scope:
-                    scope[word] = dynamic
-                    break
-            else:
-                assigned_globals[word] = dynamic
+              and (index == 0 or words[index - 1] in _LUA_STATEMENT_BOUNDARY)
+              and (targets := assignment_targets(index)) is not None):
+            names, equals = targets
+            stop = _expression_end(words, equals + 1)
+            for name, dynamic in zip(names, initializer_taints(equals + 1, stop, len(names))):
+                for scope in reversed(scopes):
+                    if name in scope:
+                        scope[name] = dynamic
+                        break
+                else:
+                    assigned_globals[name] = dynamic
         index += 1
     return sites
 
