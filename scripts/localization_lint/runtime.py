@@ -265,6 +265,34 @@ def _long_bracket_end(source, match):
     return len(source) if end < 0 else end + len(match.group(1)) + 2
 
 
+_LUA_SPACE = b" \t\r\n\v\f"
+
+
+def _short_string_end(source, j, quote):
+    """Index just past a short string's closing quote; an unescaped newline ends it unterminated."""
+    n = len(source)
+    while j < n:
+        char = source[j:j + 1]
+        if char == quote:
+            return j + 1
+        if char in (b"\n", b"\r"):
+            return j
+        if char != b"\\":
+            j += 1
+            continue
+        escaped = source[j + 1:j + 2]
+        j += 2
+        if escaped in (b"\n", b"\r"):
+            # 跳脫換行：\r\n 或 \n\r 視為一個換行，字串繼續。
+            pair = source[j:j + 1]
+            if pair in (b"\n", b"\r") and pair != escaped:
+                j += 1
+        elif escaped == b"z":
+            while j < n and source[j:j + 1] in _LUA_SPACE:
+                j += 1
+    return n
+
+
 def strip_lua_comments(source):
     """Blank out Lua comments so byte scans ignore commented-out code (SYP-739).
 
@@ -274,10 +302,7 @@ def strip_lua_comments(source):
     while i < n:
         char = source[i:i + 1]
         if char in (b'"', b"'"):
-            j = i + 1
-            while j < n and source[j:j + 1] not in (char, b"\n", b"\r"):
-                j += 2 if source[j:j + 1] == b"\\" else 1
-            j = min(j + 1, n)
+            j = _short_string_end(source, i + 1, char)
             out += source[i:j]
         elif char == b"[" and (match := _LONG_BRACKET.match(source, i)):
             j = _long_bracket_end(source, match)
