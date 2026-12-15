@@ -9,7 +9,7 @@ from scripts.test_env import resolve_luajit
 
 from scripts.localization_lint.__main__ import main
 from scripts.localization_lint.runtime import (
-    LocalizationValidationError, compare_localizations, load_localization, validate_survival,
+    LocalizationValidationError, compare_localizations, dynamic_diagnostics, load_localization, validate_survival,
 )
 
 
@@ -340,6 +340,32 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                 with self.subTest(newline=newline, escape=escape), \
                         self.assertRaisesRegex(LocalizationValidationError, "(?s)動態 key 清單改變.*x_a"):
                     validate_survival(source(["a", "b"]), source(["b", "c"]))
+
+    # Scenario: A loop is driven by the length of an io_dofile result or of an undeclared global.
+    # Purpose: LuaJIT ignores __len on tables, so the sandbox sees 0 rows; the site must be NOT VERIFIED
+    # (a strict failure), never silently zero (SYP-737 lint-proxy-length-and-io-dofile-generators).
+    def test_InterT66_length_of_dynamic_source_is_not_verified(self):
+        sources = {
+            "#src": b'local mod = get_mod("P")\nlocal src = mod:io_dofile("P/data")\nlocal t = {}\n'
+                    b'for i = 1, #src do t["row_" .. i] = {en = "Row"} end\nreturn t\n',
+            "#Unknown": b'local t = {}\nif #Unknown.rows == 0 then t.empty = {en = "Empty"} end\nreturn t\n',
+        }
+        for subject, source in sources.items():
+            with self.subTest(subject=subject):
+                items = [item for item in dynamic_diagnostics(load_localization(source))
+                         if "取長度" in item.reason]
+                self.assertEqual(len(items), 1, items)
+                self.assertIn(subject, items[0].subject)
+                self.assertTrue(items[0].strict_failure)
+
+    # Scenario: `#` on a local table literal, a function parameter, inside a string, or in a comment.
+    # Purpose: Only possibly-dynamic sources are reported; ordinary code and {#color} markup stay quiet.
+    def test_InterT67_length_of_static_values_is_not_reported(self):
+        source = (b'local rows = {"a", "b"}\nlocal function count(list) return #list end\n'
+                  b'-- #Commented\nlocal t = {}\nfor i = 1, #rows do t["r" .. i] = {en = "{#color(1,2,3)}R{#reset()}"} end\n'
+                  b't.n = {en = tostring(count(rows))}\nreturn t\n')
+        self.assertEqual([item for item in dynamic_diagnostics(load_localization(source))
+                          if "取長度" in item.reason], [])
 
     # Scenario: A proxy translation disappears or becomes an empty string.
     # Purpose: An unknown prior value does not excuse deleting its translation slot.

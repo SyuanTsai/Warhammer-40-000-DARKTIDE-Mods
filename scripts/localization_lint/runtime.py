@@ -93,6 +93,8 @@ def dynamic_diagnostics(entries, localized_source_keys=()):
         if kind == "proxy_iteration":
             origin = name.partition("(")[2][:-1]
             reason = f"動態來源被迭代，產生的 key 無法列舉：{origin}"
+        elif kind == "proxy_length":
+            reason = f"對動態來源取長度，沙盒內一律為 0，相關的 key 無法列舉：{name}"
         else:
             reason = f"無法驗證呼叫對詞條表的影響：{name}"
         yield Unverified(f"第 {line} 行 {name}" if line > 0 else name, reason)
@@ -142,6 +144,7 @@ def load_localization(source, *, mood_types=None, allow_invalid_tw=False, locali
         raise LocalizationValidationError(result.stderr.decode("utf-8", errors="replace").strip(),
                                           unverified=tuple(dynamic_diagnostics(
                                               entries, localized_source_keys=localized_source_keys)))
+    entries.unverified_sites.extend(("proxy_length", f"#{name}", line) for line, name in dynamic_length_sites(source))
     if not allow_invalid_tw:
         for key, fields in entries.items():
             error = _translation_type_error(key, fields)
@@ -321,6 +324,61 @@ def strip_lua_comments(source):
             out += char
         i = j
     return bytes(out)
+
+
+_LUA_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+# 沙盒內這些全域是真實的標準函式庫或函式，不是 proxy。
+_LENGTH_SAFE_GLOBALS = frozenset({"string", "table", "math", "utf8", "select", "type", "tostring", "tonumber",
+                                  "pairs", "ipairs", "arg"})
+
+
+def _blank_lua_literals(source):
+    """Comments removed and string contents blanked (quotes kept), so token scans see only code."""
+    code = strip_lua_comments(source)
+    out, i, n = bytearray(code), 0, len(code)
+
+    def blank(start, end):
+        for index in range(start, end):
+            if out[index] not in (10, 13):
+                out[index] = 0x20
+
+    while i < n:
+        char = code[i:i + 1]
+        if char in (b'"', b"'"):
+            j = _short_string_end(code, i + 1, char)
+            blank(i + 1, max(i + 1, j - 1))
+        elif char == b"[" and (match := _LONG_BRACKET.match(code, i)):
+            j = _long_bracket_end(code, match)
+            blank(match.end(), max(match.end(), j - len(match.group(1)) - 2))
+        else:
+            j = i + 1
+        i = j
+    return bytes(out).decode("utf-8", errors="replace")
+
+
+def dynamic_length_sites(source):
+    """列出 `#name`，name 為未宣告的全域或由 io_dofile／require／dofile 取得的區域變數（SYP-737）。
+
+    LuaJIT 對 table 不呼叫 __len，沙盒 proxy 取長度一律為 0，由它驅動的迴圈會靜默產生零列。
+    這是語法層的保守判斷；只看直接作用在名稱上的 `#`。
+    """
+    code = _blank_lua_literals(source.removeprefix(b"\xef\xbb\xbf"))
+    declared, tainted = set(), set()
+    for pattern in (rf"\blocal\s+function\s+({_LUA_NAME})", r"\bfunction\b[^(\n]*\(([^)]*)\)",
+                    rf"\blocal\s+({_LUA_NAME}(?:\s*,\s*{_LUA_NAME})*)",
+                    rf"\bfor\s+({_LUA_NAME}(?:\s*,\s*{_LUA_NAME})*)\s*(?:=|\bin\b)"):
+        for match in re.finditer(pattern, code):
+            declared.update(name.strip() for name in match.group(1).split(",")
+                            if re.fullmatch(_LUA_NAME, name.strip()))
+    for match in re.finditer(rf"\b(?:local\s+)?({_LUA_NAME}(?:\s*,\s*{_LUA_NAME})*)\s*=(?!=)\s*([^\n]*)", code):
+        if re.search(r"\b(?:io_dofile|require|dofile)\s*\(", match.group(2)):
+            tainted.update(name.strip() for name in match.group(1).split(","))
+    sites = []
+    for match in re.finditer(rf"#\s*({_LUA_NAME})", code):
+        name = match.group(1)
+        if name in tainted or (name not in declared and name not in _LENGTH_SAFE_GLOBALS):
+            sites.append((code.count("\n", 0, match.start()) + 1, name))
+    return sites
 
 
 def compare_localizations(old, new, *, old_source=b"", new_source=b""):
