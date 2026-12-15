@@ -316,6 +316,16 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
         with self.assertRaisesRegex(LocalizationValidationError, "(?s)動態 key 清單改變.*x--a"):
             validate_survival(source(["a", "b"]), source(["b", "c"]))
 
+    # Scenario: A CR-only source has a line comment followed by a real generator that loses an instance.
+    # Purpose: A line comment ends at CR as in Lua, so the generator after it is still scanned and blocks.
+    def test_InterT59a_line_comment_ends_at_carriage_return(self):
+        def source(names):
+            listed = ", ".join(f'"{name}"' for name in names)
+            return (f'-- header note\rlocal t = {{}}\rfor _, n in ipairs({{{listed}}}) do\r'
+                    f'    t["x_" .. n] = {{en = n, ["zh-tw"] = "甲" .. n}}\rend\rreturn t\r').encode()
+        with self.assertRaisesRegex(LocalizationValidationError, "(?s)動態 key 清單改變.*x_a"):
+            validate_survival(source(["a", "b"]), source(["b", "c"]))
+
     # Scenario: A proxy translation disappears or becomes an empty string.
     # Purpose: An unknown prior value does not excuse deleting its translation slot.
     def test_InterT57_missing_proxy_translation_is_still_blocked(self):

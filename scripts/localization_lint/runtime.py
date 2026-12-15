@@ -275,7 +275,7 @@ def strip_lua_comments(source):
         char = source[i:i + 1]
         if char in (b'"', b"'"):
             j = i + 1
-            while j < n and source[j:j + 1] not in (char, b"\n"):
+            while j < n and source[j:j + 1] not in (char, b"\n", b"\r"):
                 j += 2 if source[j:j + 1] == b"\\" else 1
             j = min(j + 1, n)
             out += source[i:j]
@@ -287,8 +287,9 @@ def strip_lua_comments(source):
             if match:
                 j = _long_bracket_end(source, match)
             else:
-                j = source.find(b"\n", i)
-                j = n if j < 0 else j
+                # Lua 也把單獨的 CR 視為換行。
+                ends = [end for end in (source.find(b"\n", i), source.find(b"\r", i)) if end >= 0]
+                j = min(ends, default=n)
             out += re.sub(rb"[^\r\n]", b" ", source[i:j])
         else:
             j = i + 1
