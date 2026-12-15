@@ -456,7 +456,11 @@ def dynamic_length_sites(source):
                 source = resolve(word)
                 if source == _STATIC:
                     continue
-                member = i + 1 < last and words[i + 1] in _LUA_MEMBER
+                # 成員後綴可以在下一行（Codex 4932161961）。
+                following = i + 1
+                while following < last and words[following] == "\n":
+                    following += 1
+                member = following < last and words[following] in _LUA_MEMBER
                 if braces > 0:
                     level = max(level, _HOLDS_DYNAMIC)
                 else:
@@ -492,6 +496,10 @@ def dynamic_length_sites(source):
         while cursor < len(words) and re.fullmatch(_LUA_NAME, words[cursor]) and words[cursor] not in _LUA_KEYWORDS:
             name, cursor, member = words[cursor], cursor + 1, False
             while cursor < len(words):
+                # 成員鏈中間可以換行（Codex 4932161983）。
+                peek = skip_newlines(cursor)
+                if peek < len(words) and words[peek] in (".", "["):
+                    cursor = peek
                 if words[cursor] == "." and cursor + 1 < len(words) and re.fullmatch(_LUA_NAME, words[cursor + 1]):
                     cursor, member = cursor + 2, True
                 elif words[cursor] == "[":
@@ -518,16 +526,21 @@ def dynamic_length_sites(source):
     # 別名群組以「繫結」為單位（作用域 + 名稱），遮蔽不會把更新轉到別的變數（Codex 4931223693）。
     aliases, scope_refs = {}, {}
 
+    # 同一區塊重新宣告同名 local 是新的繫結；以版本號區分，既有別名仍指向舊繫結（Codex 4932161994）。
+    versions = {}
+
     def binding_of(name):
         for scope in reversed(scopes):
             if name in scope:
                 scope_refs[id(scope)] = scope
-                return id(scope), name
-        return "global", name
+                return id(scope), name, versions.get((id(scope), name), 0)
+        return "global", name, 0
 
-    def local_binding(scope, name):
+    def declare(scope, name):
         scope_refs[id(scope)] = scope
-        return id(scope), name
+        version = versions.get((id(scope), name), 0) + 1
+        versions[(id(scope), name)] = version
+        return id(scope), name, version
 
     def link_alias(binding, other):
         group = aliases.get(binding, {binding}) | aliases.get(other, {other})
@@ -536,10 +549,10 @@ def dynamic_length_sites(source):
 
     def mark_holds_dynamic(name):
         start = binding_of(name)
-        for scope_id, alias in aliases.get(start, {start}):
+        for scope_id, alias, version in aliases.get(start, {start}):
             if scope_id == "global":
                 assigned_globals[alias] = max(assigned_globals.get(alias, _STATIC), _HOLDS_DYNAMIC)
-            else:
+            elif versions.get((scope_id, alias), 0) == version:
                 scope = scope_refs[scope_id]
                 scope[alias] = max(scope.get(alias, _STATIC), _HOLDS_DYNAMIC)
 
@@ -582,11 +595,14 @@ def dynamic_length_sites(source):
                 names.append(word)
         return names
 
-    def link_contents(container, first, stop):
-        """把建構式內引用的表格和容器連成同一群組：之後寫入被引用的表格時，容器也標成成員含動態
-        （Codex 4931936643）。這是保守的處理，偏向回報。"""
-        for name in contained_names(first, stop):
-            link_alias(container, binding_of(name))
+    def initializer_links(first, stop):
+        """初始式指向的既有繫結：單一名稱或成員路徑的根，以及建構式內以值引用的表格
+        （Codex 4931702537、4931936643）。須在宣告新繫結之前取得。"""
+        links = []
+        if (source := single_name(first, stop)) is not None:
+            links.append(binding_of(source))
+        links.extend(binding_of(name) for name in contained_names(first, stop))
+        return links
 
     def length_operand(cursor):
         """`#` 之後的名稱與其後一個 token 的位置；略過換行與左括號。"""
@@ -644,10 +660,13 @@ def dynamic_length_sites(source):
                 stop = _expression_end(words, cursor + 1)
                 taints = initializer_taints(cursor + 1, stop, len(names))
                 # 每個位置的單一名稱初始式都建立別名（Codex 4931446252）。
-                for name, (begin, end) in zip(names, initializer_parts(cursor + 1, stop)):
-                    if (source := single_name(begin, end)) is not None:
-                        link_alias(local_binding(scopes[-1], name), binding_of(source))
-                    link_contents(local_binding(scopes[-1], name), begin, end)
+                links = [initializer_links(begin, end) for begin, end in initializer_parts(cursor + 1, stop)]
+            else:
+                links = []
+            bindings = [declare(scopes[-1], name) for name in names]
+            for binding, sources in zip(bindings, links):
+                for source in sources:
+                    link_alias(binding, source)
             # 新 local 在初始式結束後才生效；初始式內的同名引用仍指外層繫結（Codex 4930400226）。
             installs.append((stop, scopes[-1], names, taints))
             index = cursor
@@ -701,9 +720,8 @@ def dynamic_length_sites(source):
             stop = _expression_end(words, equals + 1)
             for (name, member), (begin, end) in zip(targets, initializer_parts(equals + 1, stop)):
                 # 名稱目標建立別名；成員目標存入表格參照時，所屬表格與被存入的表格同群組。
-                if (source := single_name(begin, end)) is not None:
-                    link_alias(binding_of(name), binding_of(source))
-                link_contents(binding_of(name), begin, end)
+                for source in initializer_links(begin, end):
+                    link_alias(binding_of(name), source)
             for (name, member), dynamic in zip(targets, initializer_taints(equals + 1, stop, len(targets))):
                 if member:
                     # 動態值寫進成員時，所屬表格（含其別名）標成成員含動態。

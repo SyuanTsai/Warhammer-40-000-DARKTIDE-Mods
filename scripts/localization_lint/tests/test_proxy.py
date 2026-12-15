@@ -387,7 +387,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local rows = assert({"a", "b"})\nreturn #rows\n',
                       b'local rows = unpack({{"a", "b"}})\nreturn #rows\n',
                       # 巢狀函式內的 local 在其初始式結束後生效（Codex 4930585114）。
-                      b'local api = {fn = function() local rows = {"a"}; return #rows end}\n'):
+                      b'local api = {fn = function() local rows = {"a"}; return #rows end}\n',
+                      # 同一區塊重新宣告是新繫結，舊別名的寫入不影響它（Codex 4932161994）。
+                      b'local rows = {}; local alias = rows; local rows = {items = {"a"}}; '
+                      b'alias.items = require("game")\nreturn #rows.items\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -429,6 +432,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            # `#` 的運算元在下一行或括號內（Codex 4931702520）。
                            b'local rows = require("game")\nlocal n = #\nrows\n',
                            b'local rows = require("game")\nlocal n = #(rows)\n',
+                           # 成員後綴或成員目標鏈跨行（Codex 4932161961、4932161983）。
+                           b'local api = {rows = require("game")}\nlocal rows = api\n .rows\nreturn #rows\n',
+                           b'local rows = {}\nrows\n .items = require("game")\nreturn #rows.items\n',
                            # 宣告的 `=` 前換行（Codex 4930909249）。
                            b'local rows\n = require("game")\nreturn #rows\n',
                            # 表格內函式本體的賦值敘述（Codex 4930909275）。
