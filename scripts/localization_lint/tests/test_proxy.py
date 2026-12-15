@@ -432,6 +432,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'rows = rows or {items = {"a"}}\nreturn #rows.items\n',
                       # 多出來的 nil 目標不和最後一個初始式成為別名（Codex 4938112547）。
                       b'local src = {items = {"a"}}; local a, rows; a, rows = src\nrows.items = Unknown\nreturn #src.items\n',
+                      # 索引初始式只有一個值（Codex 4938311069）。
+                      b'local src = {items = Unknown}; local unused, rows = src["items"]; rows = rows or {"a"}\n'
+                      b'return {key = {en = tostring(#rows)}}\n',
+                      b'local src = {items = {Unknown}}; local unused, rows = src.items[1]; rows = rows or {"a"}\n'
+                      b'return #rows\n',
                       # runtime.lua 的 Localize 回傳一般字串（Codex 4938112560）。
                       b'local text = Localize("some_key"); return {key = {en = tostring(#text)}}\n'):
             with self.subTest(source=quiet):
@@ -460,6 +465,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                        b'local a, rows = {}, require("game")\nreturn #rows\n',
                        b'local a, rows = Unknown("x")\nreturn #rows\n',
                        b'local a; local rows = {}; a, rows = Unknown {"x"}\nreturn #rows\n',
+                       b'local a, rows = Unknown [[x]]\nreturn #rows\n',
+                       b'local a, rows = Unknown [==[x]==]\nreturn #rows\n',
+                       b'local a, rows = Unknown["f"]("x")\nreturn #rows\n',
                        b'local rows = require\nreturn #rows\n'):
             with self.subTest(source=loader):
                 self.assertEqual(dynamic_length_sites(loader), [(2, "rows")])

@@ -602,6 +602,9 @@ def dynamic_length_sites(source):
                 if depth == 0:
                     break
                 cursor -= 1
+        if last == "]" and cursor >= begin and not (cursor + 1 < end and words[cursor + 1] in ("[", "=", "==")):
+            # `a[k]` 是索引，只有一個值；`f[[...]]`／`f[=[...]=]` 才是以長字串呼叫（Codex 4938311069）。
+            return False
         # 開頭的配對符號就是整個初始式：建構式、分組括號或字串字面值，只有一個值。
         return cursor != begin
 
