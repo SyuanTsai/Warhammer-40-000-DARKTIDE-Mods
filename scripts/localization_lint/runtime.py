@@ -331,6 +331,9 @@ def strip_lua_comments(source):
 
 
 _LUA_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+# 二元與一元運算子：頂層出現時運算式只有一個值。
+_LUA_OPERATORS = frozenset({"..", "+", "-", "*", "/", "%", "^", "==", "~=", "<", ">", "<=", ">=", "#",
+                            "and", "or", "not"})
 # 沙盒內這些全域是真實的標準函式庫或函式，不是 proxy。
 # 與 runtime.lua 的沙盒環境一致：這些是真實內建，不會產生 proxy（Codex 4930585127）。
 # arg、utf8 不在沙盒環境內，會由環境的 metatable 給出 proxy，因此不算安全（Codex 4930909262）。
@@ -585,6 +588,12 @@ def dynamic_length_sites(source):
             begin += 1
         if end <= begin:
             return False
+        depth = 0
+        for word in words[begin:end]:
+            depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(word, 0)
+            if depth == 0 and word in _LUA_OPERATORS:
+                # 頂層有運算子的運算式只有一個值（Codex 4938464891）。
+                return False
         last = words[end - 1]
         if last == "...":
             return True
@@ -608,11 +617,29 @@ def dynamic_length_sites(source):
         # 開頭的配對符號就是整個初始式：建構式、分組括號或字串字面值，只有一個值。
         return cursor != begin
 
+    def result_operands(begin, end):
+        """運算式可能的結果片段：依頂層 or 分開，每段取最後一個 and 運算元；沒有 and／or 時是整段。"""
+        operands, depth, start = [], 0, begin
+        for i in range(begin, end):
+            word = words[i]
+            if word in ("(", "[", "{"):
+                depth += 1
+            elif word in (")", "]", "}"):
+                depth -= 1
+            elif depth == 0 and word == "and":
+                start = i + 1
+            elif depth == 0 and word == "or":
+                operands.append((start, i))
+                start = i + 1
+        operands.append((start, end))
+        return [(b, e) for b, e in operands if b < e] or [(begin, end)]
+
     def initializer_taints(first, stop, count):
         """多重賦值依位置對應各自的初始式；多出來的名稱在最後一個初始式會展開時沿用它（多回傳值），
         否則是 nil（Codex 4938112547）。"""
         parts = initializer_parts(first, stop)
-        taints = [tainted(begin, end) for begin, end in parts]
+        # `a and b or c` 的值是每個 or 分支裡最後一個 and 運算元，條件本身不是值（Codex 4938464904）。
+        taints = [max(tainted(b, e) for b, e in result_operands(begin, end)) for begin, end in parts]
         excess = taints[-1] if expands(*parts[-1]) else _STATIC
         return [taints[position] if position < len(taints) else excess for position in range(count)]
 

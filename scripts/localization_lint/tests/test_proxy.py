@@ -437,6 +437,12 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'return {key = {en = tostring(#rows)}}\n',
                       b'local src = {items = {Unknown}}; local unused, rows = src.items[1]; rows = rows or {"a"}\n'
                       b'return #rows\n',
+                      # 頂層有運算子的初始式只有一個值（Codex 4938464891）。
+                      b'local unused, rows = Unknown .. "x"; rows = rows or {"a"}; return {key={en=tostring(#rows)}}\n',
+                      b'local unused, rows = 1 + Unknown("n"); rows = rows or {"a"}\nreturn #rows\n',
+                      # 初始式的值依 and/or 可能的結果判定，條件不是值（Codex 4938464904）。
+                      b'local rows = Unknown and {"a"} or {"b"}; return {key={en=tostring(#rows)}}\n',
+                      b'local rows; rows = require("game") and {"a"} or {"b"}\nreturn #rows\n',
                       # runtime.lua 的 Localize 回傳一般字串（Codex 4938112560）。
                       b'local text = Localize("some_key"); return {key = {en = tostring(#text)}}\n'):
             with self.subTest(source=quiet):
@@ -466,6 +472,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                        b'local a, rows = Unknown("x")\nreturn #rows\n',
                        b'local a; local rows = {}; a, rows = Unknown {"x"}\nreturn #rows\n',
                        b'local a, rows = Unknown [[x]]\nreturn #rows\n',
+                       # and/or 的結果運算元仍可能是動態值（Codex 4938464904）。
+                       b'local rows = {"a"} and Unknown or {"b"}\nreturn #rows\n',
+                       b'local rows = {"a"} and {"b"} or require("game")\nreturn #rows\n',
+                       b'local a, rows = {}, (f or g)(1)\nreturn #rows\n',
                        b'local a, rows = Unknown [==[x]==]\nreturn #rows\n',
                        b'local a, rows = Unknown["f"]("x")\nreturn #rows\n',
                        b'local rows = require\nreturn #rows\n'):
