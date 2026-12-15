@@ -16,9 +16,10 @@ from .gate import validate_private
 from .localization import Localization, LocalizationError
 from .loc_layout import preserve_layout
 from .merge import private_changes
-from .pr import UNRESOLVED_THREADS, commit_tree, push, remote_head, should_merge, stage_raw
+from .pr import (UNRESOLVED_THREADS, commit_tree, preserve_removed_review, push, remote_head, removed_merge_guard,
+                 should_merge, stage_raw, write_pr_preserving_removed_review)
 from .process import NeedsHuman, latest
-from .records import mark_private_readme, update_hash
+from .records import mark_private_readme, mentions_removed_route, readme_blob, update_hash, validate_staged_readme
 from .report import api_usage, blocked_units, cell, plain, unquoted_note, workset_actions
 from .tree import MODS, TreeError, is_localization, locate_mod, read_repo_tree, read_tree
 
@@ -29,6 +30,7 @@ PR_MARKER = re.compile(
 )
 AUTOMATION_BRANCHES = ("auto/mod-update/", "auto/private-fix/")
 AUTOMATION_MARKERS = ("<!-- mod-update-orchestrate:pr ", f"<!-- {MARKER} ")
+MARKER_MERGE_SKIP = "略過自動合併，需人工核對"
 
 
 def automation_pr(pull):
@@ -121,13 +123,13 @@ def block_private(github, number, message):
 
 
 def publish_private(git, github, nexus_id, before, after, title, body, mode, blocked, mod_path, hash_path,
-                    *, branch, previous, mark, localization, changed_paths):
+                    *, branch, previous, mark, localization, changed_paths, emit=print, expected_readme=None):
     expected = remote_head(git, branch)
     if previous is not None and (previous.get("head") or {}).get("sha") != expected:
         raise ValueError("私人修正 PR 分支已變更，請重新執行")
     localization_path = f"{mod_path}/{localization}" if localization else None
     if metadata_paths := [path for path in changed_paths if path != localization_path]:
-        git("--literal-pathspecs", "add", "--", *metadata_paths)
+        git("-c", "core.autocrlf=false", "--literal-pathspecs", "add", "--", *metadata_paths)
     if localization_path:
         stage_raw(git, [localization_path], preserve_mode=True)
     diff = git("diff", "--cached", "--name-only", "--no-renames", "-z", after, "--")
@@ -135,10 +137,14 @@ def publish_private(git, github, nexus_id, before, after, title, body, mode, blo
         return None
     validate_private(diff.rstrip("\0").split("\0"),
                      mod_path, hash_path, mark=mark, localization=localization)
+    if expected_readme is not None:
+        validate_staged_readme(git, expected_readme)
     head = commit_tree(git, after, f"chore(mod): record Nexus MOD {nexus_id} private fix or translation")
     body += f"\n\n<!-- {MARKER} nexus_id={nexus_id} before={before} after={after} verified_head={head} -->"
+    body = preserve_removed_review(github, previous, body)
     push(git, branch, expected, head)
-    pull = github.write_pr(previous, branch, title, body, bool(blocked))
+    body = preserve_removed_review(github, previous, body, recheck=True)
+    pull, body = write_pr_preserving_removed_review(github, previous, branch, title, body, bool(blocked))
     if (pull.get("head") or {}).get("sha") != head:
         raise GitHubError("私人修正 PR head 與驗證過的 Git SHA 不符")
     number = pull["number"]
@@ -151,9 +157,21 @@ def publish_private(git, github, nexus_id, before, after, title, body, mode, blo
     elif had_blocked:
         github.label(number, "blocked", False)
         github.resolve(number, {"private-localization"})
-    if should_merge(mode, "update", blocked, draft) and remote_head(git, branch) == head:
+    if not mentions_removed_route(body) and should_merge(mode, "update", blocked, draft) and remote_head(git, branch) == head:
         if github.discussions_resolved(pull):
-            github.merge_pr(number, head)
+            reason, mark_for_review = removed_merge_guard(github, nexus_id, number)
+            if reason:
+                emit(f"PR #{number} 略過自動合併，{reason}。")
+                if mark_for_review:
+                    try:
+                        github.label(number, "needs-human", True)
+                    except GitHubError as error:
+                        emit(f"PR #{number} 無法設定 needs-human 標籤（{error}）。")
+            elif mark:
+                # A PR that records private_fix_commit always needs a human to confirm the provenance.
+                emit(f"PR #{number} 寫入私人修正標記，{MARKER_MERGE_SKIP}。")
+            else:
+                github.merge_pr(number, head)
         else:
             github.note(number, "auto-merge", UNRESOLVED_THREADS)
     return number
@@ -167,6 +185,7 @@ def check_mod(root, git, github, drive, processed, before, after, skill, workspa
     hash_file = root / hash_path
     fields = _read_hash(hash_file) if hash_file.is_file() else {}
     reason = "沿用 after 的 .hash（版本與 SHA-256 未變更）"
+    upstream_update = False
     if hash_path in changed:
         try:
             old = parse_hash(git("show", f"{before}:{hash_path}"))
@@ -174,12 +193,18 @@ def check_mod(root, git, github, drive, processed, before, after, skill, workspa
             old = {}
         if any(fields.get(key) != old.get(key) for key in ("version", "sha256")):
             reason = "此推送變更了版本或 SHA-256，使用 after 的 .hash"
+            upstream_update = True
     tree = read_tree(root / mod_path, include_localization=True)
     difference, evidence = compare_archive(drive, processed, nexus_id, fields, mod.directory,
                                            {path: data for path, data in tree.items() if not is_localization(path)},
                                            workspace)
     mark = bool(difference)
     status = "無法判定" if difference is None else "偵測到私人修正" if mark else "不是私人修正"
+    recorded = sorted({path.strip() for path in fields.get("private_fix_paths", "").split(",") if path.strip()})
+    # An upstream update that carries only already-recorded private fixes keeps the original provenance.
+    if mark and upstream_update and fields.get("private_fix") == "true" and recorded and set(difference) <= set(recorded):
+        mark = False
+        status = f"沿用既有私人修正（private_fix_commit='{fields.get('private_fix_commit', '')}'）"
     emit(f"- {cell(mod.directory)}（Nexus {nexus_id}）：{status}。{reason}。{evidence}。")
     branch = f"auto/private-fix/{nexus_id}"
     pulls = github.pulls(branch)
@@ -249,14 +274,17 @@ def check_mod(root, git, github, drive, processed, before, after, skill, workspa
     if any((root / path).is_symlink() for path in paths) or (root / ".hash").is_symlink():
         raise ValueError("私人修正候選路徑含符號連結")
     try:
+        expected_readme = None
         if mark:
-            mark_private_readme(root / "README.md", nexus_id)
-            update_hash(hash_file, {"private_fix": "true", "private_fix_commit": after}, None)
+            expected_readme = mark_private_readme(root / "README.md", nexus_id, raw=readme_blob(git, after))
+            update_hash(hash_file, {"private_fix": "true", "private_fix_commit": after,
+                                    "private_fix_paths": ",".join(sorted({*recorded, *difference}))}, None)
         if loc_name:
             (root / mod_path / loc_name).write_bytes(translated)
         number = publish_private(git, github, nexus_id, before, after, title, body, mode, blocked,
                                  mod_path, hash_path, branch=branch, previous=previous,
-                                 mark=mark, localization=loc_name, changed_paths=paths)
+                                 mark=mark, localization=loc_name, changed_paths=paths, emit=emit,
+                                 expected_readme=expected_readme)
         if number:
             emit(f"私人修正流程 PR #{number} 已發布。")
     finally:

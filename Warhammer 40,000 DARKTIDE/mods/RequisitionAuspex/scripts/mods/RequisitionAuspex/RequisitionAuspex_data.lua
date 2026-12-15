@@ -84,6 +84,8 @@ return {
                 setting_id = "group_curio_wishlist",
                 type = "group",
                 sub_widgets = {
+                    { setting_id = "upgrade_awareness", type = "checkbox", default_value = false },
+                    { setting_id = "multiple_offer_choices", type = "checkbox", default_value = false },
                     {
                         setting_id = "minimum_toughness",
                         type = "dropdown",

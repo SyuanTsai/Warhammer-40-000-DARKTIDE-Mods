@@ -1,4 +1,18 @@
 return {
+    upgrade_awareness = { en = "Upgrade Awareness", ["zh-tw"] = "提示可升級的飾品", },
+    upgrade_awareness_description = { en = "Find better rolls even after a desired quantity is reached. Compares with the weakest of your best target-sized set. Does not buy automatically. Off by default.", ["zh-tw"] = "即使已達到目標數量，仍會尋找數值更好的飾品。比對時會以目前最佳的目標數量組合中，數值最低的一件為準。不會自動購買。預設關閉。", },
+    multiple_offer_choices = { en = "Show All Matching Offers", ["zh-tw"] = "顯示所有符合條件的商品", },
+    multiple_offer_choices_description = { en = "Show every eligible offer as a separate choice in View Matches, even if only one more Curio is needed. Each purchase is rechecked against current stock. Off by default.", ["zh-tw"] = "在「查看符合條件的商品」中逐一列出所有符合條件的商品，即使只差一件飾品也會列出。每次購買前都會重新確認庫存。預設關閉。", },
+    ca_compact_open = { en = "VIEW MATCHES", ["zh-tw"] = "查看符合條件的商品", },
+    ca_compact_close = { en = "CLOSE AUSPEX", ["zh-tw"] = "關閉飾品助手", },
+    ca_compact_prev = { en = "PREV", ["zh-tw"] = "上一個", },
+    ca_compact_next = { en = "NEXT", ["zh-tw"] = "下一個", },
+    ca_compact_empty = { en = "No offers match your Curio targets.", ["zh-tw"] = "沒有符合飾品目標的商品。", },
+    ca_inbox_scanning = { en = "Checking the stores…", ["zh-tw"] = "正在查看商店…", },
+    ca_inbox_close = { en = "CLOSE MATCHES", ["zh-tw"] = "關閉商品清單", },
+    ca_inbox_armoury = { en = "ARMOURY", ["zh-tw"] = "軍械交易所", },
+    ca_rail_title = { en = "CURIOS AUSPEX", ["zh-tw"] = "飾品助手", },
+    ca_inbox_melk = { en = "SIRE MELK'S", ["zh-tw"] = "梅爾克爵士", },
     mod_description = {
         en = "Tracks Curio stock and scans the Armoury Exchange and Sire Melk for every operative.",
         ["zh-tw"] = "追蹤每名角色持有的珍品，並掃描軍械交易所與梅爾克領主的限時商店。",
@@ -113,8 +127,8 @@ return {
         ["zh-tw"] = "按住以操作小工具",
     },
     hub_widget_interact_key_description = {
-        en = "While in the Mourningstar, hold this key to release the mouse cursor so Curios Auspex BUY / CONFIRM buttons can be clicked. Release the key to return immediately to normal camera control. Bind Left Ctrl here for the intended test if you want that behavior.",
-        ["zh-tw"] = "在哀星號時按住此鍵可釋放滑鼠游標，以便點擊Mod的 BUY／CONFIRM 按鈕。放開按鍵即立刻恢復一般的視角操控。若要進行原本設計的測試，請在此綁定左 Ctrl 鍵。",
+        en = "While in the Mourningstar, hold this key to expand available matches, filter upgrades or wishlist offers, and click BUY / CONFIRM. Release to collapse and restore normal camera control. Assign a key such as Left Ctrl.",
+        ["zh-tw"] = "在哀星號上按住此鍵可展開符合條件的商品清單，篩選可升級的飾品或願望清單商品，並點選「購買」或「確認」。放開此鍵即可收合清單並恢復一般視角操控。可綁定左 Ctrl 等按鍵。",
     },
 
     group_curio_wishlist = {

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.7.4
+
+- Added a Default Tab option in Local Game Options (defaults to Last Opened)
+- Fixed missions registered after SoloPlay loads falling back to the Shooting Range
+
+## 2.7.3
+
+- Fixed a crash when loading into a mission with Mission Brief enabled
+
+## 2.7.2
+
+- Improved mission seed performance
+
 ## 2.7.1
 
 - Added min and max Boss Blight Marks options to Havoc modifiers

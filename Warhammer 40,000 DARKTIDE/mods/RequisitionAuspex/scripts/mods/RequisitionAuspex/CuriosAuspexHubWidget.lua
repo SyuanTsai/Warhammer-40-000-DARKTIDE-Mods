@@ -6,25 +6,21 @@ local UIFontSettings = require("scripts/managers/ui/ui_font_settings")
 local UISoundEvents = require("scripts/settings/ui/ui_sound_events")
 
 local PANEL_WIDTH = 360
-local PANEL_HEIGHT = 96
-local MAX_EXTRA_ROWS = 30
-local EXTRA_HEADER_Y = 96
-local EXTRA_HEADER_HEIGHT = 18
-local EXTRA_ROW_START_Y = 114
-local EXTRA_ROW_HEIGHT = 24
-
-local COLOR_BG = { 215, 8, 14, 11 }
+local PANEL_HEIGHT = 96 -- preserve Custom HUD's root size
+local PAGE_SIZE = 4
+local ROW_START = 148
+local ROW_HEIGHT = 36
+local EXPANDED_HEIGHT = ROW_START + PAGE_SIZE * ROW_HEIGHT + 4
+local COLOR_BG = { 235, 8, 14, 11 }
 local COLOR_FRAME = { 190, 118, 126, 103 }
 local COLOR_GOLD = { 255, 214, 180, 74 }
 local COLOR_TEXT = { 255, 216, 224, 205 }
 local COLOR_MUTED = { 255, 150, 160, 145 }
-local COLOR_MATCH = { 255, 237, 197, 74 }
+local COLOR_UPGRADE = { 255, 153, 220, 171 }
 local COLOR_ERROR = { 255, 232, 93, 82 }
-local COLOR_SCAN = { 255, 190, 201, 182 }
-local COLOR_BUY_BG = { 245, 34, 55, 32 }
-local COLOR_BUY_FRAME = { 255, 216, 196, 90 }
-local COLOR_CONFIRM_BG = { 250, 86, 60, 22 }
-local COLOR_CONFIRM_FRAME = { 255, 255, 204, 96 }
+local COLOR_BUTTON = { 245, 34, 55, 32 }
+local COLOR_BUTTON_ACTIVE = { 250, 86, 60, 22 }
+local COLOR_BUTTON_DISABLED = { 180, 28, 35, 29 }
 
 local function clamp(value, min_value, max_value)
     if value < min_value then
@@ -79,33 +75,6 @@ local function text_style(x, y, width, height, font_size, color, horizontal)
     }
 end
 
-local function buy_visual_change(content, style)
-    local style_id = style and style.ca_role
-    local text = tostring(content and content[style.ca_text_id] or "")
-    local hotspot = content and content[style.ca_hotspot_id]
-    local hovered = hotspot and (hotspot.ca_manual_hover or hotspot.is_hover or hotspot.is_focused)
-    local confirming = text == "CONFIRM"
-
-    if style_id == "background" then
-        local source = confirming and COLOR_CONFIRM_BG or COLOR_BUY_BG
-        style.color[1] = hovered and 255 or source[1]
-        style.color[2] = source[2] + (hovered and 18 or 0)
-        style.color[3] = source[3] + (hovered and 18 or 0)
-        style.color[4] = source[4] + (hovered and 18 or 0)
-    elseif style_id == "frame" then
-        local source = confirming and COLOR_CONFIRM_FRAME or COLOR_BUY_FRAME
-        style.color[1] = 255
-        style.color[2] = math.min(source[2] + (hovered and 22 or 0), 255)
-        style.color[3] = math.min(source[3] + (hovered and 22 or 0), 255)
-        style.color[4] = math.min(source[4] + (hovered and 22 or 0), 255)
-    elseif style_id == "text" then
-        style.text_color[1] = 255
-        style.text_color[2] = 255
-        style.text_color[3] = confirming and 236 or 255
-        style.text_color[4] = confirming and 176 or 255
-    end
-end
-
 local scenegraph_definition = {
     screen = UIWorkspaceSettings.screen,
     panel = {
@@ -117,334 +86,66 @@ local scenegraph_definition = {
     },
 }
 
-local panel_passes = {
-        {
-            pass_type = "texture",
-            style_id = "background",
-            value = "content/ui/materials/backgrounds/default_square",
-            style = {
-                horizontal_alignment = "left",
-                vertical_alignment = "top",
-                size = { PANEL_WIDTH, PANEL_HEIGHT },
-                offset = { 0, 0, 0 },
-                color = COLOR_BG,
-            },
-        },
-        {
-            pass_type = "texture",
-            style_id = "frame_top",
-            value = "content/ui/materials/backgrounds/default_square",
-            style = { horizontal_alignment = "left", vertical_alignment = "top", size = { PANEL_WIDTH, 1 }, offset = { 0, 0, 2 }, color = COLOR_FRAME },
-        },
-        {
-            pass_type = "texture",
-            style_id = "frame_bottom",
-            value = "content/ui/materials/backgrounds/default_square",
-            style = { horizontal_alignment = "left", vertical_alignment = "top", size = { PANEL_WIDTH, 1 }, offset = { 0, PANEL_HEIGHT - 1, 2 }, color = COLOR_FRAME },
-        },
-        {
-            pass_type = "texture",
-            style_id = "frame_left",
-            value = "content/ui/materials/backgrounds/default_square",
-            style = { horizontal_alignment = "left", vertical_alignment = "top", size = { 1, PANEL_HEIGHT }, offset = { 0, 0, 2 }, color = COLOR_FRAME },
-        },
-        {
-            pass_type = "texture",
-            style_id = "frame_right",
-            value = "content/ui/materials/backgrounds/default_square",
-            style = { horizontal_alignment = "left", vertical_alignment = "top", size = { 1, PANEL_HEIGHT }, offset = { PANEL_WIDTH - 1, 0, 2 }, color = COLOR_FRAME },
-        },
-        {
-            pass_type = "texture",
-            style_id = "accent",
-            value = "content/ui/materials/backgrounds/default_square",
-            style = { horizontal_alignment = "left", vertical_alignment = "top", size = { 3, PANEL_HEIGHT - 2 }, offset = { 1, 1, 3 }, color = COLOR_GOLD },
-        },
-        {
-            pass_type = "texture",
-            style_id = "divider",
-            value = "content/ui/materials/backgrounds/default_square",
-            style = { horizontal_alignment = "left", vertical_alignment = "top", size = { PANEL_WIDTH - 24, 1 }, offset = { 12, 34, 3 }, color = { 105, 118, 126, 103 } },
-        },
-        {
-            pass_type = "text",
-            value_id = "title",
-            value = "CURIOS AUSPEX",
-            style_id = "title",
-            style = {
-                font_type = header_font.font_type,
-                font_size = 15,
-                text_color = COLOR_TEXT,
-                default_text_color = COLOR_TEXT,
-                text_horizontal_alignment = "left",
-                text_vertical_alignment = "center",
-                horizontal_alignment = "left",
-                vertical_alignment = "top",
-                size = { PANEL_WIDTH - 24, 26 },
-                offset = { 12, 5, 4 },
-            },
-        },
-        {
-            pass_type = "text",
-            style_id = "armoury_label",
-            value = "ARMOURY",
-            visibility_function = function(content) return content.refresh_active ~= true end,
-            style = text_style(12, 39, 76, 22, 11, COLOR_GOLD, "left"),
-        },
-        {
-            pass_type = "text",
-            value_id = "armoury_detail",
-            value = "Scanning...",
-            style_id = "armoury_detail",
-            visibility_function = function(content) return content.refresh_active ~= true end,
-            style = text_style(92, 39, 155, 22, 11, COLOR_MUTED, "left"),
-        },
-        {
-            pass_type = "text",
-            value_id = "armoury_timer",
-            value = "--",
-            style_id = "armoury_timer",
-            visibility_function = function(content) return content.refresh_active ~= true and content.armoury_buy_visible ~= true end,
-            style = text_style(246, 39, 102, 22, 11, COLOR_TEXT, "right"),
-        },
-        {
-            pass_type = "text",
-            value_id = "armoury_timer",
-            value = "--",
-            style_id = "armoury_timer_buy",
-            visibility_function = function(content) return content.refresh_active ~= true and content.armoury_buy_visible == true end,
-            -- Keep the countdown visible beside BUY / CONFIRM instead of replacing it.
-            -- Right edge = 276, leaving a 6 px gutter before the button at x=282.
-            style = text_style(196, 39, 80, 22, 10, COLOR_TEXT, "right"),
-        },
-        {
-            pass_type = "text",
-            style_id = "melk_label",
-            value = "SIRE MELK'S",
-            visibility_function = function(content) return content.refresh_active ~= true end,
-            style = text_style(12, 65, 82, 22, 11, COLOR_GOLD, "left"),
-        },
-        {
-            pass_type = "text",
-            value_id = "melk_detail",
-            value = "Scanning...",
-            style_id = "melk_detail",
-            visibility_function = function(content) return content.refresh_active ~= true end,
-            style = text_style(98, 65, 149, 22, 11, COLOR_MUTED, "left"),
-        },
-        {
-            pass_type = "text",
-            value_id = "melk_timer",
-            value = "--",
-            style_id = "melk_timer",
-            visibility_function = function(content) return content.refresh_active ~= true and content.melk_buy_visible ~= true end,
-            style = text_style(246, 65, 102, 22, 11, COLOR_TEXT, "right"),
-        },
-        {
-            pass_type = "text",
-            value_id = "melk_timer",
-            value = "--",
-            style_id = "melk_timer_buy",
-            visibility_function = function(content) return content.refresh_active ~= true and content.melk_buy_visible == true end,
-            -- Match the Armoury row: countdown stays readable immediately left of BUY.
-            style = text_style(196, 65, 80, 22, 10, COLOR_TEXT, "right"),
-        },
-        {
-            pass_type = "text",
-            value_id = "refresh_line1",
-            value = "",
-            style_id = "refresh_line1",
-            visibility_function = function(content) return content.refresh_active == true and content.refresh_line1 ~= "" end,
-            style = text_style(12, 39, 260, 22, 10, COLOR_MATCH, "left"),
-        },
-        {
-            pass_type = "text",
-            value_id = "refresh_line2",
-            value = "",
-            style_id = "refresh_line2",
-            visibility_function = function(content) return content.refresh_active == true and content.refresh_line2 ~= "" end,
-            style = text_style(12, 65, 260, 22, 10, COLOR_MATCH, "left"),
-        },
-        {
-            pass_type = "hotspot",
-            content_id = "refresh_buy1_hotspot",
-            style_id = "refresh_buy1_hotspot",
-            content = { use_is_focused = false },
-            visibility_function = function(content) return (content.refresh_active == true and content.refresh_buy1_visible == true) or (content.refresh_active ~= true and content.armoury_buy_visible == true) end,
-            style = {
-                horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, 39, 8 },
-                anim_focus_speed = 8, anim_hover_speed = 8, anim_input_speed = 8, anim_select_speed = 8,
-                on_hover_sound = UISoundEvents.default_mouse_hover, on_pressed_sound = UISoundEvents.default_click,
-            },
-        },
-        {
-            pass_type = "texture", style_id = "refresh_buy1_bg", value = "content/ui/materials/backgrounds/default_square",
-            visibility_function = function(content) return (content.refresh_active == true and content.refresh_buy1_visible == true) or (content.refresh_active ~= true and content.armoury_buy_visible == true) end,
-            change_function = buy_visual_change,
-            style = { horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, 39, 5 }, color = { 245, 34, 55, 32 }, ca_role = "background", ca_text_id = "refresh_buy1_text", ca_hotspot_id = "refresh_buy1_hotspot" },
-        },
-        {
-            pass_type = "texture", style_id = "refresh_buy1_frame", value = "content/ui/materials/frames/frame_tile_2px",
-            visibility_function = function(content) return (content.refresh_active == true and content.refresh_buy1_visible == true) or (content.refresh_active ~= true and content.armoury_buy_visible == true) end,
-            change_function = buy_visual_change,
-            style = { horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, 39, 6 }, color = { 255, 216, 196, 90 }, ca_role = "frame", ca_text_id = "refresh_buy1_text", ca_hotspot_id = "refresh_buy1_hotspot" },
-        },
-        {
-            pass_type = "text", value_id = "refresh_buy1_text", value = "BUY", style_id = "refresh_buy1_text",
-            visibility_function = function(content) return (content.refresh_active == true and content.refresh_buy1_visible == true) or (content.refresh_active ~= true and content.armoury_buy_visible == true) end,
-            change_function = buy_visual_change,
-            style = { font_type = body_font.font_type, font_size = 9, text_color = { 255, 255, 255, 255 }, default_text_color = { 255, 255, 255, 255 }, text_horizontal_alignment = "center", text_vertical_alignment = "center", horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, 39, 7 }, ca_role = "text", ca_text_id = "refresh_buy1_text", ca_hotspot_id = "refresh_buy1_hotspot" },
-        },
-        {
-            pass_type = "hotspot",
-            content_id = "refresh_buy2_hotspot",
-            style_id = "refresh_buy2_hotspot",
-            content = { use_is_focused = false },
-            visibility_function = function(content) return (content.refresh_active == true and content.refresh_buy2_visible == true) or (content.refresh_active ~= true and content.melk_buy_visible == true) end,
-            style = {
-                horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, 65, 8 },
-                anim_focus_speed = 8, anim_hover_speed = 8, anim_input_speed = 8, anim_select_speed = 8,
-                on_hover_sound = UISoundEvents.default_mouse_hover, on_pressed_sound = UISoundEvents.default_click,
-            },
-        },
-        {
-            pass_type = "texture", style_id = "refresh_buy2_bg", value = "content/ui/materials/backgrounds/default_square",
-            visibility_function = function(content) return (content.refresh_active == true and content.refresh_buy2_visible == true) or (content.refresh_active ~= true and content.melk_buy_visible == true) end,
-            change_function = buy_visual_change,
-            style = { horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, 65, 5 }, color = { 245, 34, 55, 32 }, ca_role = "background", ca_text_id = "refresh_buy2_text", ca_hotspot_id = "refresh_buy2_hotspot" },
-        },
-        {
-            pass_type = "texture", style_id = "refresh_buy2_frame", value = "content/ui/materials/frames/frame_tile_2px",
-            visibility_function = function(content) return (content.refresh_active == true and content.refresh_buy2_visible == true) or (content.refresh_active ~= true and content.melk_buy_visible == true) end,
-            change_function = buy_visual_change,
-            style = { horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, 65, 6 }, color = { 255, 216, 196, 90 }, ca_role = "frame", ca_text_id = "refresh_buy2_text", ca_hotspot_id = "refresh_buy2_hotspot" },
-        },
-        {
-            pass_type = "text", value_id = "refresh_buy2_text", value = "BUY", style_id = "refresh_buy2_text",
-            visibility_function = function(content) return (content.refresh_active == true and content.refresh_buy2_visible == true) or (content.refresh_active ~= true and content.melk_buy_visible == true) end,
-            change_function = buy_visual_change,
-            style = { font_type = body_font.font_type, font_size = 9, text_color = { 255, 255, 255, 255 }, default_text_color = { 255, 255, 255, 255 }, text_horizontal_alignment = "center", text_vertical_alignment = "center", horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, 65, 7 }, ca_role = "text", ca_text_id = "refresh_buy2_text", ca_hotspot_id = "refresh_buy2_hotspot" },
-        },
-}
-
--- Reserve a generous number of lightweight row passes, but only reveal the rows
--- that actually exist. This lets the Mourningstar panel show every operative/store
--- with an actionable Curio at once instead of paging two results at a time.
-panel_passes[#panel_passes + 1] = {
-    pass_type = "text",
-    value_id = "extra_header",
-    value = "AVAILABLE TO BUY",
-    style_id = "extra_header",
-    visibility_function = function(content) return (tonumber(content.extra_row_count) or 0) > 0 end,
-    style = text_style(12, EXTRA_HEADER_Y, PANEL_WIDTH - 24, EXTRA_HEADER_HEIGHT, 9, COLOR_GOLD, "left"),
-}
-
-for i = 1, MAX_EXTRA_ROWS do
-    local row_y = EXTRA_ROW_START_Y + (i - 1) * EXTRA_ROW_HEIGHT
-    local prefix = "extra_row" .. i
-    local line_id = prefix .. "_line"
-    local hotspot_id = prefix .. "_hotspot"
-    local text_id = prefix .. "_buy_text"
-
-    panel_passes[#panel_passes + 1] = {
-        pass_type = "text",
-        value_id = line_id,
-        value = "",
-        style_id = line_id,
-        visibility_function = function(content) return content[prefix .. "_visible"] == true end,
-        style = text_style(12, row_y, 260, 22, 9, COLOR_MATCH, "left"),
-    }
-    panel_passes[#panel_passes + 1] = {
-        pass_type = "hotspot",
-        content_id = hotspot_id,
-        style_id = hotspot_id,
-        content = { use_is_focused = false },
-        visibility_function = function(content) return content[prefix .. "_buy_visible"] == true end,
-        style = {
-            horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, row_y, 8 },
-            anim_focus_speed = 8, anim_hover_speed = 8, anim_input_speed = 8, anim_select_speed = 8,
-            on_hover_sound = UISoundEvents.default_mouse_hover, on_pressed_sound = UISoundEvents.default_click,
-        },
-    }
-    panel_passes[#panel_passes + 1] = {
-        pass_type = "texture", style_id = prefix .. "_bg", value = "content/ui/materials/backgrounds/default_square",
-        visibility_function = function(content) return content[prefix .. "_buy_visible"] == true end,
-        change_function = buy_visual_change,
-        style = { horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, row_y, 5 }, color = { 245, 34, 55, 32 }, ca_role = "background", ca_text_id = text_id, ca_hotspot_id = hotspot_id },
-    }
-    panel_passes[#panel_passes + 1] = {
-        pass_type = "texture", style_id = prefix .. "_frame", value = "content/ui/materials/frames/frame_tile_2px",
-        visibility_function = function(content) return content[prefix .. "_buy_visible"] == true end,
-        change_function = buy_visual_change,
-        style = { horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, row_y, 6 }, color = { 255, 216, 196, 90 }, ca_role = "frame", ca_text_id = text_id, ca_hotspot_id = hotspot_id },
-    }
-    panel_passes[#panel_passes + 1] = {
-        pass_type = "text", value_id = text_id, value = "BUY", style_id = text_id,
-        visibility_function = function(content) return content[prefix .. "_buy_visible"] == true end,
-        change_function = buy_visual_change,
-        style = { font_type = body_font.font_type, font_size = 9, text_color = { 255, 255, 255, 255 }, default_text_color = { 255, 255, 255, 255 }, text_horizontal_alignment = "center", text_vertical_alignment = "center", horizontal_alignment = "left", vertical_alignment = "top", size = { 66, 22 }, offset = { 282, row_y, 7 }, ca_role = "text", ca_text_id = text_id, ca_hotspot_id = hotspot_id },
-    }
+local panel_passes, BASE_LAYOUT = {}, {}
+local function add_texture(id, material, x, y, w, h, color, z, visible)
+    local style = { horizontal_alignment = "left", vertical_alignment = "top", size = { w, h }, offset = { x, y, z }, color = color }
+    panel_passes[#panel_passes + 1] = { pass_type = "texture", style_id = id, value = material, style = style, visibility_function = visible }
+    BASE_LAYOUT[id] = { size = { w, h }, offset = { x, y, z } }
 end
+local function add_text(id, x, y, w, h, font, color, alignment, visible)
+    panel_passes[#panel_passes + 1] = { pass_type = "text", value_id = id, value = "", style_id = id,
+        style = text_style(x, y, w, h, font, color, alignment), visibility_function = visible }
+    BASE_LAYOUT[id] = { size = { w, h }, offset = { x, y, 4 }, font_size = font }
+end
+local square = "content/ui/materials/backgrounds/default_square"
+local frame = "content/ui/materials/frames/frame_tile_2px"
+local function expanded(c) return c.expanded == true end
+add_texture("background", square, 0, 0, 360, 96, COLOR_BG, 0)
+add_texture("frame", frame, 0, 0, 360, 96, COLOR_FRAME, 2)
+add_texture("divider", square, 12, 29, 336, 1, COLOR_FRAME, 3)
+add_text("title", 12, 4, 336, 24, 14, COLOR_GOLD)
+add_text("armoury", 12, 32, 162, 19, 11, COLOR_TEXT)
+add_text("melk", 186, 32, 162, 19, 11, COLOR_TEXT)
+add_text("summary", 12, 51, 336, 19, 12, COLOR_UPGRADE)
+add_text("status", 12, 71, 336, 19, 10, COLOR_MUTED)
 
-local widget_definitions = {
-    panel = UIWidget.create_definition(panel_passes, "panel"),
-}
-
+local function add_button(id, x, y, w, h, visible)
+    add_texture(id .. "_bg", square, x, y, w, h, COLOR_BUTTON, 3, visible)
+    add_texture(id .. "_frame", frame, x, y, w, h, COLOR_FRAME, 4, visible)
+    add_text(id, x, y, w, h, 10, COLOR_TEXT, "center", visible)
+    -- Text above frame; hit-test the same scaled background rectangle.
+    local pass = panel_passes[#panel_passes]
+    pass.style.offset[3] = 5
+    BASE_LAYOUT[id].offset[3] = 5
+end
+add_button("all", 12, 99, 104, 23, expanded)
+add_button("upgrades", 128, 99, 104, 23, expanded)
+add_button("wishlist", 244, 99, 104, 23, expanded)
+add_button("prev", 12, 125, 62, 20, expanded)
+add_button("next", 286, 125, 62, 20, expanded)
+add_text("page", 80, 125, 200, 20, 10, COLOR_MUTED, "center", expanded)
+for i = 1, PAGE_SIZE do
+    local prefix = "row" .. i
+    local y = ROW_START + (i - 1) * ROW_HEIGHT
+    local function visible(c) return c.expanded and c[prefix .. "_visible"] == true end
+    add_texture(prefix .. "_divider", square, 12, y, 336, 1, COLOR_FRAME, 3, visible)
+    add_text(prefix .. "_title", 12, y + 1, 250, 15, 10, COLOR_TEXT, "left", visible)
+    add_text(prefix .. "_detail", 12, y + 16, 250, 17, 10, COLOR_MUTED, "left", visible)
+    add_button(prefix .. "_buy", 268, y + 5, 80, 26, visible)
+end
 local Definitions = {
     scenegraph_definition = scenegraph_definition,
-    widget_definitions = widget_definitions,
+    widget_definitions = { panel = UIWidget.create_definition(panel_passes, "panel") },
 }
-
 local CuriosAuspexHubWidget = class("CuriosAuspexHubWidget", "HudElementBase")
-
 function CuriosAuspexHubWidget:init(parent, draw_layer, start_scale)
     CuriosAuspexHubWidget.super.init(self, parent, draw_layer, start_scale, Definitions)
     self._ca_visible = false
-    self._ca_position_seeded = false
-    self._ca_custom_hud_owned = false
-    self._ca_last_manual_x = nil
-    self._ca_last_manual_y = nil
-    self._ca_last_position_scale = nil
-    self._ca_widget_scale = nil
+    self._ca_cursor_pushed = false
     self._ca_panel_width = PANEL_WIDTH
     self._ca_panel_height = PANEL_HEIGHT
-
-    local widget = self._widgets_by_name.panel
-    local content = widget and widget.content
-    if content and content.refresh_buy1_hotspot and content.refresh_buy2_hotspot then
-        content.refresh_buy1_hotspot.pressed_callback = function()
-            if content.refresh_active == true then
-                mod:_handle_hub_buy_press(1)
-            else
-                mod:_handle_hub_live_buy_press("A")
-            end
-        end
-        content.refresh_buy2_hotspot.pressed_callback = function()
-            if content.refresh_active == true then
-                mod:_handle_hub_buy_press(2)
-            else
-                mod:_handle_hub_live_buy_press("M")
-            end
-        end
-        content.refresh_buy1_hotspot.disabled = true
-        content.refresh_buy2_hotspot.disabled = true
-    end
-
-    self._ca_cursor_pushed = false
-    for i = 1, MAX_EXTRA_ROWS do
-        local index = i
-        local hotspot = content and content["extra_row" .. index .. "_hotspot"]
-        if hotspot then
-            hotspot.pressed_callback = function()
-                if content.refresh_active == true then
-                    mod:_handle_hub_buy_press(index + 2)
-                else
-                    mod:_handle_hub_roster_buy_press(content["extra_row" .. index .. "_target"])
-                end
-            end
-            hotspot.disabled = true
-        end
-    end
+    self._ca_filter = "all"
+    self._ca_page = 1
 end
 
 function CuriosAuspexHubWidget:_set_interaction_cursor(active)
@@ -513,57 +214,6 @@ function CuriosAuspexHubWidget:destroy(ui_renderer)
     CuriosAuspexHubWidget.super.destroy(self, ui_renderer)
 end
 
-local function detail_color(state, match)
-    if match then
-        return COLOR_MATCH
-    elseif state == "error" then
-        return COLOR_ERROR
-    elseif state == "scanning" then
-        return COLOR_SCAN
-    end
-    return COLOR_MUTED
-end
-
-local BASE_LAYOUT = {
-    background = { size = { 360, 96 }, offset = { 0, 0, 0 } },
-    frame_top = { size = { 360, 1 }, offset = { 0, 0, 2 } },
-    frame_bottom = { size = { 360, 1 }, offset = { 0, 95, 2 } },
-    frame_left = { size = { 1, 96 }, offset = { 0, 0, 2 } },
-    frame_right = { size = { 1, 96 }, offset = { 359, 0, 2 } },
-    accent = { size = { 3, 94 }, offset = { 1, 1, 3 } },
-    divider = { size = { 336, 1 }, offset = { 12, 34, 3 } },
-    title = { size = { 336, 26 }, offset = { 12, 5, 4 }, font_size = 15 },
-    armoury_label = { size = { 76, 22 }, offset = { 12, 39, 4 }, font_size = 11 },
-    armoury_detail = { size = { 155, 22 }, offset = { 92, 39, 4 }, font_size = 11 },
-    armoury_timer = { size = { 102, 22 }, offset = { 246, 39, 4 }, font_size = 11 },
-    armoury_timer_buy = { size = { 80, 22 }, offset = { 196, 39, 4 }, font_size = 10 },
-    melk_label = { size = { 82, 22 }, offset = { 12, 65, 4 }, font_size = 11 },
-    melk_detail = { size = { 149, 22 }, offset = { 98, 65, 4 }, font_size = 11 },
-    melk_timer = { size = { 102, 22 }, offset = { 246, 65, 4 }, font_size = 11 },
-    melk_timer_buy = { size = { 80, 22 }, offset = { 196, 65, 4 }, font_size = 10 },
-    refresh_line1 = { size = { 260, 22 }, offset = { 12, 39, 4 }, font_size = 10 },
-    refresh_line2 = { size = { 260, 22 }, offset = { 12, 65, 4 }, font_size = 10 },
-    refresh_buy1_hotspot = { size = { 66, 22 }, offset = { 282, 39, 8 } },
-    refresh_buy1_bg = { size = { 66, 22 }, offset = { 282, 39, 5 } },
-    refresh_buy1_frame = { size = { 66, 22 }, offset = { 282, 39, 6 } },
-    refresh_buy1_text = { size = { 66, 22 }, offset = { 282, 39, 7 }, font_size = 9 },
-    refresh_buy2_hotspot = { size = { 66, 22 }, offset = { 282, 65, 8 } },
-    refresh_buy2_bg = { size = { 66, 22 }, offset = { 282, 65, 5 } },
-    refresh_buy2_frame = { size = { 66, 22 }, offset = { 282, 65, 6 } },
-    refresh_buy2_text = { size = { 66, 22 }, offset = { 282, 65, 7 }, font_size = 9 },
-    extra_header = { size = { 336, EXTRA_HEADER_HEIGHT }, offset = { 12, EXTRA_HEADER_Y, 4 }, font_size = 9 },
-}
-
-for i = 1, MAX_EXTRA_ROWS do
-    local row_y = EXTRA_ROW_START_Y + (i - 1) * EXTRA_ROW_HEIGHT
-    local prefix = "extra_row" .. i
-    BASE_LAYOUT[prefix .. "_line"] = { size = { 260, 22 }, offset = { 12, row_y, 4 }, font_size = 9 }
-    BASE_LAYOUT[prefix .. "_hotspot"] = { size = { 66, 22 }, offset = { 282, row_y, 8 } }
-    BASE_LAYOUT[prefix .. "_bg"] = { size = { 66, 22 }, offset = { 282, row_y, 5 } }
-    BASE_LAYOUT[prefix .. "_frame"] = { size = { 66, 22 }, offset = { 282, row_y, 6 } }
-    BASE_LAYOUT[prefix .. "_buy_text"] = { size = { 66, 22 }, offset = { 282, row_y, 7 }, font_size = 9 }
-end
-
 local function apply_scaled_style(style, base, scale)
     if not style or not base then
         return
@@ -616,27 +266,34 @@ function CuriosAuspexHubWidget:_apply_widget_scale(scale)
     self._ca_panel_height = scaled_height
 end
 
-function CuriosAuspexHubWidget:_apply_dynamic_height(row_count, scale)
-    row_count = math.max(0, math.min(tonumber(row_count) or 0, MAX_EXTRA_ROWS))
-    local base_height = PANEL_HEIGHT
-    local visual_height = base_height
-    if row_count > 0 then
-        visual_height = EXTRA_ROW_START_Y + row_count * EXTRA_ROW_HEIGHT + 4
+-- Reapply offsets from immutable bases: expansion cannot accumulate drift.
+function CuriosAuspexHubWidget:_apply_panel_geometry(expanded_now, scale)
+    local height = rounded((expanded_now and EXPANDED_HEIGHT or PANEL_HEIGHT) * scale)
+    self._ca_panel_height = height
+    self:_update_position_owner(scale)
+    local dx, dy = 0, 0
+    if expanded_now and self._ca_custom_hud_owned then
+        local pos = self:scenegraph_world_position("panel")
+        local origin = self:scenegraph_world_position("screen")
+        local size = self:scenegraph_size("screen")
+        if pos and origin and size then
+            local x, y = pos[1] - origin[1], pos[2] - origin[2]
+            dx = rounded(clamp(x, 0, math.max(size[1] - self._ca_panel_width, 0)) - x)
+            dy = rounded(clamp(y, 0, math.max(size[2] - height, 0)) - y)
+        end
     end
-
-    local scaled_height = math.max(1, rounded(visual_height * scale))
-    local widget = self._widgets_by_name.panel
-    local style = widget and widget.style
-    if style then
-        if style.background and style.background.size then style.background.size[2] = scaled_height end
-        if style.frame_bottom then style.frame_bottom.offset[2] = math.max(0, scaled_height - 1) end
-        if style.frame_left and style.frame_left.size then style.frame_left.size[2] = scaled_height end
-        if style.frame_right and style.frame_right.size then style.frame_right.size[2] = scaled_height end
-        if style.accent and style.accent.size then style.accent.size[2] = math.max(1, scaled_height - 2) end
-        widget.dirty = true
+    local style = self._widgets_by_name.panel.style
+    if self._ca_geometry_scale ~= scale or self._ca_geometry_height ~= height or self._ca_dx ~= dx or self._ca_dy ~= dy then
+        for id, base in pairs(BASE_LAYOUT) do
+            local st = style[id]
+            apply_scaled_style(st, base, scale)
+            st.offset[1] = st.offset[1] + dx
+            st.offset[2] = st.offset[2] + dy
+        end
+        style.background.size[2] = height
+        style.frame.size[2] = height
+        self._ca_geometry_scale, self._ca_geometry_height, self._ca_dx, self._ca_dy = scale, height, dx, dy
     end
-
-    self._ca_panel_height = scaled_height
 end
 
 function CuriosAuspexHubWidget:_update_position(x_value, y_value)
@@ -673,6 +330,7 @@ function CuriosAuspexHubWidget:_update_position_owner(scale)
             or self._ca_last_manual_x ~= manual_x
             or self._ca_last_manual_y ~= manual_y
             or self._ca_last_position_scale ~= scale
+            or self._ca_last_position_height ~= self._ca_panel_height
 
         if needs_manual_update then
             self._ca_position_seeded = self:_update_position(manual_x, manual_y)
@@ -683,6 +341,7 @@ function CuriosAuspexHubWidget:_update_position_owner(scale)
     self._ca_last_manual_x = manual_x
     self._ca_last_manual_y = manual_y
     self._ca_last_position_scale = scale
+    self._ca_last_position_height = self._ca_panel_height
 end
 
 -- The Mourningstar HUD can own/show Darktide's cursor while its View input
@@ -790,230 +449,146 @@ local function ca_inside_button(panel_x, panel_y, button_style, pointer_x, point
         and pointer_y >= top and pointer_y <= top + height
 end
 
-function CuriosAuspexHubWidget:_clear_manual_buy_hover(content)
-    if not content then
-        return
+-- Return one deterministic page, without altering the cached match array.
+local function page_rows(rows, filter, page)
+    local filtered = {}
+    for _, row in ipairs(rows) do
+        if filter == "all" or (filter == "upgrades" and row.upgrade) or (filter == "wishlist" and not row.upgrade) then
+            filtered[#filtered + 1] = row
+        end
     end
-
-    if content.refresh_buy1_hotspot then content.refresh_buy1_hotspot.ca_manual_hover = false end
-    if content.refresh_buy2_hotspot then content.refresh_buy2_hotspot.ca_manual_hover = false end
-    for i = 1, MAX_EXTRA_ROWS do
-        local hotspot = content["extra_row" .. i .. "_hotspot"]
-        if hotspot then hotspot.ca_manual_hover = false end
+    local pages = math.max(1, math.ceil(#filtered / PAGE_SIZE))
+    page = clamp(page, 1, pages)
+    local visible = {}
+    for i = (page - 1) * PAGE_SIZE + 1, math.min(page * PAGE_SIZE, #filtered) do
+        visible[#visible + 1] = filtered[i]
     end
+    return visible, page, pages, #filtered
 end
 
-function CuriosAuspexHubWidget:_manual_buy_input(ui_renderer, input_service, snapshot, extra_rows, wants_cursor)
-    local widget = self._widgets_by_name.panel
-    local content = widget and widget.content
-    local style = widget and widget.style
-    if not content or not style then
-        return
-    end
+local function row_signature(row)
+    if not row then return "" end
+    return table.concat({ tostring(row.character_id), tostring(row.source), tostring(row.offer_id), tostring(row.stat), tostring(row.roll), tostring(row.upgrade_from), tostring(row.cost), tostring(row.wallet_type), tostring(row.buy_text), tostring(row.buy_disabled) }, "\31")
+end
 
-    self:_clear_manual_buy_hover(content)
-    if not wants_cursor then
-        self._ca_manual_hover_id = nil
-        return
-    end
-
-    local inverse_scale = tonumber(ui_renderer and ui_renderer.inverse_scale)
-        or tonumber(RESOLUTION_LOOKUP and RESOLUTION_LOOKUP.inverse_scale)
-        or 1
-    local candidates, pressed = ca_mouse_device_state(input_service, inverse_scale)
-    if #candidates == 0 then
-        if not self._ca_pointer_warning_emitted then
-            self._ca_pointer_warning_emitted = true
-            mod:warning("[CA] Mourningstar cursor is visible but no pointer coordinates are available for BUY hit-testing")
-        end
-        return
-    end
-
-    local panel_position = self:scenegraph_world_position("panel")
-    local panel_x = panel_position and panel_position[1] or 0
-    local panel_y = panel_position and panel_position[2] or 0
-    local hovered_id, hovered_action, hovered_payload, hovered_source
-
-    if not self._ca_pointer_probe_logged then
-        local pointer = candidates[1]
-        local probe_style = style.refresh_buy1_hotspot
-        local probe_left = panel_x + (probe_style and probe_style.offset and probe_style.offset[1] or 0)
-        local probe_top = panel_y + (probe_style and probe_style.offset and probe_style.offset[2] or 0)
-        local probe_width = probe_style and probe_style.size and probe_style.size[1] or 0
-        local probe_height = probe_style and probe_style.size and probe_style.size[2] or 0
-        mod:info("[CA] Mourningstar pointer probe source=%s pointer=(%.1f,%.1f) panel=(%.1f,%.1f) primary_button=(%.1f,%.1f %.1fx%.1f) inverse_scale=%.4f",
-            tostring(pointer[3] or "unknown"), tonumber(pointer[1]) or -1, tonumber(pointer[2]) or -1, panel_x, panel_y,
-            probe_left, probe_top, probe_width, probe_height, inverse_scale)
-        self._ca_pointer_probe_logged = true
-    end
-
-    local function try_button(hotspot_id, visible, disabled, action, payload)
-        if hovered_id or visible ~= true or disabled == true then
-            return
-        end
-        local button_style = style[hotspot_id]
-        for index = 1, #candidates do
-            local pointer = candidates[index]
-            if ca_inside_button(panel_x, panel_y, button_style, pointer[1], pointer[2]) then
-                hovered_id = hotspot_id
-                hovered_action = action
-                hovered_payload = payload
-                hovered_source = pointer[3]
+function CuriosAuspexHubWidget:_manual_panel_input(ui_renderer, input_service, buttons, previous)
+    if not self._ca_cursor_pushed then return end
+    local style = self._widgets_by_name.panel.style
+    local inv = tonumber(ui_renderer and ui_renderer.inverse_scale) or tonumber(RESOLUTION_LOOKUP and RESOLUTION_LOOKUP.inverse_scale) or 1
+    local candidates, pressed = ca_mouse_device_state(input_service, inv)
+    local pos = self:scenegraph_world_position("panel")
+    if not pos then return end
+    local hovered
+    -- Prefer the established View cursor, then the existing raw mouse fallback.
+    for _, pointer in ipairs(candidates) do
+        for _, button in ipairs(buttons) do
+            if not button.disabled and ca_inside_button(pos[1], pos[2], style[button.id .. "_bg"], pointer[1], pointer[2]) then
+                hovered = button
                 break
             end
         end
+        if hovered then break end
     end
-
-    if snapshot.refresh_active == true then
-        try_button("refresh_buy1_hotspot", snapshot.refresh_buy1_visible == true, snapshot.refresh_buy1_disabled ~= false, "refresh", 1)
-        try_button("refresh_buy2_hotspot", snapshot.refresh_buy2_visible == true, snapshot.refresh_buy2_disabled ~= false, "refresh", 2)
-    else
-        try_button("refresh_buy1_hotspot", snapshot.armoury_buy_visible == true, snapshot.armoury_buy_disabled ~= false, "live", "A")
-        try_button("refresh_buy2_hotspot", snapshot.melk_buy_visible == true, snapshot.melk_buy_disabled ~= false, "live", "M")
-    end
-
-    if not hovered_id then
-        for i = 1, math.min(#extra_rows, MAX_EXTRA_ROWS) do
-            local row = extra_rows[i]
-            try_button("extra_row" .. i .. "_hotspot", row and row.buy_visible == true, not row or row.buy_disabled ~= false,
-                snapshot.refresh_active == true and "refresh" or "roster",
-                snapshot.refresh_active == true and (i + 2) or row)
-            if hovered_id then break end
-        end
-    end
-
-    if hovered_id then
-        local hotspot = content[hovered_id]
-        if hotspot then hotspot.ca_manual_hover = true end
-    end
-
-    if hovered_id ~= self._ca_manual_hover_id then
-        if hovered_id then
-            self:_play_sound(UISoundEvents.default_mouse_hover)
-        end
-        self._ca_manual_hover_id = hovered_id
-    end
-
-    if not hovered_id or not pressed then
-        return
-    end
-
+    if hovered then style[hovered.id .. "_bg"].color = COLOR_BUTTON_ACTIVE end
+    local id = hovered and hovered.id
+    if id ~= self._ca_hover_id and id then self:_play_sound(UISoundEvents.default_mouse_hover) end
+    self._ca_hover_id = id
+    if not hovered or not pressed then return end
+    -- Ignore any click if the visible target changed since the last drawn frame.
+    if not previous or previous[id] ~= hovered.signature then return end
     self:_play_sound(UISoundEvents.default_click)
-    mod:info("[CA] Mourningstar manual BUY click accepted button=%s pointer=%s", tostring(hovered_id), tostring(hovered_source or "unknown"))
-
-    if hovered_action == "refresh" then
-        mod:_handle_hub_buy_press(hovered_payload)
-    elseif hovered_action == "live" then
-        mod:_handle_hub_live_buy_press(hovered_payload)
-    elseif hovered_action == "roster" then
-        mod:_handle_hub_roster_buy_press(hovered_payload)
-    end
+    if hovered.row then
+        mod:_handle_hub_roster_buy_press(hovered.row)
+        self._ca_snapshot_at = nil
+    elseif id == "prev" then self._ca_page = self._ca_page - 1
+    elseif id == "next" then self._ca_page = self._ca_page + 1
+    else self._ca_filter, self._ca_page = id, 1 end
+    self._ca_drawn_buttons = nil
+    self._ca_clicked = true
 end
 
 function CuriosAuspexHubWidget:update(dt, t, ui_renderer, render_settings, input_service)
-    local snapshot = mod:get_hub_widget_snapshot()
+    local now = Application.time_since_launch()
+    local held = mod._ca_hub_interact_held == true
+    if not self._ca_snapshot_at or now - self._ca_snapshot_at >= 0.2 or self._ca_last_held ~= held or mod._ca_runtime_enabled == false or mod:get("hub_widget_enabled") == false then
+        self._ca_snapshot = mod:get_hub_widget_snapshot()
+        self._ca_snapshot_at = now
+    end
+    self._ca_last_held = held
+    local snapshot = self._ca_snapshot
     self._ca_visible = snapshot ~= nil
-
     if not snapshot then
         self:_set_interaction_cursor(false)
+        self._ca_drawn_buttons = nil
+        self._ca_frame_buttons = nil
+        self._ca_expanded = false
         CuriosAuspexHubWidget.super.update(self, dt, t, ui_renderer, render_settings, input_service)
         return
     end
-
-    local widget_scale = self:_read_widget_scale()
-    self:_apply_widget_scale(widget_scale)
-
-    local extra_rows = type(snapshot.extra_rows) == "table" and snapshot.extra_rows or {}
-    local row_count = math.min(#extra_rows, MAX_EXTRA_ROWS)
-    self:_apply_dynamic_height(row_count, widget_scale)
-    self:_update_position_owner(widget_scale)
-
-    local wants_cursor = mod._ca_hub_interact_held == true and snapshot.has_buy_buttons == true
-    self:_set_interaction_cursor(wants_cursor)
-
+    local expanded_now = held and (#snapshot.rows > 0 or self._ca_expanded == true)
+    self._ca_expanded = expanded_now
+    self:_set_interaction_cursor(expanded_now)
+    local scale = self:_read_widget_scale()
+    self:_apply_widget_scale(scale)
+    self:_apply_panel_geometry(expanded_now, scale)
     local widget = self._widgets_by_name.panel
-    local content = widget.content
-    local style = widget.style
-    content.extra_row_count = row_count
-    content.extra_header = snapshot.refresh_active == true and "MORE REFRESH RESULTS • HOLD INTERACT KEY" or "OTHER OPERATIVES • HOLD INTERACT KEY"
-
-    content.refresh_active = snapshot.refresh_active == true
-    if content.refresh_active then
-        content.title = tostring(snapshot.refresh_title or "CURIOS AUSPEX • REFRESH RESULT")
-        content.refresh_line1 = tostring(snapshot.refresh_line1 or "")
-        content.refresh_line2 = tostring(snapshot.refresh_line2 or "")
-        content.armoury_buy_visible = false
-        content.melk_buy_visible = false
-        content.refresh_buy1_visible = snapshot.refresh_buy1_visible == true
-        content.refresh_buy1_text = tostring(snapshot.refresh_buy1_text or "")
-        content.refresh_buy2_visible = snapshot.refresh_buy2_visible == true
-        content.refresh_buy2_text = tostring(snapshot.refresh_buy2_text or "")
-        if content.refresh_buy1_hotspot then
-            content.refresh_buy1_hotspot.disabled = true
+    local c, st = widget.content, widget.style
+    c.expanded = expanded_now
+    c.title = "CURIOS AUSPEX"
+    c.armoury = "ARMOURY: " .. tostring(snapshot.armoury_timer or "--")
+    c.melk = "MELK: " .. tostring(snapshot.melk_timer or "--")
+    c.summary = string.format("%d matches  /  %d upgrades", #snapshot.rows, snapshot.upgrades)
+    c.status = snapshot.status
+    local status_color = snapshot.status_kind == "success" and COLOR_UPGRADE or snapshot.status_kind == "warning" and COLOR_ERROR or COLOR_MUTED
+    st.status.text_color, st.status.default_text_color = status_color, status_color
+    local buttons, signatures = {}, {}
+    local pos = self:scenegraph_world_position("panel")
+    local geometry = tostring(pos and pos[1]) .. ":" .. tostring(pos and pos[2]) .. ":" .. tostring(scale) .. ":" .. tostring(self._ca_dx) .. ":" .. tostring(self._ca_dy)
+    local function button(id, text, disabled, selected, row)
+        c[id] = text
+        st[id .. "_bg"].color = disabled and COLOR_BUTTON_DISABLED or selected and COLOR_BUTTON_ACTIVE or COLOR_BUTTON
+        local color = disabled and COLOR_MUTED or COLOR_TEXT
+        st[id].text_color, st[id].default_text_color = color, color
+        local sig = geometry .. ":" .. self._ca_filter .. ":" .. self._ca_page .. ":" .. id .. ":" .. tostring(disabled) .. ":" .. row_signature(row)
+        buttons[#buttons + 1] = { id = id, disabled = disabled, signature = sig, row = row }
+        signatures[id] = sig
+    end
+    if expanded_now then
+        local visible, page, pages, count = page_rows(snapshot.rows, self._ca_filter, self._ca_page)
+        self._ca_page = page
+        c.status = snapshot.status == "Hold interact key for matches" and "Release key to collapse" or snapshot.status
+        button("all", "ALL (" .. #snapshot.rows .. ")", false, self._ca_filter == "all")
+        button("upgrades", "UPGRADES (" .. snapshot.upgrades .. ")", false, self._ca_filter == "upgrades")
+        button("wishlist", "WISHLIST (" .. (#snapshot.rows - snapshot.upgrades) .. ")", false, self._ca_filter == "wishlist")
+        button("prev", "PREV", page <= 1)
+        button("next", "NEXT", page >= pages)
+        c.page = count == 0 and "No matches in filter" or string.format("%d / %d  (%d offers)", page, pages, count)
+        for i = 1, PAGE_SIZE do
+            local row, prefix = visible[i], "row" .. i
+            c[prefix .. "_visible"] = row ~= nil
+            if row then
+                c[prefix .. "_title"] = row.title
+                c[prefix .. "_detail"] = row.detail .. " / " .. row.price
+                local color = row.upgrade and COLOR_UPGRADE or COLOR_TEXT
+                st[prefix .. "_detail"].text_color, st[prefix .. "_detail"].default_text_color = color, color
+                button(prefix .. "_buy", row.buy_text, row.buy_disabled, row.buy_text == "CONFIRM", row)
+            end
         end
-        if content.refresh_buy2_hotspot then
-            content.refresh_buy2_hotspot.disabled = true
-        end
-
-        style.title.text_color = COLOR_MATCH
-        style.title.default_text_color = COLOR_MATCH
-        style.refresh_line1.text_color = COLOR_MATCH
-        style.refresh_line1.default_text_color = COLOR_MATCH
-        style.refresh_line2.text_color = COLOR_MATCH
-        style.refresh_line2.default_text_color = COLOR_MATCH
     else
-        content.title = string.format("CURIOS AUSPEX  •  %s", tostring(snapshot.operative or "Operative"))
-        content.refresh_line1 = ""
-        content.refresh_line2 = ""
-        content.refresh_buy1_visible = false
-        content.refresh_buy2_visible = false
-        content.armoury_buy_visible = snapshot.armoury_buy_visible == true
-        content.melk_buy_visible = snapshot.melk_buy_visible == true
-        content.refresh_buy1_text = tostring(snapshot.armoury_buy_text or "")
-        content.refresh_buy2_text = tostring(snapshot.melk_buy_text or "")
-        if content.refresh_buy1_hotspot then content.refresh_buy1_hotspot.disabled = true end
-        if content.refresh_buy2_hotspot then content.refresh_buy2_hotspot.disabled = true end
-        content.armoury_detail = tostring(snapshot.armoury_detail or "--")
-        content.armoury_timer = tostring(snapshot.armoury_timer or "--")
-        content.melk_detail = tostring(snapshot.melk_detail or "--")
-        content.melk_timer = tostring(snapshot.melk_timer or "--")
-
-        style.title.text_color = COLOR_TEXT
-        style.title.default_text_color = COLOR_TEXT
-        local a_color = detail_color(snapshot.armoury_state, snapshot.armoury_match)
-        local m_color = detail_color(snapshot.melk_state, snapshot.melk_match)
-        style.armoury_detail.text_color = a_color
-        style.armoury_detail.default_text_color = a_color
-        style.melk_detail.text_color = m_color
-        style.melk_detail.default_text_color = m_color
+        self._ca_drawn_buttons = nil
+        self._ca_hover_id = nil
     end
-
-    for i = 1, MAX_EXTRA_ROWS do
-        local prefix = "extra_row" .. i
-        local row = extra_rows[i]
-        local visible = row ~= nil
-        content[prefix .. "_visible"] = visible
-        content[prefix .. "_line"] = visible and tostring(row.line or "") or ""
-        content[prefix .. "_buy_visible"] = visible and row.buy_visible == true
-        content[prefix .. "_buy_text"] = visible and tostring(row.buy_text or "") or ""
-        content[prefix .. "_target"] = visible and row or nil
-        local hotspot = content[prefix .. "_hotspot"]
-        if hotspot then
-            hotspot.disabled = true
-        end
-    end
-
     widget.dirty = true
     CuriosAuspexHubWidget.super.update(self, dt, t, ui_renderer, render_settings, input_service)
-    self:_manual_buy_input(ui_renderer, input_service, snapshot, extra_rows, wants_cursor)
+    self._ca_clicked = false
+    self:_manual_panel_input(ui_renderer, input_service, buttons, self._ca_drawn_buttons)
+    self._ca_frame_buttons = expanded_now and not self._ca_clicked and signatures or nil
 end
 
 function CuriosAuspexHubWidget:_draw_widgets(dt, t, input_service, ui_renderer, render_settings)
-    if not self._ca_visible then
-        return
-    end
-
+    if not self._ca_visible then return end
     CuriosAuspexHubWidget.super._draw_widgets(self, dt, t, input_service, ui_renderer, render_settings)
+    self._ca_drawn_buttons = self._ca_frame_buttons
 end
 
 return CuriosAuspexHubWidget

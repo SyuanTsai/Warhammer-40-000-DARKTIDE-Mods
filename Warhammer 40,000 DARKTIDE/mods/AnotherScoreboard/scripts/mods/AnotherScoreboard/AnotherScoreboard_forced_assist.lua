@@ -1,6 +1,7 @@
 -- Observes revives and rescues that no player interaction performs: the Skitarii medicae
 -- servo skull (bt_inject_syringe), the Veteran shout talent (shout_ability), the Dauntless
--- Prayer of Healing and the Dauntless passive that saves nearby allies after a save. All set
+-- Prayer of Healing, the Dauntless Chirurgeon's Tool (dauntless_syringe) and the Dauntless
+-- passive that saves nearby allies after a save. All set
 -- assisted_state_input.force_assist on the server; clients only see their consequences.
 -- Attributed assists are passed to the recorder set by the main module.
 local pairs = pairs
@@ -27,6 +28,12 @@ local PRAYER_REVIVE_SLACK = 0.5
 -- dauntless_passive_assist_nearby_players_on_assist_player; assist.lua on_player_assist_done).
 local PASSIVE_SAVE_TALENT = "dauntless_passive_assist_nearby_players_on_assist_player"
 local PASSIVE_SAVE_RADIUS = 10
+-- Dauntless Chirurgeon's Tool: the injected ally, and with the group talent every ally within
+-- 5 m of that ally, gets force_assist when knocked down, hogtied, netted or ledge hanging
+-- (dauntless_syringe.lua _give_golden_health_to_unit, talent_settings_dauntless.lua
+-- syringe_group_heal.radius). The Dauntless stands at the injected ally, so one radius from the
+-- Dauntless covers both.
+local SYRINGE_RADIUS = 8
 
 -- Timing from source: skull effect start -> 1 s delay -> 1.5 s forced assist.
 local SKULL_MATCH_RADIUS = 4
@@ -45,6 +52,7 @@ local _episodes = {}      -- target account id -> current help-state episode
 local _skull_claims = {}  -- target account id -> { owner_aid, owner_name, t }
 local _ability_uses = {}  -- account id -> last combat ability use time
 local _save_uses = {}     -- account id -> last time that player completed a save interaction
+local _syringe_uses = {}  -- account id -> last Chirurgeon's Tool use time
 local _recorder
 local _pending = {}       -- target account id -> finished episode awaiting a decision
 local _players = {}
@@ -90,6 +98,7 @@ function Observer.reset()
     table.clear(_skull_claims)
     table.clear(_ability_uses)
     table.clear(_save_uses)
+    table.clear(_syringe_uses)
 end
 
 function Observer.set_players(players)
@@ -104,6 +113,12 @@ end
 function Observer.on_ability_used(_, aid, t)
     if aid and t then
         _ability_uses[aid] = t
+    end
+end
+
+function Observer.on_syringe_used(aid, t)
+    if aid and t then
+        _syringe_uses[aid] = t
     end
 end
 
@@ -191,6 +206,12 @@ local function _ability_helper_for(episode, t)
     end)
 end
 
+local function _syringe_helper_for(episode, t, aid)
+    return _helper_for(episode, t, _syringe_uses, function(player)
+        return _account_id(player) ~= aid and _distance(player.player_unit, episode.unit) <= SYRINGE_RADIUS
+    end)
+end
+
 local function _save_helper_for(episode, t, aid)
     return _helper_for(episode, t, _save_uses, function(player)
         return _account_id(player) ~= aid and _has_talent(player, PASSIVE_SAVE_TALENT)
@@ -216,8 +237,11 @@ local function _finish_episode(aid, episode, new_state, t)
     local helper_aid
     if claim and t - claim.t <= SKULL_MATCH_WINDOW then
         helper_aid = claim.owner_aid
-    elseif episode.state == "knocked_down" then
-        helper_aid = _ability_helper_for(episode, t)
+    else
+        helper_aid = _syringe_helper_for(episode, t, aid)
+        if not helper_aid and episode.state == "knocked_down" then
+            helper_aid = _ability_helper_for(episode, t)
+        end
     end
     if not helper_aid and episode.state ~= "hogtied" then
         helper_aid = _save_helper_for(episode, t, aid)

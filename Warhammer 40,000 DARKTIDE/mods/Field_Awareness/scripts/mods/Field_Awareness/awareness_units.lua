@@ -19,6 +19,68 @@ local BOSS_PURPLE = {130, 40, 210}
 local PINK, YELLOW = {255, 0, 255}, {255, 255, 0}
 local ATTACK_COLORS = {{255, 0, 0}, YELLOW, {0, 255, 0}, {0, 255, 255}}
 
+-- These exact Watertown clothing items replace slots without use_outline.
+-- Keep the engine definitions untouched; extend only our owned RGB repair.
+local CLOTHING_PREFIX="content/items/characters/minions/chaos_traitor_guard/attachments_gear/"
+local WATERTOWN_CLOTHING={
+    ["newly_infected_fullbody_a_var_wt_01"]="slot_upperbody",
+    ["newly_infected_fullbody_a_var_wt_02"]="slot_upperbody",
+    ["newly_infected_fullbody_a_var_wt_03"]="slot_upperbody",
+    ["newly_infected_fullbody_a_var_wt_04"]="slot_upperbody",
+    ["newly_infected_fullbody_a_var_wt_05"]="slot_upperbody",
+    ["newly_infected_fullbody_a_var_wt_06"]="slot_upperbody",
+    ["newly_infected_lowerbody_b_var_wt_01"]="slot_lowerbody",
+    ["newly_infected_lowerbody_b_var_wt_02"]="slot_lowerbody",
+    ["newly_infected_lowerbody_b_var_wt_03"]="slot_lowerbody",
+    ["newly_infected_lowerbody_b_var_wt_04"]="slot_lowerbody",
+    ["newly_infected_lowerbody_b_var_wt_05"]="slot_lowerbody",
+    ["newly_infected_lowerbody_b_var_wt_06"]="slot_lowerbody",
+    ["newly_infected_lowerbody_b_var_wt_07"]="slot_lowerbody",
+    ["newly_infected_lowerbody_b_var_wt_08"]="slot_lowerbody",
+    ["newly_infected_lowerbody_c_var_wt_01"]="slot_lowerbody",
+    ["newly_infected_lowerbody_c_var_wt_02"]="slot_lowerbody",
+    ["newly_infected_lowerbody_c_var_wt_03"]="slot_lowerbody",
+    ["newly_infected_lowerbody_c_var_wt_04"]="slot_lowerbody",
+    ["newly_infected_lowerbody_c_var_wt_05"]="slot_lowerbody",
+    ["newly_infected_lowerbody_c_var_wt_06"]="slot_lowerbody",
+    ["newly_infected_lowerbody_c_var_wt_07"]="slot_lowerbody",
+    ["newly_infected_lowerbody_c_var_wt_08"]="slot_lowerbody",
+    ["newly_infected_lowerbody_c_var_wt_09"]="slot_lowerbody",
+    ["newly_infected_upperbody_a_var_wt_01"]="slot_upperbody",
+    ["newly_infected_upperbody_a_var_wt_02"]="slot_upperbody",
+    ["newly_infected_upperbody_a_var_wt_03"]="slot_upperbody",
+    ["newly_infected_upperbody_a_var_wt_04"]="slot_upperbody",
+    ["newly_infected_upperbody_a_var_wt_05"]="slot_upperbody",
+    ["newly_infected_upperbody_a_var_wt_06"]="slot_upperbody",
+    ["newly_infected_upperbody_a_var_wt_07"]="slot_upperbody",
+    ["newly_infected_upperbody_b_var_wt_01"]="slot_upperbody",
+    ["newly_infected_upperbody_b_var_wt_02"]="slot_upperbody",
+    ["newly_infected_upperbody_b_var_wt_03"]="slot_upperbody",
+    ["newly_infected_upperbody_b_var_wt_04"]="slot_upperbody",
+    ["newly_infected_upperbody_b_var_wt_05"]="slot_upperbody",
+    ["newly_infected_upperbody_b_var_wt_06"]="slot_upperbody",
+    ["newly_infected_upperbody_c_var_wt_01"]="slot_upperbody",
+    ["newly_infected_upperbody_c_var_wt_02"]="slot_upperbody",
+    ["newly_infected_upperbody_c_var_wt_03"]="slot_upperbody",
+    ["newly_infected_upperbody_c_var_wt_04"]="slot_upperbody",
+    ["newly_infected_upperbody_c_var_wt_05"]="slot_upperbody",
+    ["newly_infected_upperbody_c_var_wt_06"]="slot_upperbody",
+    ["newly_infected_upperbody_c_var_wt_07"]="slot_upperbody",
+    ["newly_infected_upperbody_d_var_wt_01"]="slot_upperbody",
+    ["newly_infected_upperbody_d_var_wt_02"]="slot_upperbody",
+    ["newly_infected_upperbody_d_var_wt_03"]="slot_upperbody",
+    ["newly_infected_upperbody_d_var_wt_04"]="slot_upperbody",
+    ["newly_infected_upperbody_d_var_wt_05"]="slot_upperbody",
+    ["newly_infected_upperbody_d_var_wt_06"]="slot_upperbody",
+    ["newly_infected_upperbody_f_var_wt_01"]="slot_upperbody",
+    ["newly_infected_upperbody_f_var_wt_02"]="slot_upperbody",
+    ["newly_infected_upperbody_f_var_wt_03"]="slot_upperbody",
+    ["newly_infected_upperbody_f_var_wt_04"]="slot_upperbody",
+    ["newly_infected_upperbody_f_var_wt_05"]="slot_upperbody",
+    ["newly_infected_upperbody_f_var_wt_06"]="slot_upperbody",
+    ["newly_infected_upperbody_f_var_wt_07"]="slot_upperbody",
+}
+
 local function invoke(target, key, ...)
     local method=target[key] -- Deleted engine objects can throw on lookup.
     if type(method)=="function" then return method(target, ...) end
@@ -27,6 +89,20 @@ local function call(object, name, ...)
     if type(object) ~= "table" then return nil end
     local ok, value = pcall(invoke, object, name, ...)
     if ok then return value end
+end
+
+local function repair_clothing_slot(record, loadout, slot_name, slot)
+    if record.breed ~= "chaos_newly_infected" or type(slot) ~= "table"
+        or slot.use_outline ~= nil or slot.starts_invisible or slot.is_weapon
+        or slot.is_material_override_slot
+        or (slot_name ~= "slot_upperbody" and slot_name ~= "slot_lowerbody") then return false end
+    if call(loadout, "is_slot_visible", slot_name) ~= true then return false end
+    local spawned = call(loadout, "slot_item", slot_name)
+    local item = type(spawned) == "table" and spawned.item_data
+    local name = type(item) == "table" and (item.name or item.item_name)
+        or type(spawned) == "table" and spawned.item_name
+    if type(name) ~= "string" or name:sub(1, #CLOTHING_PREFIX) ~= CLOTHING_PREFIX then return false end
+    return WATERTOWN_CLOTHING[name:sub(#CLOTHING_PREFIX + 1)] == slot_name
 end
 
 local function finite(value)
@@ -63,6 +139,7 @@ end
 
 local function release(record)
     record.alive = false
+    if record.destiny_module then record.destiny_module.restore(record) end
     if present(record.extension) then
         local ok = pcall(record.system.remove_outline, record.system, record.unit, NAME)
         if not ok or present(record.extension) then return false end
@@ -76,6 +153,7 @@ function Units.new(mod, palette, statuses, attack_strobes, visibility, outline_l
     local read_status=statuses and (statuses.new_reader and statuses.new_reader() or statuses.read)
     local color_cache, flags = {}, {}
     local enemy_controls=mod.io_dofile and mod:io_dofile("Field_Awareness/scripts/mods/Field_Awareness/weakspot_groups")
+    local destiny=mod.io_dofile and mod:io_dofile("Field_Awareness/scripts/mods/Field_Awareness/disrupt_destiny")
     local outline_cache={}
     local function enemy_outline_enabled(record)
         if not enemy_controls then return true end
@@ -206,8 +284,9 @@ function Units.new(mod, palette, statuses, attack_strobes, visibility, outline_l
         local slots = call(loadout, "inventory_slots")
         for slot_name, slot in pairs(type(slots) == "table" and slots or {}) do
             local item, attachments = loadout:slot_unit(slot_name)
-            visit(item or slot.unit, slot.use_outline == true)
-            for _, attachment in pairs(attachments or {}) do visit(attachment, slot.use_outline == true) end
+            local allowed = slot.use_outline == true or repair_clothing_slot(record, loadout, slot_name, slot)
+            visit(item or slot.unit, allowed)
+            for _, attachment in pairs(attachments or {}) do visit(attachment, allowed) end
         end
         for target, seen in pairs(roots) do
             if seen ~= generation then roots[target] = nil; changed = true end
@@ -406,6 +485,7 @@ function Units.new(mod, palette, statuses, attack_strobes, visibility, outline_l
             for key, value in pairs(original) do private[key] = value end
             record = {unit = unit, breed = breed_name, extension = extension,
                 original = original, private = private, system = system, alive = true, health = health}
+            record.destiny_module=destiny
             -- Evaluated by the game's outline pass, not just our discovery timer.
             record.is_alive = function() return record.alive and alive(record.health) end
             record.is_dead = function()
@@ -413,7 +493,7 @@ function Units.new(mod, palette, statuses, attack_strobes, visibility, outline_l
                 local hp = call(record.health, "current_health")
                 return living == false or (living == true and finite(hp) and hp <= 0)
             end
-            record.setting = {priority = 0, color = {1, 1, 1},
+            record.setting = {priority = 10, color = {1, 1, 1},
                 material_layers = {"minion_outline", "minion_outline_reversed_depth"},
                 visibility_check = record.is_alive}
             private[NAME] = record.setting
@@ -476,7 +556,24 @@ function Units.new(mod, palette, statuses, attack_strobes, visibility, outline_l
         local outline_suppressed=trash_suppressed or not enemy_outline_enabled(record)
         record.enemy_outline_suppressed=outline_suppressed
         if not outline_suppressed then record.trash_cleanup_pending=nil end
-        local draw_outline=flags.enemy_outlines_enabled and not outline_suppressed and (visible or mode~="none")
+        -- Native tags/talent marks own their layers and colors. Even a losing
+        -- add_outline request repaints shared materials, so withdraw ours while
+        -- any other request is present and restore it after that request ends.
+        local native_outline=false
+        local focus_override=false
+        for _,entry in ipairs(extension.outlines) do
+            if entry.name~=NAME and (entry.name~="veteran_smart_tag"
+                or not mod.get or mod:get("focus_target_highlight_enabled")~=false) then
+                native_outline=true;break
+            end
+            if entry.name=="veteran_smart_tag" then focus_override=true end
+        end
+        -- The optional Off choice affects our own layer only. Never alter the
+        -- native tag entry, bonuses, stack count, or any other mark's priority.
+        local priority=focus_override and not native_outline and 0 or 10
+        local priority_changed=record.setting.priority~=priority
+        record.setting.priority=priority
+        local draw_outline=flags.enemy_outlines_enabled and not outline_suppressed and not native_outline and (visible or mode~="none")
         local color_intensity = (not visible and mode=="light") and intensity or base_intensity
         draw_outline = draw_outline and color_intensity > 0
         if color_intensity ~= 1 then
@@ -487,6 +584,9 @@ function Units.new(mod, palette, statuses, attack_strobes, visibility, outline_l
         local changed = record.setting.color[1] ~= outline_color[1] / 255
             or record.setting.color[2] ~= outline_color[2] / 255 or record.setting.color[3] ~= outline_color[3] / 255
         record.rgb = color
+        if destiny and destiny.update(record,not mod.get or mod:get("disrupt_destiny_target_enabled")~=false) then
+            record.rgb=destiny.rgb
+        end
         local fraction = call(health, "current_health_percent")
         record.fraction = finite(fraction) and math.max(0, math.min(1, fraction)) or nil
         local buff = maps.MinionBuffExtension and maps.MinionBuffExtension[unit]
@@ -502,7 +602,7 @@ function Units.new(mod, palette, statuses, attack_strobes, visibility, outline_l
         end
         end
         -- Refresh only our owned outline. The game's trigger_outline_update is a no-op.
-        if (changed or layers_changed or not draw_outline) and present(extension) then
+        if (changed or layers_changed or priority_changed or not draw_outline) and present(extension) then
             if outline_suppressed then record.trash_cleanup_pending=true end
             system:remove_outline(unit, NAME)
         end

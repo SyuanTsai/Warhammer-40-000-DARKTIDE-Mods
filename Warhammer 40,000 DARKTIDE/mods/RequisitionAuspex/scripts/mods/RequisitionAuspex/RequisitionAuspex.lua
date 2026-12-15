@@ -9,7 +9,7 @@ local UISoundEvents = mod:original_require("scripts/settings/ui/ui_sound_events"
 local CharacterSelectPassTemplates = mod:original_require("scripts/ui/pass_templates/character_select_pass_templates")
 local ButtonPassTemplates = mod:original_require("scripts/ui/pass_templates/button_pass_templates")
 
-local VERSION = "2.4"
+local VERSION = "2.5"
 local SCHEDULER_POLL_SECONDS = 1
 local ROTATION_GRACE_MS = 1000
 local ROTATION_RESCAN_MIN_SECONDS = 15
@@ -87,6 +87,7 @@ mod._ca_runtime_enabled = true
 mod._ca_compat_last_signature = nil
 mod._ca_compat_last_status = nil
 mod._ca_purchase_verify = {}
+mod._ca_hub_purchase_feedback = nil
 local PURCHASE_CONFIRM_SECONDS = 4
 
 -- DMF function_call keybinds invoke the target with a single boolean argument.
@@ -894,6 +895,7 @@ end
 local function new_inventory_state()
     return {
         counts = { toughness = 0, health = 0, stamina = 0, wounds = 0 },
+        qualifying_rolls = {},
         item_count = 0,
         curio_count = 0,
         unknown_max = 0,
@@ -955,13 +957,14 @@ end
 
 local function classify_inventory(character_id, items)
     local counts = { toughness = 0, health = 0, stamina = 0, wounds = 0 }
+    local qualifying_rolls = { toughness = {}, health = {}, stamina = {}, wounds = {} }
     local item_count = 0
     local curio_count = 0
     local unknown_max = 0
     local unknown_traits = 0
 
     if type(items) ~= "table" then
-        return counts, item_count, curio_count, unknown_max, unknown_traits
+        return counts, item_count, curio_count, unknown_max, unknown_traits, qualifying_rolls
     end
 
     for gear_id, raw_item in pairs(items) do
@@ -978,6 +981,8 @@ local function classify_inventory(character_id, items)
 
             if qualifies and stat and counts[stat] ~= nil then
                 counts[stat] = counts[stat] + 1
+                local rolls = qualifying_rolls[stat]
+                rolls[#rolls + 1] = displayed_roll
             elseif qualifies and not stat then
                 unknown_max = unknown_max + 1
             end
@@ -985,7 +990,10 @@ local function classify_inventory(character_id, items)
         end
     end
 
-    return counts, item_count, curio_count, unknown_max, unknown_traits
+    for _, rolls in pairs(qualifying_rolls) do
+        table.sort(rolls, function(a, b) return a > b end)
+    end
+    return counts, item_count, curio_count, unknown_max, unknown_traits, qualifying_rolls
 end
 
 
@@ -1013,6 +1021,13 @@ function mod:_purchase_verify_finalize(key)
             tostring(verify.store_proof or "unknown"))
     end
 
+    if is_in_mourningstar() and self._ca_runtime_enabled ~= false then
+        self._ca_hub_purchase_feedback = {
+            text = passed and ("Purchased & verified: " .. tostring(verify.operative)) or "Purchase received; verification incomplete",
+            kind = passed and "success" or "warning",
+            expires_at = Application.time_since_launch() + HUB_POST_PURCHASE_RESULT_SECONDS,
+        }
+    end
     self._ca_purchase_verify[key] = nil
     return passed
 end
@@ -1113,6 +1128,9 @@ function mod:_purchase_verify_tick(now)
                 tostring(verify.inventory_checked == true), tostring(verify.inventory_match == true),
                 tostring(verify.store_checked == true), tostring(verify.offer_removed == true),
                 tostring(verify.store_proof or "unknown"))
+            if is_in_mourningstar() and self._ca_runtime_enabled ~= false then
+                self._ca_hub_purchase_feedback = { text = "Verification timed out; check inventory", kind = "warning", expires_at = now + HUB_POST_PURCHASE_RESULT_SECONDS }
+            end
             self._ca_purchase_verify[key] = nil
         end
     end
@@ -1267,8 +1285,9 @@ function mod:scan_inventory_profiles(profiles, force)
             local target = result and result.inventory
             if character_id and target then
                 local items = inventory_items_for_character(gear_list, character_id)
-                local counts, item_count, curio_count, unknown_max, unknown_traits = classify_inventory(character_id, items)
+                local counts, item_count, curio_count, unknown_max, unknown_traits, qualifying_rolls = classify_inventory(character_id, items)
                 target.counts = counts
+                target.qualifying_rolls = qualifying_rolls
                 target.item_count = item_count
                 target.curio_count = curio_count
                 target.unknown_max = unknown_max
@@ -1881,33 +1900,93 @@ local function remaining_needed(result, stat)
     return math.max(target_quantity(stat) - owned_count(result, stat), 0)
 end
 
-local function aggregate_match_stats(target, result)
-    local counts = {}
-    local labels = {}
-    local total = 0
-
+-- A single eligibility policy is shared by the UI, notifications and the
+-- final fresh-offer purchase check. The Nth-best owned roll is the threshold,
+-- not the weakest item in the entire inventory. Zero goals never match.
+local function match_need(result, stat, roll)
     local inventory = result and result.inventory
-    if not inventory or inventory.status ~= "ok" then
-        return counts, total, labels
+    local goal = target_quantity(stat)
+    roll = tonumber(roll)
+    if not inventory or inventory.status ~= "ok" or goal <= 0
+        or not valid_primary_roll(stat, roll) or roll < minimum_roll(stat) then
+        return nil
     end
-
-    if not target or type(target.matches) ~= "table" then
-        return counts, total, labels
+    local remaining = remaining_needed(result, stat)
+    if remaining > 0 then return "need", remaining end
+    if mod:get("upgrade_awareness") ~= true or stat == "wounds" then return nil end
+    local rolls = inventory.qualifying_rolls and inventory.qualifying_rolls[stat]
+    local cutoff = rolls and tonumber(rolls[goal])
+    if cutoff and roll > cutoff then
+        local inferior = 0
+        for i = 1, goal do
+            if rolls[i] < roll then inferior = inferior + 1 end
+        end
+        return "upgrade", inferior, cutoff
     end
+    return nil
+end
 
-    for i = 1, #target.matches do
-        local stat = target.matches[i].stat
-        local remaining = stat and remaining_needed(result, stat) or 0
-        if stat and wanted_stat(stat) and remaining > 0 then
-            local current = counts[stat] or 0
-            if current < remaining then
-                counts[stat] = current + 1
-                labels[stat] = labels[stat] or target.matches[i].label
-                total = total + 1
+local function relevant_matches(target, result)
+    local out, counts, seen, upgrades = {}, {}, {}, {}
+    if not result or not target or target.status ~= "ok" or type(target.matches) ~= "table" then return out end
+    local source = target == result.armoury and "A" or target == result.melk and "M" or nil
+    if not source or not setting_enabled(source == "A" and "scan_armoury" or "scan_melk") then return out end
+    local show_all = mod:get("multiple_offer_choices") == true
+    for index, match in ipairs(target.matches) do
+        local stat, offer = match.stat, match.offer
+        local id = offer and (offer.offerId or offer.offer_id or offer.id)
+        local kind, limit, cutoff = match_need(result, stat, match.roll)
+        if id ~= nil and tostring(id) ~= "" and not seen[tostring(id)] and kind and offer_is_active_item(offer) then
+            seen[tostring(id)] = true
+            if kind == "upgrade" then
+                -- Do not mutate cached classifications or snapshots shared by UI paths.
+                local copy = {}
+                for k, v in pairs(match) do copy[k] = v end
+                copy.upgrade_from = cutoff
+                if show_all then
+                    out[#out + 1] = copy
+                else
+                    upgrades[#upgrades + 1] = { match = copy, limit = limit, index = index }
+                end
+            elseif show_all or (counts[stat] or 0) < limit then
+                counts[stat] = (counts[stat] or 0) + 1
+                out[#out + 1] = match
             end
         end
     end
+    -- With the alternatives toggle off, prefer the best roll for each upgrade
+    -- slot. A lower roll listed first must never hide a better available roll.
+    table.sort(upgrades, function(a, b)
+        if a.match.stat ~= b.match.stat then return a.match.stat < b.match.stat end
+        if a.match.roll ~= b.match.roll then return a.match.roll > b.match.roll end
+        return a.index < b.index
+    end)
+    for _, candidate in ipairs(upgrades) do
+        local stat = candidate.match.stat
+        if (counts[stat] or 0) < candidate.limit then
+            counts[stat] = (counts[stat] or 0) + 1
+            out[#out + 1] = candidate.match
+        end
+    end
+    return out
+end
 
+local function match_display_label(match)
+    local label = match.label or stat_label(match.stat, match.roll)
+    if match.upgrade_from then
+        return "Upgrade: " .. stat_label(match.stat, match.upgrade_from) .. " → " .. label
+    end
+    return label
+end
+
+local function aggregate_match_stats(target, result)
+    local counts, labels, total = {}, {}, 0
+    for _, match in ipairs(relevant_matches(target, result)) do
+        local stat = match.stat
+        counts[stat] = (counts[stat] or 0) + 1
+        labels[stat] = labels[stat] or (match.upgrade_from and ("UPG " .. match.label) or match.label)
+        total = total + 1
+    end
     return counts, total, labels
 end
 
@@ -1945,7 +2024,7 @@ end
 
 local function notification_snapshot_for_source(source)
     local entries = {}
-    local total = 0
+    local total, upgrade_total = 0, 0
 
     for character_id, result in pairs(mod._rw_results) do
         local target = source_result(result, source)
@@ -1953,46 +2032,31 @@ local function notification_snapshot_for_source(source)
         if target and target.status == "ok" and inventory and inventory.status == "ok" and type(target.matches) == "table" then
             local parts = {}
             local buy_matches = {}
-            local entry_count = 0
+            local entry_count, entry_upgrades = 0, 0
 
-            for stat_index = 1, #STAT_ORDER do
-                local stat = STAT_ORDER[stat_index]
-                local remaining = remaining_needed(result, stat)
-                if remaining > 0 and wanted_stat(stat) then
-                    local label_order = {}
-                    local label_counts = {}
-
-                    for match_index = 1, #target.matches do
-                        local match = target.matches[match_index]
-                        if remaining <= 0 then
-                            break
+            local eligible = relevant_matches(target, result)
+            for _, stat in ipairs(STAT_ORDER) do
+                local label_order, label_counts = {}, {}
+                for _, match in ipairs(eligible) do
+                    if match.stat == stat then
+                        local label = match_display_label(match)
+                        if not label_counts[label] then
+                            label_order[#label_order + 1] = label
+                            label_counts[label] = 0
                         end
-                        if match.stat == stat then
-                            local label = match.label or stat_label(stat, match.roll)
-                            if not label_counts[label] then
-                                label_order[#label_order + 1] = label
-                                label_counts[label] = 0
-                            end
-                            label_counts[label] = label_counts[label] + 1
-
-                            local offer = match.offer
-                            buy_matches[#buy_matches + 1] = {
-                                offer_id = offer and (offer.offerId or offer.offer_id or offer.id),
-                                stat = match.stat,
-                                roll = tonumber(match.roll),
-                                label = label,
-                            }
-
-                            entry_count = entry_count + 1
-                            remaining = remaining - 1
-                        end
+                        label_counts[label] = label_counts[label] + 1
+                        local offer = match.offer
+                        buy_matches[#buy_matches + 1] = {
+                            offer_id = offer and (offer.offerId or offer.offer_id or offer.id),
+                            stat = match.stat, roll = tonumber(match.roll), label = label,
+                        }
+                        entry_count = entry_count + 1
+                        if match.upgrade_from then entry_upgrades = entry_upgrades + 1 end
                     end
-
-                    for label_index = 1, #label_order do
-                        local label = label_order[label_index]
-                        local label_count = label_counts[label] or 0
-                        parts[#parts + 1] = label_count > 1 and (label .. " x" .. tostring(label_count)) or label
-                    end
+                end
+                for _, label in ipairs(label_order) do
+                    local count = label_counts[label]
+                    parts[#parts + 1] = count > 1 and (label .. " x" .. tostring(count)) or label
                 end
             end
 
@@ -2003,14 +2067,17 @@ local function notification_snapshot_for_source(source)
                     archetype = profile_archetype_name(result.profile),
                     summary = table.concat(parts, " + "),
                     count = entry_count,
+                    upgrade_count = entry_upgrades,
                     matches = buy_matches,
                 }
                 total = total + entry_count
+                upgrade_total = upgrade_total + entry_upgrades
             end
         end
     end
 
     table.sort(entries, function(a, b)
+        if (a.upgrade_count > 0) ~= (b.upgrade_count > 0) then return a.upgrade_count > 0 end
         local an = string.lower(safe_tostring(a.operative))
         local bn = string.lower(safe_tostring(b.operative))
         if an == bn then
@@ -2019,7 +2086,7 @@ local function notification_snapshot_for_source(source)
         return an < bn
     end)
 
-    return { match_count = total, entries = entries }
+    return { match_count = total, upgrade_count = upgrade_total, entries = entries }
 end
 
 local function notification_match_phrase(count)
@@ -2285,6 +2352,10 @@ local function build_refresh_notification_message(armoury, melk, is_test)
     local title = is_test and "Curios Auspex [TEST]" or "Curios Auspex"
     local lines = { title }
     local detail_state = { lines_used = 0 }
+    local upgrades = (armoury and armoury.upgrade_count or 0) + (melk and melk.upgrade_count or 0)
+    if upgrades > 0 then
+        lines[#lines + 1] = string.format("UPGRADE AVAILABLE: %d better roll%s", upgrades, upgrades == 1 and "" or "s")
+    end
 
     if armoury and melk then
         lines[#lines + 1] = "Store inventories refreshed"
@@ -2376,29 +2447,6 @@ function mod:_try_test_refresh_notification()
     end
 end
 
-local function relevant_matches(target, result)
-    local out = {}
-    local remaining_by_stat = {}
-    for i = 1, #STAT_ORDER do
-        local stat = STAT_ORDER[i]
-        remaining_by_stat[stat] = remaining_needed(result, stat)
-    end
-
-    if target and type(target.matches) == "table" then
-        for i = 1, #target.matches do
-            local match = target.matches[i]
-            local stat = match.stat
-            local remaining = stat and remaining_by_stat[stat] or 0
-            if stat and wanted_stat(stat) and remaining > 0 then
-                out[#out + 1] = match
-                remaining_by_stat[stat] = remaining - 1
-            end
-        end
-    end
-
-    return out
-end
-
 local function offer_identifier(offer)
     return offer and (offer.offerId or offer.offer_id or offer.id)
 end
@@ -2425,6 +2473,14 @@ end
 
 local function purchase_key(character_id, source)
     return tostring(character_id) .. ":" .. tostring(source)
+end
+
+local function purchase_pending_for_character(character_id)
+    for _, source in ipairs({ "A", "M" }) do
+        local key = purchase_key(character_id, source)
+        if mod._ra_purchase_busy[key] or mod._ca_purchase_verify[key] then return true end
+    end
+    return false
 end
 
 local function purchase_armed_state(character_id, source, offer)
@@ -2467,7 +2523,7 @@ local function buy_button_state_for_match(character_id, source, match, total_mat
     end
 
     local key = purchase_key(character_id, source)
-    if mod._ra_purchase_busy[key] then
+    if purchase_pending_for_character(character_id) then
         return true, "BUYING...", match
     end
 
@@ -2507,7 +2563,7 @@ function mod:_hub_live_buy_state(profile, result, source)
     local key = purchase_key(character_id, source)
     local text
     local disabled = false
-    if self._ra_purchase_busy[key] then
+    if purchase_pending_for_character(character_id) then
         text = "BUYING"
         disabled = true
     elseif purchase_armed_state(character_id, source, match.offer) then
@@ -2518,7 +2574,7 @@ function mod:_hub_live_buy_state(profile, result, source)
         text = "BUY"
     end
 
-    local detail = match.label or compact_match_token(match)
+    local detail = match.upgrade_from and ("UPG " .. match.label) or (match.label or compact_match_token(match))
     if #matches > 1 then
         detail = string.format("%s +%d", detail, #matches - 1)
     end
@@ -2563,7 +2619,7 @@ function mod:_hub_roster_buy_rows(current_character_id)
                     local key = purchase_key(character_id, source)
                     local text
                     local disabled = false
-                    if self._ra_purchase_busy[key] then
+                    if purchase_pending_for_character(character_id) then
                         text = "BUYING"
                         disabled = true
                     elseif purchase_armed_state(character_id, source, match.offer) then
@@ -2574,7 +2630,7 @@ function mod:_hub_roster_buy_rows(current_character_id)
                         text = "BUY"
                     end
 
-                    local detail = match.label or compact_match_token(match)
+                    local detail = match.upgrade_from and ("UPG " .. match.label) or (match.label or compact_match_token(match))
                     if #matches > 1 then
                         detail = string.format("%s +%d", detail, #matches - 1)
                     end
@@ -2639,7 +2695,7 @@ function mod:_hub_refresh_buy_state(item)
     end
 
     local key = purchase_key(character_id, source)
-    if self._ra_purchase_busy[key] then
+    if purchase_pending_for_character(character_id) then
         return true, "BUYING", true
     end
 
@@ -2742,102 +2798,72 @@ local function source_display(source_key, target, enabled, result)
     return source_name, "None", timer, "zero", false
 end
 
+-- Read-only presentation of the same eligible offers used by Character Select.
+-- The HUD throttles this snapshot; all clicks re-resolve exact identity in the
+-- existing roster purchase handler, including current wishlist and price checks.
 function mod:get_hub_widget_snapshot()
     if self._ca_runtime_enabled == false or not setting_enabled("hub_widget_enabled") or not is_in_mourningstar() then
         return nil
     end
-
-    local refresh_result = self:_hub_refresh_result_snapshot()
-    if refresh_result then
-        local has_buy = refresh_result.buy1_visible == true or refresh_result.buy2_visible == true
-        local extra_rows = refresh_result.extra_rows or {}
-        for i = 1, #extra_rows do
-            if extra_rows[i].buy_visible == true then
-                has_buy = true
-                break
+    local profile = current_local_profile()
+    local character_id = profile and profile_character_id(profile)
+    local result = character_id and self._rw_results[character_id]
+    local _, a_detail, a_timer = source_display("A", result and result.armoury, setting_enabled("scan_armoury"), result)
+    local _, m_detail, m_timer = source_display("M", result and result.melk, setting_enabled("scan_melk"), result)
+    local rows, upgrades = {}, 0
+    local profiles = background_profiles() or {}
+    local seen = {}
+    for i = 1, #profiles do
+        local p = profiles[i]
+        local id = profile_character_id(p)
+        local r = id and self._rw_results[id]
+        if r and not seen[id] then
+            seen[id] = true
+            for _, source in ipairs({ "A", "M" }) do
+                local target = source_result(r, source)
+                for _, match in ipairs(relevant_matches(target, r)) do
+                    local offer_id = offer_identifier(match.offer)
+                    local key = purchase_key(id, source)
+                    local currency, cost = offer_price_info(match.offer)
+                    local upgrade = match.upgrade_from ~= nil
+                    local pending = purchase_pending_for_character(id)
+                    local suffix = (match.stat == "health" or match.stat == "toughness") and "%" or ""
+                    local label = upgrade and string.format("UPG %s %s→%s%s", STAT_COMPACT[match.stat], tostring(match.upgrade_from), tostring(match.roll), suffix) or (match.label or stat_label(match.stat, match.roll))
+                    local button = self._ra_purchase_busy[key] and "BUYING" or pending and "VERIFYING"
+                        or purchase_armed_state(id, source, match.offer) and "CONFIRM" or "BUY"
+                    rows[#rows + 1] = {
+                        character_id = id, source = source, offer_id = offer_id,
+                        stat = match.stat, roll = tonumber(match.roll), upgrade = upgrade, upgrade_from = match.upgrade_from,
+                        cost = cost, wallet_type = currency, panel_row = true,
+                        title = profile_name(p) .. " / " .. (source == "A" and "Armoury" or "Melk"),
+                        detail = label, price = cost and (tostring(cost) .. (source == "A" and " credits" or " marks")) or "Price unavailable",
+                        buy_text = button, buy_disabled = pending or cost == nil or cost <= 0 or currency == nil,
+                    }
+                    if upgrade then upgrades = upgrades + 1 end
+                end
             end
         end
-
-        return {
-            refresh_active = true,
-            refresh_title = refresh_result.title,
-            refresh_line1 = refresh_result.line1,
-            refresh_line2 = refresh_result.line2,
-            refresh_buy1_visible = refresh_result.buy1_visible,
-            refresh_buy1_text = refresh_result.buy1_text,
-            refresh_buy1_disabled = refresh_result.buy1_disabled,
-            refresh_buy2_visible = refresh_result.buy2_visible,
-            refresh_buy2_text = refresh_result.buy2_text,
-            refresh_buy2_disabled = refresh_result.buy2_disabled,
-            extra_rows = extra_rows,
-            has_buy_buttons = has_buy,
-        }
     end
-
-    local profile = current_local_profile()
-    if not profile then
-        return { operative = "Operative", armoury_detail = "Waiting...", armoury_timer = "--", melk_detail = "Waiting...", melk_timer = "--", extra_rows = {}, has_buy_buttons = false }
+    local now = Application.time_since_launch()
+    local refresh = self._ca_hub_refresh_result
+    if refresh and now >= (tonumber(refresh.expires_at) or 0) then
+        self._ca_hub_refresh_result = nil
+        refresh = nil
     end
-
-    local character_id = profile_character_id(profile)
-    local result = character_id and self._rw_results[character_id] or nil
-    local extra_rows = self:_hub_roster_buy_rows(character_id)
-
-    if not result then
-        return {
-            operative = profile_name(profile),
-            armoury_detail = "Scanning...", armoury_timer = "--",
-            melk_detail = "Scanning...", melk_timer = "--",
-            extra_rows = extra_rows, has_buy_buttons = #extra_rows > 0,
-        }
+    local feedback = self._ca_hub_purchase_feedback
+    if feedback and now >= feedback.expires_at then
+        self._ca_hub_purchase_feedback = nil
+        feedback = nil
     end
-
-    local _, armoury_detail, armoury_timer, armoury_state, armoury_match = source_display("A", result.armoury, setting_enabled("scan_armoury"), result)
-    local _, melk_detail, melk_timer, melk_state, melk_match = source_display("M", result.melk, setting_enabled("scan_melk"), result)
-    local armoury_buy_visible, armoury_buy_text, armoury_buy_disabled, _, armoury_buy_detail = self:_hub_live_buy_state(profile, result, "A")
-    local melk_buy_visible, melk_buy_text, melk_buy_disabled, _, melk_buy_detail = self:_hub_live_buy_state(profile, result, "M")
-
-    if armoury_buy_detail then
-        armoury_detail = armoury_buy_detail
-    end
-    if melk_buy_detail then
-        melk_detail = melk_buy_detail
-    end
-
-    local rows = {}
-    for i = 1, #extra_rows do
-        local row = extra_rows[i]
-        rows[i] = {
-            line = string.format("%s • %s • %s", row.operative or "Operative", row.store or "STORE", row.summary or "Curio"),
-            buy_visible = true,
-            buy_text = row.buy_text,
-            buy_disabled = row.buy_disabled,
-            character_id = row.character_id,
-            source = row.source,
-            offer_id = row.offer_id,
-            stat = row.stat,
-            roll = row.roll,
-        }
-    end
-
+    local status, kind = "Hold interact key for matches", "normal"
+    if next(self._ra_purchase_busy) then status, kind = "Buying...", "normal"
+    elseif next(self._ca_purchase_verify) then status, kind = "Verifying purchase...", "normal"
+    elseif feedback then status, kind = feedback.text, feedback.kind
+    elseif refresh then status, kind = refresh.is_test and "Test refresh complete" or "Store refresh complete - hold interact", "success" end
     return {
-        operative = profile_name(profile),
-        armoury_detail = armoury_detail,
-        armoury_timer = armoury_timer,
-        armoury_state = armoury_state,
-        armoury_match = armoury_match == true,
-        armoury_buy_visible = armoury_buy_visible,
-        armoury_buy_text = armoury_buy_text,
-        armoury_buy_disabled = armoury_buy_disabled,
-        melk_detail = melk_detail,
-        melk_timer = melk_timer,
-        melk_state = melk_state,
-        melk_match = melk_match == true,
-        melk_buy_visible = melk_buy_visible,
-        melk_buy_text = melk_buy_text,
-        melk_buy_disabled = melk_buy_disabled,
-        extra_rows = rows,
-        has_buy_buttons = armoury_buy_visible or melk_buy_visible or #rows > 0,
+        armoury_timer = a_timer ~= "" and a_timer or a_detail or "--",
+        melk_timer = m_timer ~= "" and m_timer or m_detail or "--",
+        rows = rows, upgrades = upgrades, status = status, status_kind = kind,
     }
 end
 
@@ -2918,6 +2944,16 @@ end
 function mod:_apply_badges(view)
     local widgets = view and view._character_list_widgets
     if type(widgets) ~= "table" then
+        return
+    end
+
+    if view._ca_character_layout and view._ca_character_layout.compact_fallback then
+        for _, widget in ipairs(widgets) do
+            if widget.content and widget.content.ra_visible ~= false then
+                widget.content.ra_visible = false
+                widget.dirty = true
+            end
+        end
         return
     end
 
@@ -3075,7 +3111,7 @@ function mod:_purchase_remote_match(profile, source, expected_match)
     end
 
     local key = purchase_key(character_id, source)
-    if self._ra_purchase_busy[key] then
+    if purchase_pending_for_character(character_id) then
         return
     end
 
@@ -3115,7 +3151,8 @@ function mod:_purchase_remote_match(profile, source, expected_match)
     end
 
     self._ra_purchase_busy[key] = true
-    self:_clear_purchase_arm(character_id, source)
+    self:_clear_purchase_arm(character_id, "A")
+    self:_clear_purchase_arm(character_id, "M")
 
     local ok, store_promise = pcall(function()
         return store_interface[function_name](store_interface, Application.time_since_launch(), character_id)
@@ -3154,7 +3191,8 @@ function mod:_purchase_remote_match(profile, source, expected_match)
             or not valid_primary_roll(stat, fresh_roll)
             or not valid_primary_roll(expected_stat, expected_roll)
             or tonumber(fresh_roll) ~= expected_roll
-            or remaining_needed(self._rw_results[character_id], stat) <= 0 then
+            or not setting_enabled(source == "A" and "scan_armoury" or "scan_melk")
+            or not match_need(self._rw_results[character_id], stat, fresh_roll) then
             self._ra_purchase_busy[key] = nil
             self:echo("Curios Auspex: the rechecked item no longer matches your wishlist. Nothing was purchased.")
             request_target_store_refresh()
@@ -3213,6 +3251,11 @@ function mod:_purchase_remote_match(profile, source, expected_match)
                     error(string.format("Insufficient %s (%d needed, %d available)", tostring(wallet_type), cost, balance))
                 end
 
+                if self._ca_runtime_enabled == false or not self._ra_purchase_busy[key]
+                    or not setting_enabled(source == "A" and "scan_armoury" or "scan_melk")
+                    or not match_need(self._rw_results[character_id], stat, fresh_roll) then
+                    error("Curio no longer matches the current wishlist")
+                end
                 local store_service = Managers.data_service and Managers.data_service.store
                 if not store_service or type(store_service.purchase_item_with_wallet) ~= "function" then
                     error("StoreService.purchase_item_with_wallet unavailable")
@@ -3228,6 +3271,7 @@ function mod:_purchase_remote_match(profile, source, expected_match)
         -- Always release the busy latch even if the backend resolves with nil.
         self._ra_purchase_busy[key] = nil
         if result == nil then
+            if is_in_mourningstar() then self._ca_hub_purchase_feedback = { text = "No purchase result; check inventory", kind = "warning", expires_at = Application.time_since_launch() + HUB_POST_PURCHASE_RESULT_SECONDS } end
             self:echo("Curios Auspex: purchase returned no result. Inventory was not assumed changed.")
             return
         end
@@ -3267,8 +3311,9 @@ function mod:_purchase_remote_match(profile, source, expected_match)
             deadline_t = Application.time_since_launch() + PURCHASE_VERIFY_TIMEOUT_SECONDS,
         }
         info_log(self,
-            "[CA PURCHASE] PENDING | operative=%s | source=%s | stat=%s | roll=%s | verification=existing_refreshes | extra_backend_requests=0 | no_retry=true",
-            tostring(profile_name(profile)), tostring(source), tostring(expected_match.stat), tostring(expected_match.roll))
+            "[CA PURCHASE] PENDING | operative=%s | source=%s | stat=%s | roll=%s | match_kind=%s | upgrade_from=%s | verification=existing_refreshes | extra_backend_requests=0 | no_retry=true",
+            tostring(profile_name(profile)), tostring(source), tostring(expected_match.stat), tostring(expected_match.roll),
+            expected_match.upgrade_from and "upgrade" or "need", tostring(expected_match.upgrade_from or "none"))
 
         -- Force both inventory and the affected store to refresh so Owned X/Y and
         -- the vendor line update immediately after a successful purchase.
@@ -3285,6 +3330,7 @@ function mod:_purchase_remote_match(profile, source, expected_match)
         return result
     end):catch(function(error)
         self._ra_purchase_busy[key] = nil
+        if is_in_mourningstar() then self._ca_hub_purchase_feedback = { text = "Purchase failed; see console", kind = "warning", expires_at = Application.time_since_launch() + HUB_POST_PURCHASE_RESULT_SECONDS } end
         warning_log(self, "[CA %s] Purchase failed for %s %s: %s", VERSION, tostring(character_id), tostring(source), safe_tostring(error))
         self:echo("Curios Auspex: purchase failed. Nothing was intentionally retried. Check the console log.")
     end)
@@ -3292,18 +3338,22 @@ end
 
 function mod:_handle_buy_press(profile, source, target, result, expected_match)
     local character_id = profile_character_id(profile)
-    if not character_id or not expected_match then
+    if not character_id or not expected_match or purchase_pending_for_character(character_id) then
         return
     end
 
     -- Re-resolve the exact offer against the current relevant list before even
     -- arming confirmation. This prevents a stale root button from targeting a
     -- different item after inventory/settings/store state changes underneath it.
-    local expected_offer_id = safe_tostring(offer_identifier(expected_match.offer))
+    local raw_expected_id = offer_identifier(expected_match.offer)
+    if raw_expected_id == nil then return end
+    local expected_offer_id = safe_tostring(raw_expected_id)
     local matches = relevant_matches(target, result)
     local match
     for i = 1, #matches do
-        if safe_tostring(offer_identifier(matches[i].offer)) == expected_offer_id then
+        if safe_tostring(offer_identifier(matches[i].offer)) == expected_offer_id
+            and matches[i].stat == expected_match.stat
+            and tonumber(matches[i].roll) == tonumber(expected_match.roll) then
             match = matches[i]
             break
         end
@@ -3420,6 +3470,16 @@ function mod:_handle_hub_roster_buy_press(row_target)
         return
     end
 
+    if row.panel_row then
+        local currency, cost = offer_price_info(match.offer)
+        local armed = purchase_armed_state(character_id, row.source, match.offer)
+        if purchase_pending_for_character(character_id) or currency ~= row.wallet_type or cost ~= row.cost
+            or match.upgrade_from ~= row.upgrade_from or (row.buy_text == "CONFIRM") ~= armed then
+            self:echo("Curios Auspex: this offer changed; review the refreshed row before buying.")
+            return
+        end
+    end
+
     debug_log(
         "Mourningstar roster BUY click character=%s source=%s offer=%s label=%s",
         tostring(character_id), tostring(row.source), expected_offer_id, tostring(match.label)
@@ -3494,34 +3554,22 @@ end
 local function match_detail_lines(result)
     local lines = {}
     local function append_source(name, data)
-        local remaining_by_stat = {}
-        for i = 1, #STAT_ORDER do
-            local stat = STAT_ORDER[i]
-            remaining_by_stat[stat] = remaining_needed(result, stat)
-        end
-
-        for i = 1, #data.matches do
-            local match = data.matches[i]
-            local stat = match.stat
-            local remaining = stat and remaining_by_stat[stat] or 0
-            if stat and wanted_stat(stat) and remaining > 0 then
-                remaining_by_stat[stat] = remaining - 1
-                local offer = match.offer
-                local price_text = ""
-                local price = offer and offer.price
-                if type(price) == "table" then
-                    local amount = price.amount
-                    local currency = price.type or price.currency or ""
-                    if type(amount) == "table" then
-                        currency = amount.type or amount.currency or currency
-                        amount = amount.amount or amount.value
-                    end
-                    if amount ~= nil then
-                        price_text = string.format(" - %s %s", tostring(amount), tostring(currency))
-                    end
+        for _, match in ipairs(relevant_matches(data, result)) do
+            local offer = match.offer
+            local price_text = ""
+            local price = offer and offer.price
+            if type(price) == "table" then
+                local amount = price.amount
+                local currency = price.type or price.currency or ""
+                if type(amount) == "table" then
+                    currency = amount.type or amount.currency or currency
+                    amount = amount.amount or amount.value
                 end
-                lines[#lines + 1] = string.format("%s: %s%s", name, match.label, price_text)
+                if amount ~= nil then
+                    price_text = string.format(" - %s %s", tostring(amount), tostring(currency))
+                end
             end
+            lines[#lines + 1] = string.format("%s: %s%s", name, match_display_label(match), price_text)
         end
     end
 
@@ -3621,42 +3669,27 @@ local CA_ROW_HEIGHT = 110
 local CA_BUY_GAP = 4
 
 local function ca_screen_size(view)
-    if view and view.scenegraph_size then
-        local ok, size = pcall(view.scenegraph_size, view, "screen")
-        if ok and type(size) == "table" and tonumber(size[1]) and tonumber(size[2]) then
-            return tonumber(size[1]), tonumber(size[2])
+    local scenegraph = view and view._ui_scenegraph
+    if scenegraph and UIScenegraph and type(UIScenegraph.get_size) == "function" then
+        local ok, w, h = pcall(UIScenegraph.get_size, scenegraph, "screen", view._render_scale)
+        if ok and type(w) == "number" and type(h) == "number"
+            and w > 0 and h > 0 and w < math.huge and h < math.huge then
+            return w, h, true
         end
     end
-
-    local screen = view and view._ui_scenegraph and view._ui_scenegraph.screen
-    local size = screen and screen.size
-    if type(size) == "table" and tonumber(size[1]) and tonumber(size[2]) then
-        return tonumber(size[1]), tonumber(size[2])
-    end
-
-    return 1920, 1080
+    -- Useful as a last-resort initial canvas, but never evidence that a live resize settled.
+    return 1920, 1080, false
 end
-
 
 local function ca_window_size(view)
-    -- Optional diagnostic only. Character Select side placement is derived from
-    -- Darktide's native scenegraph geometry below because the application window
-    -- size can differ from the active Character Select presentation geometry.
-    if Window and type(Window.rect) == "function" then
-        local ok, _x, _y, width, height = pcall(Window.rect)
-        width = ok and tonumber(width) or nil
-        height = ok and tonumber(height) or nil
-        if width and height and width > 0 and height > 0 then
-            return width, height, "window_rect_logical"
-        end
+    local r = RESOLUTION_LOOKUP
+    if r and type(r.width) == "number" and type(r.height) == "number"
+        and r.width > 0 and r.height > 0 then
+        return r.width, r.height, "ui_resolution"
     end
-
-    -- Keep a useful diagnostic fallback when the Window API is unavailable.
-    -- This value does not decide LEFT versus RIGHT.
-    local width, height = ca_screen_size(view)
-    return width, height, "logical_fallback"
+    local w, h = ca_screen_size(view)
+    return w, h, "logical_fallback"
 end
-
 
 local function ca_character_select_side_setting()
     -- Stability lock: Character Select placement is automatic. The rail uses the
@@ -3697,7 +3730,10 @@ local function ca_capture_native_character_geometry(view)
     local baseline = view._ca_mask_baseline
     local native_position_x = baseline and tonumber(baseline.x) or current_position_x
     local native_width = baseline and tonumber(baseline.width) or tonumber(mask.size[1]) or 600
+    local current_width = tonumber(mask.size[1]) or native_width
+    -- A centered mask's left edge changes by half the width delta as well as local X.
     local native_mask_left = current_mask_left - current_position_x + (native_position_x or 0)
+        + (current_width - native_width) * 0.5
     local native_mask_right = native_mask_left + native_width
 
     local geometry = {
@@ -3768,6 +3804,9 @@ local function ca_character_select_layout(view)
     end
 
     local absolute_left = pivot_x + left_edge
+    local compact_fallback = absolute_left < CA_SCREEN_MARGIN
+        or pivot_x + right_edge > geometry.screen_width - CA_SCREEN_MARGIN
+        or geometry.screen_height < 300
     local key = string.format(
         "%s:%s:%d:%d:%d:%d",
         side,
@@ -3804,6 +3843,7 @@ local function ca_character_select_layout(view)
         left_fits_native_canvas = left_fits_native_canvas,
         buy_width = 68,
         external = true,
+        compact_fallback = compact_fallback,
     }
 end
 
@@ -3946,7 +3986,7 @@ local function install_character_select_passes()
         value = "content/ui/materials/backgrounds/default_square",
         visibility_function = function(content) return content.ra_visible == true end,
         change_function = auspex_background_change,
-        style = { horizontal_alignment = "left", vertical_alignment = "center", size = inner_size, offset = inner_offset, color = { 236, 16, 24, 20 } },
+        style = { horizontal_alignment = "left", vertical_alignment = "center", size = inner_size, offset = inner_offset, color = { 250, 18, 26, 22 } },
     }
 
     passes[#passes + 1] = {
@@ -3954,7 +3994,7 @@ local function install_character_select_passes()
         style_id = "ra_auspex_gradient",
         value = "content/ui/materials/masks/gradient_horizontal_sides_dynamic_02",
         visibility_function = function(content) return content.ra_visible == true end,
-        style = { horizontal_alignment = "left", vertical_alignment = "center", size = inner_size, offset = { inner_offset[1], inner_offset[2], 106 }, color = { 110, 108, 138, 84 } },
+        style = { horizontal_alignment = "left", vertical_alignment = "center", size = inner_size, offset = { inner_offset[1], inner_offset[2], 106 }, color = { 132, 81, 112, 87 } },
     }
 
     passes[#passes + 1] = {
@@ -3989,7 +4029,7 @@ local function install_character_select_passes()
         value = "content/ui/materials/frames/frame_tile_2px",
         visibility_function = function(content) return content.ra_visible == true end,
         change_function = auspex_frame_change,
-        style = { horizontal_alignment = "left", vertical_alignment = "center", size = tab_size, offset = tab_offset, color = { 215, 122, 129, 102 } },
+        style = { horizontal_alignment = "left", vertical_alignment = "center", size = tab_size, offset = tab_offset, color = { 236, 131, 141, 107 } },
     }
 
     passes[#passes + 1] = {
@@ -3997,7 +4037,7 @@ local function install_character_select_passes()
         style_id = "ra_auspex_corner",
         value = "content/ui/materials/frames/frame_corner_2px",
         visibility_function = function(content) return content.ra_visible == true end,
-        style = { horizontal_alignment = "left", vertical_alignment = "center", size = tab_size, offset = { tab_offset[1], tab_offset[2], 108 }, color = { 236, 155, 151, 108 } },
+        style = { horizontal_alignment = "left", vertical_alignment = "center", size = tab_size, offset = { tab_offset[1], tab_offset[2], 108 }, color = { 255, 181, 164, 109 } },
     }
 
     passes[#passes + 1] = {
@@ -4021,7 +4061,7 @@ local function install_character_select_passes()
         style_id = "ra_auspex_divider",
         value = "content/ui/materials/dividers/divider_line_01",
         visibility_function = function(content) return content.ra_visible == true end,
-        style = { horizontal_alignment = "left", vertical_alignment = "center", size = { 314, 1 }, offset = { -328, -7, 111 }, color = { 125, 123, 127, 111 } },
+        style = { horizontal_alignment = "left", vertical_alignment = "center", size = { 314, 1 }, offset = { -328, -7, 111 }, color = { 165, 161, 141, 85 } },
     }
 
     passes[#passes + 1] = {
@@ -4272,14 +4312,17 @@ function mod:_sync_character_select_layout(view)
     local widgets = view._character_list_widgets
     if type(widgets) == "table" then
         for i = 1, #widgets do
-            ca_apply_character_row_layout(widgets[i], layout)
+            if not layout.compact_fallback then
+                ca_apply_character_row_layout(widgets[i], layout)
+            end
         end
     end
 
     if changed then
         debug_log(
-            "Character Select layout LOCK side=%s rail=%d left=%.1f right=%.1f pivot=%.1f native_mask=%.1f..%.1f logical=%dx%d left_candidate_world=%.1f margin=%d left_fits=%s runtime_diag=%dx%d source=%s",
+            "Character Select layout LOCK side=%s compact=%s rail=%d left=%.1f right=%.1f pivot=%.1f native_mask=%.1f..%.1f logical=%dx%d left_candidate_world=%.1f margin=%d left_fits=%s runtime_diag=%dx%d source=%s",
             tostring(layout.side),
+            tostring(layout.compact_fallback == true),
             layout.width,
             layout.left_edge,
             layout.right_edge,
@@ -4357,7 +4400,28 @@ local function ca_store_timer_header_definition()
             style_id = "background",
             value = "content/ui/materials/backgrounds/default_square",
             visibility_function = function(content) return content.visible == true end,
-            style = { size = CA_STORE_TIMER_HEADER_SIZE, offset = { 0, 0, 1 }, color = { 238, 16, 24, 20 } },
+            style = { size = CA_STORE_TIMER_HEADER_SIZE, offset = { 0, 0, 1 }, color = { 250, 16, 24, 20 } },
+        },
+        {
+            pass_type = "texture",
+            style_id = "trim_gradient",
+            value = "content/ui/materials/gradients/gradient_vertical",
+            visibility_function = function(content) return content.visible == true end,
+            style = { size = CA_STORE_TIMER_HEADER_SIZE, offset = { 0, 0, 2 }, color = { 100, 88, 122, 90 } },
+        },
+        {
+            pass_type = "texture",
+            style_id = "footer_bracket",
+            value = "content/ui/materials/dividers/horizontal_frame_big_lower",
+            visibility_function = function(content) return content.visible == true and content.bracket_visible == true end,
+            style = { size = { CA_RAIL_FULL_WIDTH, 22 }, offset = { 0, 27, 3 }, color = { 255, 232, 235, 226 } },
+        },
+        {
+            pass_type = "texture",
+            style_id = "footer_corners",
+            value = "content/ui/materials/frames/frame_corner_2px",
+            visibility_function = function(content) return content.visible == true end,
+            style = { size = CA_STORE_TIMER_HEADER_SIZE, offset = { 0, 0, 4 }, color = { 255, 186, 171, 117 } },
         },
         {
             pass_type = "texture",
@@ -4479,6 +4543,8 @@ local function ca_apply_store_timer_header_layout(widget, layout)
     local full = layout.mode == "full"
     ca_set_size(style.background, width, CA_STORE_TIMER_HEADER_SIZE[2])
     ca_set_size(style.frame, width, CA_STORE_TIMER_HEADER_SIZE[2])
+    ca_set_size(style.trim_gradient, width, CA_STORE_TIMER_HEADER_SIZE[2])
+    ca_set_size(style.footer_corners, width, CA_STORE_TIMER_HEADER_SIZE[2])
 
     if full then
         ca_set_size(style.divider, 1, 18)
@@ -4568,6 +4634,10 @@ function mod:_ensure_store_timer_header(view)
 end
 
 function mod:_sync_store_timer_header(view)
+    if view and view._ca_character_layout and view._ca_character_layout.compact_fallback then
+        self:_destroy_store_timer_header(view)
+        return
+    end
     local widget = self:_ensure_store_timer_header(view)
     if not widget then
         return
@@ -4594,13 +4664,22 @@ function mod:_sync_store_timer_header(view)
         and x ~= nil
         and y ~= nil
 
+    local bracket_height = y and math.floor(math.min(22, layout.screen_height - CA_SCREEN_MARGIN - y - 27)) or 0
+    local bracket_visible = bracket_height >= 12
     local changed = content.visible ~= visible
+        or content.bracket_visible ~= bracket_visible
         or content.armoury_visible ~= armoury_visible
         or content.melk_visible ~= melk_visible
         or content.armoury_timer ~= armoury_timer
         or content.melk_timer ~= melk_timer
 
     content.visible = visible
+    content.bracket_visible = bracket_visible
+    if bracket_visible and widget.ca_footer_bracket_height ~= bracket_height then
+        ca_set_size(widget.style.footer_bracket, layout.width, bracket_height)
+        widget.ca_footer_bracket_height = bracket_height
+        changed = true
+    end
     content.armoury_visible = armoury_visible
     content.melk_visible = melk_visible
     content.armoury_timer = armoury_timer
@@ -4659,7 +4738,7 @@ local function ca_buy_visual_change(content, style)
     end
 end
 
-local function ca_buy_root_widget_definition()
+local function ca_buy_root_widget_definition(terminal_skin)
     local text_style = table.clone(UIFontSettings.body_small)
     text_style.font_size = 12
     text_style.horizontal_alignment = "left"
@@ -4673,7 +4752,7 @@ local function ca_buy_root_widget_definition()
     text_style.offset = { 0, 0, 4 }
     text_style.ca_role = "text"
 
-    return UIWidget.create_definition({
+    local passes = {
         {
             pass_type = "hotspot",
             content_id = "hotspot",
@@ -4715,7 +4794,25 @@ local function ca_buy_root_widget_definition()
             change_function = ca_buy_visual_change,
             style = text_style,
         },
-    }, "screen", nil, CA_BUY_SIZE)
+    }
+    if terminal_skin then
+        local visible = passes[2].visibility_function
+        passes[#passes + 1] = {
+            pass_type = "texture", style_id = "ca_inbox_gradient",
+            value = "content/ui/materials/gradients/gradient_vertical",
+            visibility_function = visible,
+            style = { size = CA_BUY_SIZE, offset = {0, 0, 2}, color = {120, 93, 125, 85} },
+        }
+        passes[#passes + 1] = {
+            pass_type = "texture", style_id = "ca_inbox_corners",
+            value = "content/ui/materials/frames/frame_corner_2px",
+            visibility_function = visible,
+            style = { size = CA_BUY_SIZE, offset = {0, 0, 3}, color = {255, 211, 204, 145} },
+        }
+        -- Above our row bands; text and hotspot retain their original behavior.
+        for _, pass in ipairs(passes) do pass.style.offset[3] = pass.style.offset[3] + 7 end
+    end
+    return UIWidget.create_definition(passes, "screen", nil, CA_BUY_SIZE)
 end
 
 local function ca_buy_widget_key(index, source, button_index)
@@ -4774,7 +4871,8 @@ function mod:_destroy_buy_buttons(view)
 end
 
 function mod:_activate_buy_button(view, widget)
-    if view and view._ca_resolution_changed_while_open then
+    if view and (view._ca_resolution_changed_while_open or view._is_main_menu_open == true
+        or Application.time_since_launch() < (view._ca_resolution_guard_until or 0)) then
         return
     end
 
@@ -4785,6 +4883,10 @@ function mod:_activate_buy_button(view, widget)
 
     local hotspot = content.hotspot
     if hotspot and hotspot.disabled then
+        return
+    end
+
+    if type(content.ra_slot_index) == "number" and not self:_ca_sidebar_buy_click_visible(view, widget) then
         return
     end
 
@@ -4833,7 +4935,7 @@ function mod:_ensure_buy_buttons(view)
                 local key = ca_buy_widget_key(i, source, button_index)
                 if not view._ca_buy_root_widgets[key] then
                     local name = string.format("ca_buy_root_t31_%d_%s_%d", i, source, button_index)
-                    local ok, widget = pcall(view._create_widget, view, name, ca_buy_root_widget_definition())
+                    local ok, widget = pcall(view._create_widget, view, name, ca_buy_root_widget_definition(true))
                     if ok and widget then
                         widget.content.visible = false
                         widget.content.ra_source = source
@@ -4865,6 +4967,8 @@ local function ca_apply_buy_widget_layout(widget, layout)
     ca_set_size(style.background, width, CA_BUY_SIZE[2])
     ca_set_size(style.frame, width, CA_BUY_SIZE[2])
     ca_set_size(style.text, width, CA_BUY_SIZE[2])
+    ca_set_size(style.ca_inbox_gradient, width, CA_BUY_SIZE[2])
+    ca_set_size(style.ca_inbox_corners, width, CA_BUY_SIZE[2])
     style.text.ca_single_font_size = layout.mode == "full" and 12 or (layout.mode == "compact" and 11 or 10)
     style.text.ca_multi_font_size = layout.mode == "full" and 8 or 8
     style.hotspot.ca_layout_key = layout.key
@@ -4909,6 +5013,468 @@ local function _buy_root_position(view, slot, source, button_index, total_matche
         (tonumber(pivot_world[2]) or 0) + (tonumber(slot_offset[2]) or 0) + centered_y
 end
 
+-- Root BUY widgets bypass the native grid's clipping surface. Hide the whole
+-- button unless it fits inside the visible vertical viewport, and use the same
+-- test again at click time (scrolling can move a row before the next sync).
+function mod:_ca_sidebar_buy_fits(view, y)
+    local scenegraph = view and view._ui_scenegraph
+    local mask = scenegraph and scenegraph.character_grid_mask
+    if not mask or type(mask.size) ~= "table" or type(y) ~= "number" then return false end
+    local ok, pos = pcall(UIScenegraph.world_position, scenegraph, "character_grid_mask")
+    local top = ok and pos and tonumber(pos[2])
+    local height = tonumber(mask.size[2])
+    if not top or not height or height <= 0 then return false end
+    local bottom = top + height
+    local layout = view._ca_character_layout
+    if layout and layout.screen_height then bottom = math.min(bottom, layout.screen_height - CA_SCREEN_MARGIN) end
+    return y >= top + 1 and y + CA_BUY_SIZE[2] <= bottom - 1
+end
+
+function mod:_ca_sidebar_buy_click_visible(view, widget)
+    if not view or view._ca_compact_open then return false end
+    local c = widget.content
+    local slot = view._character_list_widgets and view._character_list_widgets[c.ra_slot_index]
+    local profile = slot and slot.content and slot.content.profile
+    local id = profile_character_id(profile)
+    if not id or id ~= profile_character_id(c.profile) then return false end
+    if view._character_list_grid and not view._character_list_grid:is_widget_visible(slot) then return false end
+    local result = self._rw_results[id]
+    local target = result and (c.ra_source == "A" and result.armoury or result.melk)
+    local matches = result and relevant_matches(target, result) or {}
+    local match = matches[c.ra_button_index]
+    if not match or not c.ra_match or offer_identifier(match.offer) ~= offer_identifier(c.ra_match.offer) then return false end
+    local x, y = _buy_root_position(view, slot, c.ra_source, c.ra_button_index, #matches)
+    local offset = widget.offset
+    return x ~= nil and self:_ca_sidebar_buy_fits(view, y) and offset ~= nil
+        and math.abs(x - offset[1]) <= 1 and math.abs(y - offset[2]) <= 1
+end
+
+-- Narrow-canvas fallback. This only reads existing cached results and forwards
+-- explicit clicks to the same root BUY handler used by the full rail.
+local function ca_compact_cancel(view)
+    for _, widget in pairs(view._ca_compact_widgets or {}) do
+        local c = widget.content
+        if c.ra_source and c.profile then
+            local id = profile_character_id(c.profile)
+            if id then
+                mod:_clear_purchase_arm(id, c.ra_source)
+            end
+        end
+    end
+end
+
+local function ca_compact_hide(view, close)
+    if close then
+        if view._ca_compact_open then ca_compact_cancel(view) end
+        view._ca_compact_open = nil
+        view._ca_compact_page = 1
+        view._ca_inbox_snapshot = nil
+    end
+    for _, widget in pairs(view._ca_compact_widgets or {}) do
+        widget.content.visible = false
+        if widget.content.hotspot then
+            widget.content.hotspot.disabled = true
+        end
+        widget.dirty = true
+    end
+end
+
+local function ca_compact_panel_geometry(layout)
+    local width, height = layout.screen_width, layout.screen_height
+    if width < 360 or height < 280 then
+        return nil
+    end
+    local w = math.min(520, width - 2 * CA_SCREEN_MARGIN)
+    local h = 252
+    return math.floor((width - w) / 2), math.min(72, height - h - CA_SCREEN_MARGIN), w, h
+end
+
+local function ca_inbox_geometry(view, layout)
+    local x, y, w, h = ca_compact_panel_geometry(layout)
+    if not x or layout.compact_fallback then
+        return x, y, w, h, x
+    end
+    -- Mount the launcher on the rail, just above the stock list viewport.
+    -- The viewport mask is stationary; the grid content pivot scrolls.
+    local rail_x = layout.absolute_left
+    local scenegraph = view._ui_scenegraph
+    local ok, mask_position = pcall(UIScenegraph.world_position, scenegraph, "character_grid_mask")
+    local top = ok and mask_position and tonumber(mask_position[2]) or 104
+    y = math.floor(math.max(CA_SCREEN_MARGIN, math.min(top - 36, layout.screen_height - h - CA_SCREEN_MARGIN)))
+    w = layout.width
+    x = math.floor(math.max(CA_SCREEN_MARGIN, math.min(rail_x, layout.screen_width - w - CA_SCREEN_MARGIN)))
+    local launch_x = math.floor(rail_x + layout.width - 152 - 8)
+    return x, y, w, h, launch_x
+end
+
+-- Stock terminal materials, with inbox-local styles. Never mutate the stock
+-- templates or replace this mod's guarded callbacks with stock button input.
+local function ca_inbox_visible(content)
+    return content.visible == true
+end
+
+local function ca_inbox_texture(role, material, z, color)
+    return {
+        pass_type = "texture", style_id = role, value = material,
+        visibility_function = ca_inbox_visible,
+        style = { offset = {0, 0, z}, size = {1, 1}, color = color },
+    }
+end
+
+local function ca_compact_text_definition(name)
+    local passes = {}
+    local square = "content/ui/materials/backgrounds/default_square"
+    local gradient = "content/ui/materials/gradients/gradient_vertical"
+    local line = "content/ui/materials/dividers/divider_line_01"
+    if name == "rail_crown" then
+        local trim = ca_inbox_texture("crown", "content/ui/materials/dividers/horizontal_frame_big_lower", 1,
+            {255, 232, 235, 226})
+        -- The account wallet also turns its lower frame over for the upper edge.
+        trim.pass_type = "texture_uv"
+        trim.value_id = "ca_wallet_trim_upper"
+        trim.style.uvs = {{0, 1}, {1, 0}}
+        passes[1] = trim
+    elseif name == "rail_masthead" then
+        passes[1] = ca_inbox_texture("mast_fill", square, 0, {252, 23, 33, 27})
+        passes[2] = ca_inbox_texture("mast_glaze", gradient, 1, {135, 83, 110, 80})
+        passes[3] = ca_inbox_texture("mast_frame", "content/ui/materials/frames/frame_tile_2px", 2, {255, 150, 150, 112})
+        passes[4] = ca_inbox_texture("mast_corners", "content/ui/materials/frames/frame_corner_2px", 3, {255, 208, 185, 118})
+        local typeface = table.clone(UIFontSettings.header_1 or UIFontSettings.body_small)
+        typeface.offset = { 13, 0, 6 }
+        typeface.horizontal_alignment = "left"
+        typeface.vertical_alignment = "top"
+        typeface.text_horizontal_alignment = "left"
+        typeface.text_vertical_alignment = "center"
+        typeface.font_size = 16
+        typeface.text_color = {255, 247, 203, 104}
+        passes[5] = { pass_type = "text", style_id = "mast_title", value_id = "text", value = "",
+            visibility_function = ca_inbox_visible, style = typeface }
+    elseif name == "plate" then
+        passes[1] = ca_inbox_texture("background", square, 1, {255, 16, 22, 18})
+        passes[2] = ca_inbox_texture("gradient", gradient, 2, {110, 65, 97, 72})
+        passes[3] = ca_inbox_texture("frame", "content/ui/materials/frames/frame_tile_2px", 3, {255, 124, 135, 104})
+        passes[4] = ca_inbox_texture("corners", "content/ui/materials/frames/frame_corner_2px", 4, {255, 181, 169, 118})
+    elseif string.sub(name, 1, 4) == "band" then
+        passes[1] = ca_inbox_texture("band", square, 3, {225, 41, 51, 41})
+        if name ~= "band_header" then
+            passes[2] = ca_inbox_texture("shade", gradient, 4, {110, 69, 92, 67})
+        end
+    elseif name == "divider" then
+        passes[1] = ca_inbox_texture("divider", line, 4, {210, 198, 162, 97})
+    else
+        local store = name == "store_a" or name == "store_m"
+        local timer = name == "time_a" or name == "time_m"
+        local style = table.clone((store and UIFontSettings.header_1) or UIFontSettings.body_small)
+        style.offset = { 12, 0, 6 }
+        style.horizontal_alignment = "left"
+        style.vertical_alignment = "top"
+        style.text_horizontal_alignment = (store or timer or name == "position") and "center" or "left"
+        style.text_vertical_alignment = "center"
+        style.font_size = store and 12 or (timer and 11 or 13)
+        style.text_color = store and {255, 244, 198, 92}
+            or (timer and {255, 220, 210, 187} or {255, 233, 237, 218})
+        passes[1] = {
+            pass_type = "text", style_id = "text", value_id = "text", value = "",
+            visibility_function = ca_inbox_visible, style = style,
+        }
+    end
+    return UIWidget.create_definition(passes, "screen", nil, {1, 1})
+end
+
+local function ca_compact_widget(view, name, button, callback)
+    view._ca_compact_widgets = view._ca_compact_widgets or {}
+    local widget = view._ca_compact_widgets[name]
+    if widget then
+        return widget
+    end
+    local def = button and ca_buy_root_widget_definition(true) or ca_compact_text_definition(name)
+    local ok, created = pcall(view._create_widget, view, "ca_compact_" .. name, def)
+    if not ok or not created then
+        return nil
+    end
+    created.content.visible = false
+    if button then
+        created.content.hotspot.disabled = true
+        created.content.hotspot.pressed_callback = function()
+            local c = created.content
+            if c.visible == true and not c.hotspot.disabled
+                and view._is_main_menu_open ~= true and not view._ca_resolution_changed_while_open
+                and Application.time_since_launch() >= (view._ca_resolution_guard_until or 0) then
+                callback(created)
+            end
+        end
+    end
+    view._ca_compact_widgets[name] = created
+    view._widgets[#view._widgets + 1] = created
+    return created
+end
+
+local function ca_compact_place(widget, x, y, w, h, text, visible, enabled)
+    if not widget then return end
+    local c = widget.content
+    local offset = widget.offset or {}
+    local disabled = not (visible and enabled)
+    if offset[1] ~= x or offset[2] ~= y or offset[3] ~= 510 then
+        widget.offset = {x, y, 510}
+        widget.dirty = true
+    end
+    if widget.ca_compact_w ~= w or widget.ca_compact_h ~= h then
+        for _, style in pairs(widget.style) do
+            local padding = style == widget.style.mast_title and 204
+                or (not c.hotspot and style == widget.style.text and 16 or 0)
+            ca_set_size(style, math.max(1, w - padding), h)
+        end
+        widget.ca_compact_w = w
+        widget.ca_compact_h = h
+        widget.dirty = true
+    end
+    if c.visible ~= visible or c.text ~= text or (c.hotspot and c.hotspot.disabled ~= disabled) then
+        c.visible = visible
+        c.text = text
+        if c.hotspot then c.hotspot.disabled = disabled end
+        widget.dirty = true
+    end
+end
+
+local function ca_compact_offers(view)
+    local list, seen = {}, {}
+    for roster_index, profile in ipairs(view._character_profiles or {}) do
+        local id = profile_character_id(profile)
+        local result = id and mod._rw_results[id]
+        if result and not seen[id] then
+            seen[id] = true
+            for _, source in ipairs({"A", "M"}) do
+                local target = source_result(result, source)
+                if setting_enabled(source == "A" and "scan_armoury" or "scan_melk") and target and target.status == "ok" then
+                    for _, match in ipairs(relevant_matches(target, result)) do
+                        local offer_id = offer_identifier(match.offer)
+                        local currency, cost = offer_price_info(match.offer)
+                        if offer_id ~= nil then
+                            local fingerprint = table.concat({
+                                tostring(id), source, tostring(offer_id), tostring(match.stat),
+                                tostring(match.roll), tostring(currency), tostring(cost), tostring(match.upgrade_from)
+                            }, "\31")
+                            local stat = match.stat
+                            local inventory = result.inventory
+                            local has_counts = inventory and inventory.status == "ok" and type(inventory.counts) == "table"
+                            local owned = has_counts and owned_count(result, stat) or nil
+                            local goal = target_quantity(stat)
+                            list[#list + 1] = {profile = profile, id = id, source = source, match = match,
+                                cost = cost, currency = currency, fingerprint = fingerprint, operative = roster_index,
+                                owned = owned, goal = goal}
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return list
+end
+
+local function ca_compact_move(view, delta)
+    ca_compact_cancel(view)
+    for _, name in ipairs({"prev", "next"}) do
+        local nav = view._ca_compact_widgets and view._ca_compact_widgets[name]
+        if nav then nav.content.hotspot.disabled = true end
+    end
+    for i = 1, 4 do
+        local row = view._ca_compact_widgets and view._ca_compact_widgets["buy" .. i]
+        if row then
+            row.content.hotspot.disabled = true
+            row.content.ra_match = nil
+        end
+    end
+    view._ca_compact_page = math.max(1, (view._ca_compact_page or 1) + delta)
+end
+
+local function ca_compact_loc(key, fallback)
+    local label = mod:localize(key)
+    return type(label) == "string" and label ~= "" and label ~= key and label ~= ("<" .. key .. ">") and label or fallback
+end
+
+local function ca_inbox_entries(view)
+    local now = Application.time_since_launch()
+    local snapshot = view._ca_inbox_snapshot
+    if not snapshot or now >= snapshot.until_t then
+        snapshot = { entries = ca_compact_offers(view), until_t = now + 0.15 }
+        view._ca_inbox_snapshot = snapshot
+    end
+    return snapshot.entries
+end
+
+local function ca_inbox_hide_sidebar_buys(view)
+    for _, widget in pairs(view._ca_buy_root_widgets or {}) do
+        local c = widget.content
+        if c.visible or (c.hotspot and not c.hotspot.disabled) then
+            c.visible = false
+            if c.hotspot then c.hotspot.disabled = true end
+            widget.dirty = true
+        end
+    end
+end
+
+function mod:_sync_compact_auspex(view, layout)
+    local x, y, w, h, launch_x = ca_inbox_geometry(view, layout)
+    if not x or view._is_main_menu_open == true or view._ca_resolution_changed_while_open
+        or self._ca_runtime_enabled == false then
+        ca_compact_hide(view, true)
+        return
+    end
+    if not layout.compact_fallback then
+        local rail_x = math.floor(layout.absolute_left)
+        local crown_height = math.min(20, y - CA_SCREEN_MARGIN)
+        ca_compact_place(ca_compact_widget(view, "rail_crown", false),
+            rail_x, y - math.max(crown_height, 0), layout.width, math.max(crown_height, 1), nil, crown_height >= 10)
+        ca_compact_place(ca_compact_widget(view, "rail_masthead", false),
+            rail_x, y, layout.width, 30, ca_compact_loc("ca_rail_title", "CURIOS AUSPEX"), true)
+    else
+        for _, key in ipairs({"rail_crown", "rail_masthead"}) do
+            local chrome = view._ca_compact_widgets and view._ca_compact_widgets[key]
+            if chrome and chrome.content.visible then
+                chrome.content.visible = false
+                chrome.dirty = true
+            end
+        end
+    end
+    local launcher = ca_compact_widget(view, "launch", true, function(widget)
+        if view._ca_compact_open then
+            ca_compact_hide(view, true)
+            return
+        end
+        -- Do not carry a sidebar confirmation into the newly opened inbox.
+        self._ra_purchase_armed = {}
+        ca_inbox_hide_sidebar_buys(view)
+        view._ca_inbox_snapshot = nil
+        view._ca_compact_open = true
+        widget.content.hotspot.disabled = true
+    end)
+    if not launcher then return end
+    local open = view._ca_compact_open == true
+    local entries = ca_inbox_entries(view)
+    local title = open and ca_compact_loc("ca_inbox_close", "CLOSE MATCHES")
+        or string.format("%s (%d)", ca_compact_loc("ca_compact_open", "VIEW MATCHES"), #entries)
+    ca_compact_place(launcher, launch_x, y, 152, 28, title, true, true)
+    if not open then return end
+
+    local plate = ca_compact_widget(view, "plate", false)
+    if not plate then
+        ca_compact_hide(view, true)
+        return
+    end
+    local empty = #entries == 0
+    local plate_width = empty and math.min(w, 366) or w
+    ca_compact_place(plate, x, y + 32, plate_width, empty and 60 or h - 32, nil, true)
+    local pages = math.max(1, math.ceil(#entries / 4))
+    local page = math.min(math.max(1, view._ca_compact_page or 1), pages)
+    if page ~= view._ca_compact_page then
+        ca_compact_cancel(view)
+        view._ca_compact_page = page
+    end
+    local half = math.floor((plate_width - 12) / 2)
+    ca_compact_place(ca_compact_widget(view, "band_header", false),
+        x + 6, y + 36, plate_width - 12, 29, nil, true)
+    ca_compact_place(ca_compact_widget(view, "store_a", false),
+        x + 2, y + 37, half, 14, ca_compact_loc("ca_inbox_armoury", "ARMOURY"), true)
+    ca_compact_place(ca_compact_widget(view, "store_m", false),
+        x + 2 + half, y + 37, half, 14, ca_compact_loc("ca_inbox_melk", "SIRE MELK'S"), true)
+    ca_compact_place(ca_compact_widget(view, "time_a", false),
+        x + 2, y + 51, half, 13, global_store_timer_text("A", true) or "--", true)
+    ca_compact_place(ca_compact_widget(view, "time_m", false),
+        x + 2 + half, y + 51, half, 13, global_store_timer_text("M", true) or "--", true)
+    ca_compact_place(ca_compact_widget(view, "divider", false),
+        x + 6, y + 66, plate_width - 12, 2, nil, true)
+    for i = 1, 4 do
+        local idx = i -- bind the rendered row, not a changing loop index
+        local item = entries[(page - 1) * 4 + i]
+        local text_widget = ca_compact_widget(view, "label" .. i, false)
+        local detail_widget = ca_compact_widget(view, "detail" .. i, false)
+        local row = ca_compact_widget(view, "buy" .. i, true, function(widget)
+            local c = widget.content
+            local live = ca_compact_offers(view)[((view._ca_compact_page or 1) - 1) * 4 + idx]
+            if not view._ca_compact_open or not live or live.fingerprint ~= c.ca_fingerprint then
+                ca_compact_cancel(view)
+                c.hotspot.disabled = true
+                return
+            end
+            mod:_activate_buy_button(view, widget)
+        end)
+        local row_y = y + 74 + (i - 1) * 32
+        ca_compact_place(ca_compact_widget(view, "band" .. i, false),
+            x + 6, row_y - 2, w - 12, 30, nil, item ~= nil)
+        local label, detail = "", ""
+        if item then
+            local exact_price = item.cost and item.currency
+                and (tostring(item.cost) .. " " .. tostring(item.currency)) or "price unavailable"
+            local name = tostring(profile_name(item.profile) or "?"):gsub("[\r\n{}]", "")
+            local name_limit = w < 400 and 16 or 24
+            if #name > name_limit then
+                local clipped = name:sub(1, name_limit):gsub("[\194-\244][\128-\191]*$", "")
+                name = clipped .. "…"
+            end
+            label = string.format("#%d %s · %s", item.operative, name, item.source == "A" and "Armoury" or "Melk")
+            local progress = ""
+            if item.owned ~= nil and item.goal > item.owned then
+                progress = string.format(" · %d/%d → %d/%d", item.owned, item.goal, item.owned + 1, item.goal)
+            end
+            local token = compact_match_token(item.match)
+            if item.match.upgrade_from then
+                token = string.format("UPG %s %s→%s", STAT_COMPACT[item.match.stat],
+                    tostring(item.match.upgrade_from), tostring(item.match.roll))
+                if item.match.stat ~= "stamina" then token = token .. "%" end
+            end
+            detail = string.format("%s · %s%s", token, exact_price, progress)
+        elseif i == 1 then
+            if self._rw_inventory_scanning or self._rw_scanning then
+                label = ca_compact_loc("ca_inbox_scanning", "Checking the stores…")
+            else
+                label = ca_compact_loc("ca_compact_empty", "No offers match your Curio targets.")
+            end
+        end
+        if detail_widget then
+            local style = detail_widget.style.text
+            local font = w < 400 and 10 or 11
+            local color = item and item.match.upgrade_from and {255, 153, 220, 171} or {255, 233, 237, 218}
+            if style.font_size ~= font or style.text_color[2] ~= color[2] or style.text_color[3] ~= color[3] or style.text_color[4] ~= color[4] then
+                style.font_size = font
+                style.text_color = color
+                detail_widget.dirty = true
+            end
+        end
+        ca_compact_place(text_widget, x + 2, row_y - 1, empty and plate_width - 2 or w - 86, 15, label, label ~= "")
+        ca_compact_place(detail_widget, x + 2, row_y + 13, w - 86, 15, detail, detail ~= "")
+        if row then
+            local c = row.content
+            local previous = c.ca_fingerprint
+            local current = item and item.fingerprint
+            if previous and previous ~= current and c.profile and c.ra_source then
+                local id = profile_character_id(c.profile)
+                if id then self:_clear_purchase_arm(id, c.ra_source) end
+            end
+            c.ca_fingerprint = current
+            c.profile = item and item.profile
+            c.ra_source = item and item.source
+            c.ra_match = item and item.match
+            c.ra_slot_index = "compact"
+            c.ra_button_index = i
+            local label_buy = ""
+            local enabled = item and item.cost ~= nil and item.currency ~= nil
+            if item then
+                local _, state = buy_button_state_for_match(item.id, item.source, item.match, 1)
+                label_buy = enabled and state or "NO PRICE"
+                enabled = enabled and state ~= "BUYING..."
+            end
+            ca_compact_place(row, x + w - 80, row_y, 68, 26, label_buy, item ~= nil, enabled)
+        end
+    end
+    local prev = ca_compact_widget(view, "prev", true, function() ca_compact_move(view, -1) end)
+    local next_widget = ca_compact_widget(view, "next", true, function() ca_compact_move(view, 1) end)
+    local position = ca_compact_widget(view, "position", false)
+    ca_compact_place(prev, x + 12, y + 206, 68, 28, ca_compact_loc("ca_compact_prev", "PREV"), page > 1, page > 1)
+    ca_compact_place(next_widget, x + w - 80, y + 206, 68, 28, ca_compact_loc("ca_compact_next", "NEXT"), page < pages, page < pages)
+    ca_compact_place(position, x + 80, y + 206, w - 160, 28, string.format("%d / %d", page, pages), pages > 1)
+end
+
+
 function mod:_sync_buy_buttons(view)
     local slots = view and view._character_list_widgets
     if type(slots) ~= "table" then
@@ -4920,6 +5486,16 @@ function mod:_sync_buy_buttons(view)
         return
     end
 
+    if layout.compact_fallback then
+        if view._ca_buy_root_widgets then self:_destroy_buy_buttons(view) end
+        self:_sync_compact_auspex(view, layout)
+        return
+    end
+    self:_sync_compact_auspex(view, layout)
+    if view._ca_compact_open then
+        ca_inbox_hide_sidebar_buys(view)
+        return
+    end
     self:_ensure_buy_buttons(view)
     local widgets = view._ca_buy_root_widgets
     if not widgets then
@@ -4953,7 +5529,7 @@ function mod:_sync_buy_buttons(view)
                         and profile ~= nil
                         and character_id ~= nil
                         and x ~= nil
-                        and y ~= nil
+                        and self:_ca_sidebar_buy_fits(view, y)
                         and x >= CA_SCREEN_MARGIN - 1
                         and x + (layout.buy_width or CA_BUY_SIZE[1]) <= (layout.screen_width or 1920) - CA_SCREEN_MARGIN + 1
                         and view._is_main_menu_open ~= true
@@ -5127,7 +5703,12 @@ local function expand_character_grid_regions(view)
     local target_center = (target_world_left + target_world_right) * 0.5
     local center_shift = target_center - native_center
     local target_x = (tonumber(baseline.x) or 0) + center_shift
-    local target_height = math.max(510, tonumber(baseline.height) or 510)
+    local target_height = tonumber(baseline.height) or 510
+    if layout.compact_fallback then
+        target_x, target_width = baseline.x, baseline.width
+        target_world_left, target_world_right, center_shift = native_left, native_right, 0
+    end
+    local changed = position[1] ~= target_x or mask.size[1] ~= target_width or mask.size[2] ~= target_height
 
     position[1] = target_x
     mask.size[1] = target_width
@@ -5155,24 +5736,35 @@ local function expand_character_grid_regions(view)
         center_shift,
         target_x
     )
+    return changed
+end
+
+local function ca_resize_signature(view)
+    local w, h, valid = ca_screen_size(view)
+    if not valid then return nil end
+    local pw, ph = ca_window_size(view)
+    -- The operative grid pivot moves while scrolling. Display metrics alone
+    -- decide when to reflow; the live pivot is read only when laying out a rail.
+    return string.format("%.3f:%.3f:%d:%d:%.4f",
+        w, h, pw, ph, tonumber(view._render_scale) or 0)
 end
 
 mod:hook_safe("MainMenuView", "on_enter", function(view)
     view._ca_resolution_changed_while_open = nil
     view._ca_resolution_widgets_hidden = nil
     view._ca_resolution_guard_until = nil
-    view._ca_resolution_hide_after = nil
+    view._ca_resolution_check_pending = nil
+    view._ca_resolution_sample = nil
+    view._ca_resolution_requested_signature = nil
+    view._ca_resolution_poll_at = nil
     view._ca_mask_layout_key = nil
+    view._ca_character_layout = nil
+    view._ca_native_character_geometry = nil
+    view._ca_compact_open = nil
+    view._ca_compact_page = nil
+    view._ca_inbox_snapshot = nil
     view._ca_entered_at = Application.time_since_launch()
-    local screen_width, screen_height = ca_screen_size(view)
-    view._ca_observed_screen_width = screen_width
-    view._ca_observed_screen_height = screen_height
-    view._ca_layout_origin_screen_width = screen_width
-    view._ca_layout_origin_screen_height = screen_height
-    local render_width, render_height, render_source = mod:_ca_read_runtime_resolution()
-    view._ca_observed_render_width = render_width
-    view._ca_observed_render_height = render_height
-    debug_log("Character Select runtime resolution diagnostic %sx%s source=%s", tostring(render_width or "?"), tostring(render_height or "?"), tostring(render_source))
+    view._ca_resolution_signature = ca_resize_signature(view)
     ca_capture_native_character_geometry(view)
     mod:_sync_character_select_layout(view)
     expand_character_grid_regions(view)
@@ -5185,9 +5777,10 @@ end)
 
 mod:hook_safe("MainMenuView", "on_exit", function(view)
     mod._ra_purchase_armed = {}
-    mod._ra_purchase_busy = {}
+    -- Keep outstanding purchases latched across the menu-to-hub transition.
     mod:_destroy_buy_buttons(view)
     mod:_destroy_store_timer_header(view)
+    _destroy_widget_table(view, "_ca_compact_widgets")
 end)
 
 mod:hook_safe("MainMenuView", "_event_profiles_changed", function(view, profiles)
@@ -5198,80 +5791,6 @@ mod:hook_safe("MainMenuView", "_event_profiles_changed", function(view, profiles
     mod._rw_next_poll_t = math.min(mod._rw_next_poll_t or math.huge, Application.time_since_launch() + 0.1)
     debug_log("profiles changed: %s", type(profiles) == "table" and tostring(#profiles) or "nil")
 end)
-
-function mod:_ca_read_runtime_resolution()
-    -- Diagnostic/baseline only. Layout never live-reflows from this value.
-    -- Window.rect() is the actual application window; render/backbuffer size is
-    -- deliberately ignored because it can differ under resolution scaling.
-    if Window and type(Window.rect) == "function" then
-        local ok, _x, _y, width, height = pcall(Window.rect)
-        width = ok and tonumber(width) or nil
-        height = ok and tonumber(height) or nil
-        if width and height and width > 0 and height > 0 then
-            return width, height, "window_rect_logical"
-        end
-    end
-
-    return nil, nil, "unavailable"
-end
-
-function mod:_ca_runtime_resolution_changed(view)
-    local width, height, source = self:_ca_read_runtime_resolution()
-    if not width or not height then
-        return false, width, height, source
-    end
-
-    local previous_width = tonumber(view._ca_observed_render_width)
-    local previous_height = tonumber(view._ca_observed_render_height)
-    if not previous_width or not previous_height then
-        view._ca_observed_render_width = width
-        view._ca_observed_render_height = height
-        return false, width, height, source
-    end
-
-    local changed = math.abs(width - previous_width) >= 1 or math.abs(height - previous_height) >= 1
-    if changed then
-        return true, width, height, source
-    end
-
-    return false, width, height, source
-end
-
-local function ca_hide_character_select_for_real_resolution_change(view, screen_width, screen_height, source)
-    local previous_width = tonumber(view._ca_observed_render_width) or screen_width
-    local previous_height = tonumber(view._ca_observed_render_height) or screen_height
-    view._ca_observed_render_width = screen_width
-    view._ca_observed_render_height = screen_height
-
-    if view._ca_resolution_changed_while_open then
-        debug_log(
-            "additional real Character Select size change %dx%d -> %dx%d (%s); Auspex remains hidden until fresh view entry",
-            previous_width,
-            previous_height,
-            screen_width,
-            screen_height,
-            tostring(source or "unknown")
-        )
-        return
-    end
-
-    -- Safety rule: never rebuild Auspex or mutate Character Select scenegraph
-    -- geometry while Darktide is rebuilding its DX12 swapchain/render targets.
-    -- Freeze this MainMenuView immediately. A visibility-only cleanup is deferred
-    -- until the swapchain has had time to settle; geometry is never touched again
-    -- for this view.
-    view._ca_resolution_changed_while_open = true
-    view._ca_resolution_hide_after = Application.time_since_launch() + 1.0
-
-    debug_log(
-        "real Character Select render-size change %dx%d -> %dx%d (%s); Auspex frozen until next view entry",
-        previous_width,
-        previous_height,
-        screen_width,
-        screen_height,
-        tostring(source or "unknown")
-    )
-end
 
 local function ca_hide_character_select_widgets_after_resolution(view)
     if not view or view._ca_resolution_widgets_hidden then
@@ -5310,19 +5829,103 @@ local function ca_hide_character_select_widgets_after_resolution(view)
         end
     end
 
+    ca_compact_hide(view, true)
     view._ca_resolution_widgets_hidden = true
-    debug_log("resolution swap settled; stale Character Select Auspex widgets hidden without scenegraph reflow")
+end
+
+local function ca_queue_resolution(view, now, signature)
+    view._ca_resolution_requested_signature = signature
+    view._ca_resolution_guard_until = now + 1.0
+    view._ca_resolution_check_pending = true
+    view._ca_resolution_changed_while_open = true
+    view._ca_resolution_sample = nil
+    mod._ra_purchase_armed = {}
 end
 
 mod:hook_safe("MainMenuView", "on_resolution_modified", function(view)
-    -- Do not inspect, resize, reposition, hide, or rebuild Character Select
-    -- geometry during a DX12 resolution/swapchain transition. Darktide can fire
-    -- this callback for unrelated UI refreshes too, so we simply pause Auspex
-    -- writes briefly. The cached layout remains untouched until a fresh view entry.
-    local now = Application.time_since_launch()
-    view._ca_resolution_guard_until = math.max(tonumber(view._ca_resolution_guard_until) or 0, now + 1.0)
-    debug_log("Character Select resolution callback: geometry frozen; fresh view entry owns any re-layout")
+    -- Stock may emit this callback for a scenegraph refresh, including scrolling.
+    -- A late display change is still caught by the regular viewport probe.
+    local observed = ca_resize_signature(view)
+    local previous = view._ca_resolution_check_pending and view._ca_resolution_requested_signature
+        or view._ca_resolution_signature
+    if observed and observed ~= previous then
+        ca_queue_resolution(view, Application.time_since_launch(), observed)
+    end
 end)
+
+local function ca_update_resolution(view, now)
+    if not view._ca_resolution_check_pending then
+        if now < (view._ca_resolution_poll_at or 0) then return not view._ca_resolution_changed_while_open end
+        view._ca_resolution_poll_at = now + 0.25
+        local observed = ca_resize_signature(view)
+        if not observed or observed == view._ca_resolution_signature then return not view._ca_resolution_changed_while_open end
+        ca_queue_resolution(view, now, observed)
+    end
+
+    -- Hide stale mod widgets; do not touch native scenegraph geometry or renderers.
+    ca_hide_character_select_widgets_after_resolution(view)
+    local observed = ca_resize_signature(view)
+    if not observed then return false end
+    if observed ~= view._ca_resolution_requested_signature then
+        ca_queue_resolution(view, now, observed)
+        return false
+    end
+    if now < (view._ca_resolution_guard_until or 0) then return false end
+    if observed ~= view._ca_resolution_sample then
+        view._ca_resolution_sample = observed
+        view._ca_resolution_sample_at = now
+        return false
+    end
+    if now < (view._ca_resolution_sample_at or now) + 0.12 then return false end
+
+    if observed ~= view._ca_resolution_signature then
+        local old_layout, old_geometry, old_key = view._ca_character_layout,
+            view._ca_native_character_geometry, view._ca_mask_layout_key
+        view._ca_character_layout = nil
+        view._ca_native_character_geometry = nil
+        view._ca_mask_layout_key = nil
+        local layout = ca_character_select_layout(view)
+        if not layout then
+            view._ca_character_layout, view._ca_native_character_geometry, view._ca_mask_layout_key =
+                old_layout, old_geometry, old_key
+            return false
+        end
+
+        local mask = view._ui_scenegraph.character_grid_mask
+        if type(mask.position) ~= "table" then
+            view._ca_character_layout, view._ca_native_character_geometry, view._ca_mask_layout_key =
+                old_layout, old_geometry, old_key
+            return false
+        end
+        local x, w, h = mask.position[1], mask.size[1], mask.size[2]
+        view._ca_character_layout = layout
+        -- Recalculate only after settling, with no renderer rebuild or game resize callback.
+        -- Roll back before exposing controls if the engine rejects the new reveal geometry.
+        local ok, err = pcall(function()
+            if expand_character_grid_regions(view) then
+                UIScenegraph.update_scenegraph(view._ui_scenegraph, view._render_scale)
+            end
+        end)
+        if not ok then
+            mask.position[1], mask.size[1], mask.size[2] = x, w, h
+            pcall(UIScenegraph.update_scenegraph, view._ui_scenegraph, view._render_scale)
+            view._ca_mask_layout_key = nil
+            view._ca_character_layout, view._ca_native_character_geometry = old_layout, old_geometry
+            view._ca_resolution_check_pending = nil
+            view._ca_resolution_signature = observed
+            warning_log(mod, "[CA %s] Resize reflow failed; Auspex remains hidden: %s", VERSION, safe_tostring(err))
+            return false
+        end
+        debug_log("Character Select resize applied layout=%s viewport=%s",
+            layout.compact_fallback and "compact" or layout.side, observed)
+    end
+
+    view._ca_resolution_signature = observed
+    view._ca_resolution_check_pending = nil
+    view._ca_resolution_widgets_hidden = nil
+    view._ca_resolution_changed_while_open = nil
+    return true
+end
 
 mod:hook_safe("MainMenuView", "_sync_character_slots", function(view)
     mod._rw_last_view = view
@@ -5510,21 +6113,20 @@ mod:hook_safe("MainMenuView", "update", function(view)
     mod._rw_last_view = view
     local now = Application.time_since_launch()
 
-    -- Layout and reveal geometry are immutable for the lifetime of this
-    -- Character Select view. A resolution callback only pauses writes; it never
-    -- triggers a re-layout or mask mutation.
-    if now < (tonumber(view._ca_resolution_guard_until) or 0) then
+    if not ca_update_resolution(view, now) then
         return
     end
 
-    refresh_legacy_character_widgets_if_needed(view)
-    mod:_sync_character_select_layout(view)
-    mod:_apply_badges(view)
-    mod:_sync_buy_buttons(view)
-    mod:_sync_store_timer_header(view)
+    if not view._ca_resolution_changed_while_open then
+        refresh_legacy_character_widgets_if_needed(view)
+        mod:_sync_character_select_layout(view)
+        mod:_apply_badges(view)
+        mod:_sync_buy_buttons(view)
+        mod:_sync_store_timer_header(view)
+    end
 
     local widgets = view._character_list_widgets
-    if type(widgets) == "table" then
+    if not view._ca_resolution_changed_while_open and type(widgets) == "table" then
         for i = 1, #widgets do
             local widget = widgets[i]
             local content = widget and widget.content
@@ -5560,15 +6162,18 @@ function mod.on_setting_changed(setting_id)
         or setting_id == "minimum_toughness"
         or setting_id == "minimum_health"
         or setting_id == "minimum_stamina"
-        or setting_id == "show_unclassified_max" then
+        or setting_id == "show_unclassified_max"
+        or setting_id == "upgrade_awareness"
+        or setting_id == "multiple_offer_choices" then
         -- Reclassify the already-cached store and inventory payloads locally so
         -- changing a minimum roll takes effect immediately without hitting the
         -- backend again.
         if setting_id == "minimum_toughness" or setting_id == "minimum_health" or setting_id == "minimum_stamina" then
             for character_id, result in pairs(mod._rw_results) do
                 if result.inventory and result.inventory.cached_items then
-                    local counts, item_count, curio_count, unknown_max, unknown_traits = classify_inventory(character_id, result.inventory.cached_items)
+                    local counts, item_count, curio_count, unknown_max, unknown_traits, qualifying_rolls = classify_inventory(character_id, result.inventory.cached_items)
                     result.inventory.counts = counts
+                    result.inventory.qualifying_rolls = qualifying_rolls
                     result.inventory.item_count = item_count
                     result.inventory.curio_count = curio_count
                     result.inventory.unknown_max = unknown_max
@@ -5588,9 +6193,13 @@ function mod.on_setting_changed(setting_id)
             end
             mod._ra_purchase_armed = {}
         end
-        if mod._rw_last_view then
-            mod:_apply_badges(mod._rw_last_view)
-            mod:_sync_buy_buttons(mod._rw_last_view)
+        mod._ra_purchase_armed = {}
+        local view = mod._rw_last_view
+        if view then view._ca_inbox_snapshot = nil end
+        if view and not view._ca_resolution_changed_while_open
+            and Application.time_since_launch() >= (view._ca_resolution_guard_until or 0) then
+            mod:_apply_badges(view)
+            mod:_sync_buy_buttons(view)
         end
         return
     end
@@ -5675,6 +6284,7 @@ function mod.on_enabled()
     mod._ca_compat_last_signature = nil
     mod._ca_compat_last_status = nil
     mod._ca_purchase_verify = {}
+    mod._ca_hub_purchase_feedback = nil
     mod._rw_force_scan = true
     mod._rw_force_inventory_scan = true
     mod._rw_next_poll_t = 0
@@ -5685,6 +6295,7 @@ function mod.on_disabled()
     if mod._rw_last_view then
         mod:_destroy_buy_buttons(mod._rw_last_view)
         mod:_destroy_store_timer_header(mod._rw_last_view)
+        _destroy_widget_table(mod._rw_last_view, "_ca_compact_widgets")
         local widgets = mod._rw_last_view._character_list_widgets
         if type(widgets) == "table" then
             for i = 1, #widgets do
@@ -5699,6 +6310,7 @@ function mod.on_disabled()
     mod._ra_purchase_busy = {}
     mod._ra_purchase_last_click_t = {}
     mod._ca_purchase_verify = {}
+    mod._ca_hub_purchase_feedback = nil
     mod._rw_scan_generation = mod._rw_scan_generation + 1
     mod._rw_scanning = false
     mod._rw_pending = 0

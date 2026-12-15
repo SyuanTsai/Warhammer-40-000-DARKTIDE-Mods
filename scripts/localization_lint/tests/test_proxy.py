@@ -221,6 +221,24 @@ return {entry=dst.entry, added=dst.added}
         self.assertEqual(loaded['return["added"]']['["en"]'], ("string", "Added"))
         self.assertEqual(loaded.unverified_sites, [])
 
+    # Scenario：local 輔助表以 zh-tw 存放引號對等具體子表（Radar 的 _name_quote_marks）。
+    # Purpose：不誤判為非字串譯文，子表字串仍以 local 路徑記錄；回傳詞條的型別規則不變。
+    def test_InterT39_local_helper_zh_tw_table_is_flattened(self):
+        loaded = load_localization('''local marks = {en={"", ""}, ["zh-tw"]={"「", "」"}}
+local function quoted(lang, name) return marks[lang][1] .. name .. marks[lang][2] end
+return {label={en="A", ["zh-tw"]=quoted("zh-tw", "譯文")}}'''.encode())
+        self.assertEqual(loaded['return["label"]']['["zh-tw"]'], ("string", "「譯文」"))
+        self.assertEqual(loaded['local["marks"]["zh-tw"]']['[1]'], ("string", "「"))
+        self.assertEqual(loaded['local["marks"]["zh-tw"]']['[2]'], ("string", "」"))
+        self.assertNotIn('["zh-tw"]', loaded['local["marks"]'])
+        with self.assertRaisesRegex(LocalizationValidationError, "必須是字串"):
+            load_localization(b'return {broken = {en="A", ["zh-tw"]={"x"}}}')
+        source = '''local marks = {en={"", ""}, ["zh-tw"]={"「", "」"}}
+return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
+        validate_survival(source, source)
+        with self.assertRaisesRegex(LocalizationValidationError, r'local\["marks"\]\["zh-tw"\] 欄位 \[2\]'):
+            validate_survival(source, source.replace("」".encode(), b""))
+
     # Scenario：列舉 proxy 之後，執行期或回傳表的型別驗證失敗。
     # Purpose：直接檔案模式仍須彙整失敗前已收集的 proxy 診斷。
     def test_InterT38_direct_load_failure_retains_proxy_diagnostics(self):
@@ -257,7 +275,7 @@ return {entry=dst.entry, added=dst.added}
         new = load_localization(MOOD_SOURCE, mood_types=("a", "c"))
         with self.assertRaisesRegex(LocalizationValidationError, "(?s)mood_b.*mood_c"):
             compare_localizations(old, new, old_source=MOOD_SOURCE, new_source=MOOD_SOURCE)
-        with self.assertRaisesRegex(LocalizationValidationError, "mood_c"):
+        with self.assertRaisesRegex(LocalizationValidationError, r"mood_types 清單改變.*新增 \['c'\]"):
             validate_survival(MOOD_SOURCE, MOOD_SOURCE, old_mood_types=("a",), new_mood_types=("a", "c"))
 
     # Scenario: A generator filters out a newly injected mood in both revisions.
@@ -267,6 +285,17 @@ return {entry=dst.entry, added=dst.added}
         source = source.replace(b'end; return', b'end end; return')
         with self.assertRaisesRegex(LocalizationValidationError, "mood_types.*c"):
             validate_survival(source, source, old_mood_types=("a",), new_mood_types=("a", "c"))
+
+    # Scenario: A dynamic-key generator keeps every old key and adds new ones.
+    # Purpose: Additions cannot lose OLD zh-TW, so they pass; any removal is still blocked.
+    def test_InterT56_dynamic_key_additions_only_pass_but_removals_block(self):
+        def source(names):
+            listed = ", ".join(f'"{name}"' for name in names)
+            return (f'local t = {{}}\nfor _, n in ipairs({{{listed}}}) do\n'
+                    f'    t["x_" .. n] = {{en = n, ["zh-tw"] = "甲" .. n}}\nend\nreturn t\n').encode()
+        self.assertEqual(validate_survival(source(["a"]), source(["a", "b"])), [])
+        with self.assertRaisesRegex(LocalizationValidationError, "(?s)動態 key 清單改變.*x_a"):
+            validate_survival(source(["a", "b"]), source(["b", "c"]))
 
     # Scenario: A proxy translation disappears or becomes an empty string.
     # Purpose: An unknown prior value does not excuse deleting its translation slot.

@@ -140,6 +140,11 @@ local function require_stub(name)
         -- renderer. This does not supply or validate any translated text.
         return fallback({text_size = function(_, text) return #text end}, 'UIRenderer')
     end
+    if name == 'scripts/ui/hud/elements/combat_feed/hud_element_combat_feed_settings' then
+        -- Game settings supply concrete ARGB components for the ammo pickup highlight.
+        local colors = fallback({elite = {255, 238, 221, 136}}, 'HudElementCombatFeedSettings.colors_by_enemy_type')
+        return fallback({colors_by_enemy_type = colors}, 'HudElementCombatFeedSettings')
+    end
     return proxy('require(' .. describe(name) .. ')')
 end
 local safe_table = fallback(copy(table), 'table')
@@ -305,13 +310,16 @@ local function flatten(t, path, positional_only, ancestors, depth, returned_tabl
         if origin then emit(path .. component(k), '', origin, 'proxy_key') end
         if k == 'zh-tw' or type(v) ~= 'table' or provenance(v) then leaf = true end
     end
+    -- 非回傳的 local 輔助表可用 zh-tw 存放具體子表（例如引號對），改為向下展開保護，不視為譯文欄位。
+    local tw = rawget(t, 'zh-tw')
+    local nested_tw = positional_only and type(tw) == 'table' and not provenance(tw)
     if (not positional_only and (leaf or next(t) == nil))
         or (positional_only and (rawget(t, 'zh-tw') ~= nil or
             type(t[1]) == 'string')) then
         emit(path, '', '')
         for k, v in pairs(t) do
             -- 語系欄位的型別交由 Python 分類，以便彙整同檔案的診斷。
-            if k == 'zh-tw' or (k == 'en' and english_table) then
+            if (k == 'zh-tw' and not nested_tw) or (k == 'en' and english_table) then
                 emit(path, component(k), v)
             elseif type(v) ~= 'table' or provenance(v) then
                 assert(type(v) == 'string' or type(v) == 'number' or type(v) == 'boolean' or provenance(v),
@@ -321,7 +329,7 @@ local function flatten(t, path, positional_only, ancestors, depth, returned_tabl
         end
     end
     for k, v in pairs(t) do
-        if k ~= 'zh-tw' and not (k == 'en' and english_table) and type(v) == 'table' and not proxy_sources[v] then
+        if (k ~= 'zh-tw' or nested_tw) and not (k == 'en' and english_table) and type(v) == 'table' and not proxy_sources[v] then
             flatten(v, path .. component(k), positional_only, ancestors, depth + 1, returned_tables)
         end
     end

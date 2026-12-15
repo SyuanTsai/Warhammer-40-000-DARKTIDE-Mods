@@ -249,9 +249,11 @@ def translation_coverage(old, new, *, english_ok=(), verified=None, localized_so
     return errors, diagnostics
 
 
-def _protected(fields):
+def _protected(fields, key=None):
     # 未具名的輔助翻譯資料保守保護第三欄起；不猜測中文簡繁字形。
-    return [field for field in fields if fields[field][1].strip() and (field == TW or
+    # local 輔助表的 zh-tw 子表（例如引號對）已在路徑上標明語系，其所有非空欄位都視為繁中。
+    in_tw = key is not None and key.endswith(TW)
+    return [field for field in fields if fields[field][1].strip() and (in_tw or field == TW or
             (re.fullmatch(r"\[\d+\]", field) and int(field[1:-1]) >= 3))]
 
 
@@ -280,11 +282,12 @@ def compare_survival(old, new, *, old_source=b"", new_source=b"", verified=None)
         start = 'return["' + prefix.decode("utf-8")
         old_keys = {key for key in old if key.startswith(start)}
         new_keys = {key for key in new if key.startswith(start)}
-        if old_keys != new_keys:
+        # 只新增 key 不會讓 OLD 繁中消失；新 key 的翻譯由缺繁中檢查負責。
+        if old_keys - new_keys:
             errors.append(f"動態 key 清單改變（來源前綴 {prefix.decode('utf-8')}）："
                           f"移除 {sorted(old_keys - new_keys)}；新增 {sorted(new_keys - old_keys)}")
     for key, fields in sorted(old.items()):
-        positions = _protected(fields)
+        positions = _protected(fields, key)
         if key not in new:
             if key.startswith("return"):
                 deleted.append(key)

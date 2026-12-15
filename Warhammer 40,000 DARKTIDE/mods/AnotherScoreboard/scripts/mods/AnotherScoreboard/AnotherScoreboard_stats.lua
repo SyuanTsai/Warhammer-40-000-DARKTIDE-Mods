@@ -16,6 +16,17 @@ local ScriptUnit         = ScriptUnit
 local Breed = mod:original_require("scripts/utilities/breed")
 local EnemyCatalog = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_enemies")
 
+-- The Grudge Marks a boss can carry (game 1.14): { buff_name, loc_string, ... } per mark.
+local GrudgeMarksTemplates = {}
+do
+    local ok, templates = pcall(mod.original_require, mod, "scripts/settings/boss/grudge_marks/grudge_marks_templates")
+    if ok and type(templates) == "table" then
+        GrudgeMarksTemplates = templates
+    end
+end
+local BOSS_MARKS_SEPARATOR = "|"
+local BOSS_MARKS_SCANS = 5
+
 local ENEMY_BY_BREED = {}
 local ENEMY_DETAIL_STATS = {}
 
@@ -48,6 +59,11 @@ local BOSSES = {
     renegade_captain = true, renegade_twin_captain = true, renegade_twin_captain_two = true,
     cultist_captain = true, chaos_mutator_daemonhost = true, chaos_ogryn_houndmaster = true,
     chaos_daemonhost_torment = true, renegade_wizard = true,
+}
+
+-- Overdamage protection (damage.lua:66-76) is set by the Prophet's boss script only.
+local NO_HEALTH_RESYNC = {
+    renegade_wizard = true,
 }
 
 local TWIN_BREEDS = {
@@ -112,7 +128,9 @@ local OTHER_DAMAGE_BY_ATTACK_TYPE = {
 -- The game reports barrel and Poxburster explosions without an attack type: hazard_prop_extension.lua
 -- reads explosion_settings.explosion, which hazard_prop_settings.lua does not define, and
 -- bt_chaos_poxwalker_explode_action.lua never sets one. Without this they would look like damage ticks.
+-- nurgle_head_parasite is the Poxwalker Spewer's blast, from the same action.
 local UNTYPED_EXPLOSION_PROFILES = {
+    nurgle_head_parasite = true,
     barrel_explosion = true,
     barrel_explosion_close = true,
     fire_barrel_explosion = true,
@@ -220,6 +238,63 @@ local function _boss_identity(boss_unit, breed)
     return identity
 end
 
+-- The localization keys of the boss's Grudge Marks, joined, or "". The marks are buffs on the
+-- boss, read as the game's boss bar reads them (hud_element_boss_health.lua:584-624).
+local function _boss_marks(boss_unit)
+    local buff_extension = ScriptUnit.has_extension(boss_unit, "buff_system")
+    if not buff_extension or not buff_extension.has_buff_using_buff_template then
+        return ""
+    end
+
+    local keys = nil
+    for i = 1, #GrudgeMarksTemplates do
+        local template = GrudgeMarksTemplates[i]
+        if type(template.loc_string) == "string"
+            and buff_extension:has_buff_using_buff_template(template.buff_name) then
+            keys = keys or {}
+            keys[#keys + 1] = template.loc_string
+        end
+    end
+
+    return keys and table.concat(keys, BOSS_MARKS_SEPARATOR) or ""
+end
+
+-- Each boss gets one entry in its type's marks list, in the order the bosses were first hurt.
+-- The twins share an entry when their marks are the same. The buffs can reach a client after the
+-- boss, so an empty entry is read again on the next few hits.
+local function _record_boss_marks(boss_unit, identity, data)
+    local scans = identity.marks_scans or 0
+    if scans >= BOSS_MARKS_SCANS or identity.marks and identity.marks ~= "" then
+        return
+    end
+
+    identity.marks_scans = scans + 1
+
+    local marks = _boss_marks(boss_unit)
+    local list = data.marks
+    if not list then
+        list = {}
+        data.marks = list
+    end
+
+    local index = identity.marks_index
+    if not index or not list[index] then
+        if identity.type_name == "renegade_twin_captain" and marks ~= "" then
+            for i = 1, #list do
+                if list[i] == marks then
+                    identity.marks, identity.marks_index = marks, i
+                    return
+                end
+            end
+        end
+        index = #list + 1
+        identity.marks_index = index
+    end
+
+    identity.marks = marks
+    list[index] = marks
+end
+
 local function _record_boss_type_damage(boss_unit, breed, aid, actual)
     local identity = _boss_identity(boss_unit, breed)
     local data = _boss_damage_by_type[identity.type_name]
@@ -233,6 +308,8 @@ local function _record_boss_type_damage(boss_unit, breed, aid, actual)
         }
         _boss_damage_by_type[identity.type_name] = data
     end
+
+    _record_boss_marks(boss_unit, identity, data)
 
     data.values[aid] = (data.values[aid] or 0) + actual
 end
@@ -350,6 +427,7 @@ function Stats.finalize_boss_encounter(boss_unit)
         max_health = max_hp,
         total_damage = total_damage,
         players = players,
+        marks = identity and identity.marks ~= "" and identity.marks or nil,
     }
 end
 
@@ -613,11 +691,20 @@ local function _copy_boss_damage_by_type(source)
             return nil
         end
 
+        local marks = nil
+        if type(data.marks) == "table" then
+            marks = {}
+            for i = 1, #data.marks do
+                marks[i] = type(data.marks[i]) == "string" and data.marks[i] or ""
+            end
+        end
+
         copy[boss_type] = {
             localization_key = type(data.localization_key) == "string" and data.localization_key or nil,
             breed_localization_key = type(data.breed_localization_key) == "string" and data.breed_localization_key or nil,
             count = count,
             values = values,
+            marks = marks,
         }
     end
 
@@ -851,6 +938,20 @@ function Stats.merged_active_run(snapshot)
             current.localization_key = current.localization_key or saved.localization_key
             current.breed_localization_key = current.breed_localization_key or saved.breed_localization_key
             current.count = math_max(current.count, saved.count)
+            -- The saved bosses first; a boss in both lists stays once when its marks are the same.
+            if saved.marks then
+                local marks = saved.marks
+                for i = 1, current.marks and #current.marks or 0 do
+                    local entry, known = current.marks[i], false
+                    for j = 1, #marks do
+                        known = known or marks[j] == entry
+                    end
+                    if not known then
+                        marks[#marks + 1] = entry
+                    end
+                end
+                current.marks = marks
+            end
             for aid, damage in pairs(saved.values) do
                 local total = _safe_sum(damage, current.values[aid])
                 if not total then return false end
@@ -904,6 +1005,24 @@ local function _boss_breakdown_rows()
             engine_localization_key = not label and source.localization_key or nil,
             values = values,
         }
+
+        -- One row per boss that carried Grudge Marks, numbered when the type has several bosses.
+        local marks = source.marks
+        for i = 1, marks and #marks or 0 do
+            if marks[i] ~= "" then
+                rows[#rows + 1] = {
+                    id = "boss_marks_" .. boss_type .. "_" .. i,
+                    parent = "boss_damage_type_" .. boss_type,
+                    depth = 3,
+                    style = "sub",
+                    boss_detail = true,
+                    no_values = true,
+                    ranked = false,
+                    boss_marks = marks[i],
+                    boss_marks_index = #marks > 1 and i or nil,
+                }
+            end
+        end
     end
 
     return rows
@@ -989,7 +1108,8 @@ end
 
 -- Row fields a saved scoreboard keeps.
 local SNAPSHOT_ROW_FIELDS = {
-    "id", "label", "label_text", "engine_localization_key", "boss_detail", "boss_type", "count", "parent", "depth",
+    "id", "label", "label_text", "engine_localization_key", "boss_detail", "boss_type", "boss_marks",
+    "boss_marks_index", "count", "parent", "depth",
     "style", "show_total", "ranked", "no_values", "suffix", "decimals", "external", "external_group", "placement",
     "group", "value_type", "accumulation", "ranking", "collapsible", "collapsed_by_default", "full_width",
     "height_scale", "font_scale",
@@ -1080,6 +1200,30 @@ end
 
 function Stats.is_dot_detail(stat_id)
     return DOT_DETAIL_STATS[stat_id] == true
+end
+
+-- The names of a joined marks text, in the game's language. A text that is no localization key
+-- (a mark the backend named) is shown as it is.
+function Stats.boss_marks_names(marks)
+    local names = {}
+    if type(marks) ~= "string" then
+        return names
+    end
+
+    for key in string.gmatch(marks, "[^" .. BOSS_MARKS_SEPARATOR .. "]+") do
+        local name = key
+        if string.sub(key, 1, 4) == "loc_" then
+            local ok, localized = pcall(Localize, key)
+            if ok and type(localized) == "string" and localized ~= "" and string.sub(localized, 1, 1) ~= "<" then
+                name = localized
+            else
+                name = string.gsub(string.gsub(key, "^loc_grudge_marks_", ""), "_", " ")
+            end
+        end
+        names[#names + 1] = name
+    end
+
+    return names
 end
 
 function Stats.is_other_detail(stat_id)
@@ -1192,10 +1336,11 @@ function Stats.apply_enemy_damage(attacked_unit, damage, attack_result, enemy_he
             current_health = math_min(current_health, max_health)
         end
     elseif attack_result == "damaged" and actual > current_health and breed
-        and not BOSSES[breed.name] and not breed.clamp_health_percent_damage then
+        and not NO_HEALTH_RESYNC[breed.name] then
         -- The unit survived more than its balance, so the server healed it: resync.
-        -- Bosses are left out: their reports can exceed the damage the server applies
-        -- (per-hit clamp, phase floors). Zero replicated health keeps the balance.
+        -- Bosses heal too (the Grudge Marks life steal and health regeneration). The Prophet
+        -- of Decay is left out: its phase floors apply less than the report carries.
+        -- Zero replicated health keeps the balance.
         local hp_ext = ScriptUnit.has_extension(attacked_unit, "health_system")
         local replicated_health = hp_ext and hp_ext:current_health()
         if replicated_health and replicated_health > 0 then

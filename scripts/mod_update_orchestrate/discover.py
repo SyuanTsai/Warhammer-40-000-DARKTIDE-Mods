@@ -11,6 +11,8 @@ from scripts.mod_update_watch.issues import AMBIGUOUS_MAIN, FILE_MARKER, MISSING
 from scripts.mod_update_watch.registry import _read_hash, positive_id
 from scripts.skill_pin import load_skill_pin
 from .github import BOT
+from .records import mentions_removed_route, removed_readme_entry
+from .tree import TreeError
 
 MOD_MARKER = re.compile(r"<!-- mod-update-watch:nexus_id=([0-9]+) -->")
 
@@ -165,17 +167,29 @@ def discover(root, github, mods, *, nexus_filter=None, dry_run=False, current=No
         if nexus_id in seen or already_recorded(root, mod, receipt, match_version=False):
             continue
         existing = False
+        removed_name = None
         if not regenerate:
-            if route == "update" and lookup_update:
+            if lookup_update:
                 try:
-                    _, existing = lookup_update(nexus_id, receipt.file_id, mod.name, receipt.version)
+                    removed_name = removed_readme_entry(root, nexus_id)
+                except TreeError as error:
+                    if mode == "auto":
+                        notes.append(f"Issue #{number}：{error}")
+                        continue
+            name = None
+            if lookup_update and route != "hotfix":
+                name = removed_name or (mod.name if route == "update" else None)
+            if name is not None:
+                try:
+                    _, existing = lookup_update(nexus_id, receipt.file_id, name, receipt.version)
                 except ValueError as error:
                     notes.append(f"Issue #{number}：{error}")
                     continue
             elif current:
                 existing = current(nexus_id, receipt_key(receipt))
         if existing:
-            if mode != "auto" or route == "new":
+            body = (existing.get("body") or "") if isinstance(existing, dict) else ""
+            if mode != "auto" or route == "new" or removed_name or mentions_removed_route(body):
                 continue
             action = "merge-check"
         elif skip_updates:

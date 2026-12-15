@@ -15,8 +15,11 @@ from pathlib import Path
 
 from .detect import file_category, file_version, uploaded_at
 from .drive import DriveClient, DriveError, DriveSizeLimit, FOLDER_MIME, InvalidDriveText, validate_id
-from .handoff import build_received_marker, valid_source_url
-from .issues import GitHubClient, GitHubError, _time, find_existing, issue_markers
+from .handoff import build_received_marker, parse_received_markers, valid_source_url
+from .issues import (
+    AMBIGUOUS_MAIN, FILE_MARKER, MISSING_BASELINE_MARKER, GitHubClient, GitHubError,
+    _time, find_existing, issue_markers,
+)
 from .nexus import GAME_DOMAIN, RATE_HEADERS, NexusClient, NexusError
 from .registry import _normalized_name, load_registry, parse_uploaded, positive_id
 from .safe_extract import (
@@ -130,7 +133,7 @@ def _candidates(drive, upload):
     return sorted(candidates, key=lambda item: _sort_key(item.file))
 
 
-def _nexus_match(payload):
+def _nexus_match(payload, *, unique_row=False):
     matches = {}
     for item in payload if isinstance(payload, list) else [payload]:
         if not isinstance(item, dict):
@@ -143,6 +146,8 @@ def _nexus_match(payload):
             continue
         mod_id, file_id = positive_id(mod.get("mod_id")), positive_id(file.get("file_id"))
         if mod_id and file_id:
+            if unique_row and matches:
+                return None, "Nexus MD5 命中多筆 Darktide 檔案，無法唯一辨識"
             upload = uploaded_at(file) or parse_uploaded(_text(file.get("uploaded_time"), ""))
             page_update = (uploaded_at({"uploaded_timestamp": mod.get("updated_timestamp")})
                            or parse_uploaded(_text(mod.get("updated_time"), "")))
@@ -202,6 +207,30 @@ class IntakeIssues(GitHubClient):
         self._request("POST", f"{self._repo_url}/issues/{number}/comments",
                       f"留言 Issue #{number}", {"body": _clean(body)})
 
+    def comments(self, issue):
+        number = positive_id(issue.get("number"))
+        if not number:
+            raise GitHubError("讀取 Issue 編號")
+        url = f"{self._repo_url}/issues/{number}/comments?per_page=100"
+        comments, visited = [], set()
+        while url:
+            if url in visited:
+                raise GitHubError("列出留言")
+            visited.add(url)
+            page, headers = self._request("GET", url, "列出留言", expected=list)
+            if any(not isinstance(item, dict) for item in page):
+                raise GitHubError("列出留言")
+            comments.extend(page)
+            link = next((v for k, v in headers.items() if k.lower() == "link"), "")
+            next_page = re.search(r'<([^>]+)>\s*;\s*rel="next"', link)
+            url = next_page[1] if next_page else None
+            if url:
+                from urllib.parse import urlsplit
+                parsed = urlsplit(url)
+                if parsed.scheme != "https" or parsed.netloc != "api.github.com":
+                    raise GitHubError("列出留言")
+        return comments
+
     def create_triage(self, title, body, marker):
         self.ensure_labels()
         result = self._create({"title": _clean(title)[:256], "body": _clean(body), "labels": ["needs-human"]})
@@ -232,8 +261,8 @@ class Intake:
         self.unrecognized_items = []
         self.errors = []
 
-    def _record(self, candidate, detail):
-        prefix = "預計 " if self.dry_run else ""
+    def _record(self, candidate, detail, *, preview_prefix="預計 "):
+        prefix = preview_prefix if self.dry_run else ""
         self.actions.append(f"{_markdown(_file_name(candidate.file))}｜{prefix}{detail}")
 
     def _identify(self, filename, clues=(), *, exact=False):
@@ -381,11 +410,14 @@ class Intake:
         self.counts["作者 hotfix" if source_id else "Nexus 正式版"] += 1
         self._record(candidate, f"搬到 {subpath}，{detail}")
 
-    def _official(self, candidate, match, reason):
+    def _official(self, candidate, match, reason, *, backfill_issue=None):
         try:
             archive, sha256 = self._archive(candidate)
         except (CorruptArchive, UnsafeArchive, UnsupportedArchive, DriveSizeLimit) as error:
             detail = _archive_reason(error)
+            if backfill_issue is not None:
+                self.errors.append(f"B6：{detail}")
+                return
             self._triage(candidate, f"{reason}；{detail}" if reason else detail,
                          match.mod_id if match and match.mod_id in self.mods
                          else self._identify(_file_name(candidate.file)))
@@ -423,6 +455,19 @@ class Intake:
             if uploaded := parse_uploaded(match.uploaded_at):
                 body += f"\n- 上傳時間：{_time(uploaded)}"
             opening = self._opening("新增", match.mod_id, mod_name, match.file_id, body)
+        if backfill_issue is not None:
+            if len(parse_received_markers(marker)) != 1:
+                self.errors.append("B6：收件標記無法解析")
+                return
+            backfill_note = f"補登：檔案已在已處理/{match.mod_id}"
+            if not self.dry_run:
+                self.github.comment(backfill_issue, f"{body}\n\n{backfill_note}\n\n{marker}")
+            self.counts["Nexus 正式版"] += 1
+            number = positive_id(backfill_issue.get("number"))
+            self._record(candidate, f"補登留言 Issue #{number}", preview_prefix="預計")
+            if self.dry_run:
+                self.actions.append(backfill_note)
+            return
         self._received(candidate, match.mod_id, f"{body}\n\n{marker}", note=note, opening=opening)
 
     @staticmethod
@@ -472,6 +517,75 @@ class Intake:
         opening = self._opening("hotfix", mod_id, self.mods[mod_id].name, None, body)
         self._received(candidate, mod_id, f"{body}\n\n{marker}", source_id=candidate.source_id,
                        note=note, opening=opening)
+
+    def backfill(self, nexus_id, dry_run):
+        self.dry_run = dry_run
+        try:
+            marker = f"<!-- mod-update-watch:nexus_id={nexus_id} -->"
+            issues = [issue for issue in (self.github.updates if self.github else [])
+                      if "pull_request" not in issue and marker in (issue.get("body") or "")]
+            if nexus_id not in self.mods or len(issues) != 1:
+                self.errors.append("B1：MOD 未登錄或更新 Issue 並非唯一")
+                return
+            issue = issues[0]
+            body = issue.get("body") or ""
+            if re.findall(r"<!-- mod-update-watch:nexus_id=([0-9]+) -->", body) != [str(nexus_id)]:
+                self.errors.append("B1：nexus_id marker 並非唯一")
+                return
+            if MISSING_BASELINE_MARKER in body:
+                self.errors.append("B3：基準不可用")
+                return
+            files = FILE_MARKER.findall(body)
+            latest = positive_id(files[0]) if len(files) == 1 and AMBIGUOUS_MAIN not in body else None
+            if not latest:
+                self.errors.append("B3：Issue 的 latest_file_id 不可用")
+                return
+            folders = [item for item in self.drive.list_children(self.processed)
+                       if item.get("name") == str(nexus_id) and item.get("mimeType") == FOLDER_MIME]
+            if len(folders) != 1:
+                self.errors.append(f"B3：已處理/{nexus_id} 資料夾應有 1 個，實際有 {len(folders)} 個")
+                return
+            parent = validate_id(folders[0].get("id"))
+            found = []
+            for file in self.drive.list_children(parent):
+                if not _blob(file):
+                    continue
+                digest = _digest(file)
+                if not digest:
+                    self.errors.append("B4：Drive 缺少有效 MD5")
+                    return
+                payload = self.nexus.md5_search(digest)
+                if payload is None:
+                    continue
+                match, reason = _nexus_match(payload, unique_row=True)
+                if match is None:
+                    self.errors.append(f"B5：{reason}")
+                    return
+                if match.file_id == latest:
+                    found.append((Candidate(file, parent), match))
+            if len(found) != 1:
+                self.errors.append("B3：符合 latest_file_id 的檔案並非恰好一個")
+                return
+            candidate, match = found[0]
+            if match.mod_id != nexus_id or match.category != "MAIN":
+                self.errors.append("B5：Nexus MOD 或類別不符")
+                return
+            received = parse_received_markers(body)
+            received.extend(mark for comment in self.github.comments(issue)
+                            for mark in parse_received_markers(comment.get("body")))
+            if any(mark.drive_file_id == candidate.file.get("id") or mark.file_id == match.file_id
+                   for mark in received):
+                self.errors.append("B2：已有相同檔案的收件標記")
+                return
+            self.counts["處理"] += 1
+            try:
+                self._official(candidate, match, "", backfill_issue=issue)
+            except DriveError as error:
+                self.errors.append(f"B4：{error}")
+            except ValueError as error:
+                self.errors.append(f"B6：{error}")
+        except (DriveError, NexusError, GitHubError, OSError, ValueError) as error:
+            self.errors.append(f"補登失敗：{error}")
 
     def run(self, max_files):
         self.retained_issue_attempts = 0
@@ -554,6 +668,12 @@ def _max_files(value):
     return count
 
 
+def _backfill_nexus_id(value):
+    if not re.fullmatch(r"\A[1-9][0-9]*\Z", value):
+        raise argparse.ArgumentTypeError("--backfill-nexus-id 必須是無前導零的 ASCII 正整數")
+    return int(value)
+
+
 def _report_target(path, root):
     target = (root / path).resolve()
     for repo in (root, ROOT):
@@ -567,6 +687,7 @@ def main(argv=None, *, root=None, drive_transport=None, nexus_transport=None,
          github_transport=None, archive_options=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--backfill-nexus-id", type=_backfill_nexus_id)
     parser.add_argument("--max-files", type=_max_files, default=20)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args(argv)
@@ -593,7 +714,10 @@ def main(argv=None, *, root=None, drive_transport=None, nexus_transport=None,
         return 2
     mods, _ = load_registry(root)
     intake = Intake(drive, nexus, github, mods, folders, root, args.dry_run, archive_options or {})
-    intake.run(args.max_files)
+    if args.backfill_nexus_id is not None:
+        intake.backfill(args.backfill_nexus_id, args.dry_run)
+    else:
+        intake.run(args.max_files)
     report = intake.report()
     print(report, end="")
     report_failed = False
