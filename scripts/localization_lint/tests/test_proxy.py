@@ -399,7 +399,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       # 建構式內的函式本體有自己的作用域（Codex 4932863196）。
                       b'local root = {rows = {"a"}, count = function(list) return #list end}\nreturn #root.rows\n',
                       # 欄位鍵叫 require 不是 loader（Codex 4933746907）。
-                      b'local rows = {require = {"a", "b"}}\nreturn #rows.require\n'):
+                      b'local rows = {require = {"a", "b"}}\nreturn #rows.require\n',
+                      # 冒號方法的隱含 self（Codex 4933929804）；讀取叫 require 的成員（Codex 4933929817）。
+                      b'local obj = {rows = {"a"}}; function obj:count() return #self.rows end\n',
+                      b'local helper = {require = {"a"}}; local rows = helper.require\nreturn #rows\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -451,6 +454,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            b'local api = {rows = require("game")}; local rows = (api).rows\nreturn #rows\n',
                            # 未宣告全域的第一次賦值在條件路徑上（Codex 4932863177）。
                            b'if false then rows = {} end\nreturn #rows\n',
+                           # 分組括號包住成員賦值的基底（Codex 4933929788）；成員裡的 loader 呼叫仍是動態。
+                           b'local rows = {}; (rows).items = require("game")\nreturn #rows.items\n',
+                           b'local rows = helper.require("x")\nreturn #rows\n',
                            # 宣告的 `=` 前換行（Codex 4930909249）。
                            b'local rows\n = require("game")\nreturn #rows\n',
                            # 表格內函式本體的賦值敘述（Codex 4930909275）。

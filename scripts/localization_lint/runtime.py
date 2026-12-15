@@ -444,6 +444,15 @@ def dynamic_length_sites(source):
             cursor += 1
         return cursor
 
+    def is_call_suffix(i, last):
+        """名稱之後是呼叫：`(`、字串、表格建構式或長字串。"""
+        following = next_word(i + 1, last)
+        if following >= last:
+            return False
+        if words[following] in ("(", "{", '"', "'"):
+            return True
+        return words[following] == "[" and following + 1 < last and words[following + 1] in ("[", "=")
+
     def is_field_key(i, last):
         """表格建構式內 `name =`（可跨行）是欄位鍵，不是引用（Codex 4932616206）；`==` 是比較。"""
         following = next_word(i + 1, last)
@@ -499,7 +508,9 @@ def dynamic_length_sites(source):
                 braces += 1
             elif word == "}":
                 braces -= 1
-            elif word in _LUA_TAINT_CALLS and not (braces > 0 and is_field_key(i, last)):
+            elif (word in _LUA_TAINT_CALLS and not (braces > 0 and is_field_key(i, last))
+                  and not (i > 0 and words[i - 1] in (".", ":") and not is_call_suffix(i, last))):
+                # 讀取叫 require 的成員不是 loader 呼叫；`mod:io_dofile(...)` 仍是（Codex 4933746907、4933929817）。
                 # 欄位鍵剛好叫 require／dofile 不是 loader 呼叫（Codex 4933746907）。
                 level = max(level, _DYNAMIC if braces <= 0 else _HOLDS_DYNAMIC)
             elif (re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
@@ -544,8 +555,19 @@ def dynamic_length_sites(source):
         混合的名稱與成員目標各自對應自己的初始式（Codex 4930585143、4931223703）。
         """
         targets = []
-        while cursor < len(words) and re.fullmatch(_LUA_NAME, words[cursor]) and words[cursor] not in _LUA_KEYWORDS:
+        while cursor < len(words):
+            # 分組括號可以包住成員賦值的基底：`(root).items = ...`（Codex 4933929788）。
+            grouped = 0
+            while cursor < len(words) and words[cursor] == "(":
+                grouped, cursor = grouped + 1, skip_newlines(cursor + 1)
+            if cursor >= len(words) or not re.fullmatch(_LUA_NAME, words[cursor]) or words[cursor] in _LUA_KEYWORDS:
+                return None
             name, cursor, member = words[cursor], cursor + 1, False
+            for _ in range(grouped):
+                cursor = skip_newlines(cursor)
+                if cursor >= len(words) or words[cursor] != ")":
+                    return None
+                cursor += 1
             while cursor < len(words):
                 # 成員鏈中間可以換行（Codex 4932161983）。
                 peek = skip_newlines(cursor)
@@ -564,6 +586,8 @@ def dynamic_length_sites(source):
                     member = True
                 else:
                     break
+            if grouped and not member:
+                return None  # `(x) = 1` 不是合法的賦值目標。
             targets.append((name, member))
             # 目標、逗號與 `=` 之間可以換行（Codex 4931446271）。
             cursor = skip_newlines(cursor)
@@ -743,6 +767,8 @@ def dynamic_length_sites(source):
             braces = 0
             cursor = index + 1
             while cursor < len(words) and words[cursor] != "(":
+                if words[cursor] == ":":
+                    scopes[-1]["self"] = _STATIC  # 冒號方法的隱含參數（Codex 4933929804）。
                 cursor += 1
             cursor += 1
             while cursor < len(words) and words[cursor] != ")":
@@ -779,7 +805,7 @@ def dynamic_length_sites(source):
             source = resolve(name) if name not in _LUA_KEYWORDS else _STATIC
             if source == _DYNAMIC or (member and source == _HOLDS_DYNAMIC):
                 sites.append((tokens[index][1], name))
-        elif (braces <= 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
+        elif (braces <= 0 and (word == "(" or (re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS))
               and (index == 0 or words[index - 1] in _LUA_STATEMENT_BOUNDARY)
               and (targets := assignment_targets(index)) is not None):
             targets, equals = targets
