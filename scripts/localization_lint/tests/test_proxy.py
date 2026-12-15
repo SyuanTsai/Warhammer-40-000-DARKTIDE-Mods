@@ -416,6 +416,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            b'local rows = {}; rows.items = require("game")\nreturn #rows.items\n',
                            # 透過別名寫入成員（Codex 4930909233）。
                            b'local rows = {}; local alias = rows; alias.items = require("game")\nreturn #rows.items\n',
+                           # 別名以繫結為單位，遮蔽不轉移更新（Codex 4931223693）。
+                           b'local rows = {}; local alias = rows; do local rows = {}; alias.items = require("game") end\n'
+                           b'return #rows.items\n',
+                           # 名稱與成員混合的多重賦值（Codex 4931223703）。
+                           b'local rows = {}; local t = {}; rows, t.x = require("game"), 1\nreturn #rows\n',
                            # 宣告的 `=` 前換行（Codex 4930909249）。
                            b'local rows\n = require("game")\nreturn #rows\n',
                            # 表格內函式本體的賦值敘述（Codex 4930909275）。

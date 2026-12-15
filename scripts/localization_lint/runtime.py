@@ -481,55 +481,62 @@ def dynamic_length_sites(source):
         return [taints[min(position, len(taints) - 1)] for position in range(count)]
 
     def assignment_targets(cursor):
-        """`a, b = ...` 的目標名稱與 `=` 位置；任一目標不是單純名稱時回傳 None。"""
-        names = []
-        while cursor < len(words) and re.fullmatch(_LUA_NAME, words[cursor]) \
-                and words[cursor] not in _LUA_STATEMENT_KEYWORDS:
-            names.append(words[cursor])
-            if cursor + 1 < len(words) and words[cursor + 1] == ",":
-                cursor += 2
-            elif cursor + 1 < len(words) and words[cursor + 1] == "=":
-                return names, cursor + 1
+        """`a, t.x, b[k] = ...` 的目標清單（名稱, 是否為成員）與 `=` 位置；不是賦值時回傳 None。
+
+        混合的名稱與成員目標各自對應自己的初始式（Codex 4930585143、4931223703）。
+        """
+        targets = []
+        while cursor < len(words) and re.fullmatch(_LUA_NAME, words[cursor]) and words[cursor] not in _LUA_KEYWORDS:
+            name, cursor, member = words[cursor], cursor + 1, False
+            while cursor < len(words):
+                if words[cursor] == "." and cursor + 1 < len(words) and re.fullmatch(_LUA_NAME, words[cursor + 1]):
+                    cursor, member = cursor + 2, True
+                elif words[cursor] == "[":
+                    depth = 0
+                    while cursor < len(words):
+                        depth += {"[": 1, "]": -1}.get(words[cursor], 0)
+                        cursor += 1
+                        if depth == 0:
+                            break
+                    member = True
+                else:
+                    break
+            targets.append((name, member))
+            if cursor < len(words) and words[cursor] == ",":
+                cursor += 1
+            elif cursor < len(words) and words[cursor] == "=":
+                return targets, cursor
             else:
                 return None
         return None
 
-    def member_assignment(cursor):
-        """`name.a[b].c = ...` 的 `=` 位置；不是成員賦值時回傳 None。"""
-        cursor += 1
-        if cursor >= len(words) or words[cursor] not in (".", "["):
-            return None
-        while cursor < len(words):
-            if words[cursor] == "." and cursor + 1 < len(words) and re.fullmatch(_LUA_NAME, words[cursor + 1]):
-                cursor += 2
-            elif words[cursor] == "[":
-                depth = 0
-                while cursor < len(words):
-                    depth += {"[": 1, "]": -1}.get(words[cursor], 0)
-                    cursor += 1
-                    if depth == 0:
-                        break
-            elif words[cursor] == "=":
-                return cursor
-            else:
-                return None
-        return None
+    # 別名群組以「繫結」為單位（作用域 + 名稱），遮蔽不會把更新轉到別的變數（Codex 4931223693）。
+    aliases, scope_refs = {}, {}
 
-    aliases = {}  # 名稱 → 共用同一張表的名稱集合（Codex 4930909233）。
+    def binding_of(name):
+        for scope in reversed(scopes):
+            if name in scope:
+                scope_refs[id(scope)] = scope
+                return id(scope), name
+        return "global", name
 
-    def link_alias(name, other):
-        group = aliases.get(name, {name}) | aliases.get(other, {other})
-        for member_name in group:
-            aliases[member_name] = group
+    def local_binding(scope, name):
+        scope_refs[id(scope)] = scope
+        return id(scope), name
+
+    def link_alias(binding, other):
+        group = aliases.get(binding, {binding}) | aliases.get(other, {other})
+        for member_binding in group:
+            aliases[member_binding] = group
 
     def mark_holds_dynamic(name):
-        for alias in aliases.get(name, {name}):
-            for scope in reversed(scopes):
-                if alias in scope:
-                    scope[alias] = max(scope[alias], _HOLDS_DYNAMIC)
-                    break
-            else:
+        start = binding_of(name)
+        for scope_id, alias in aliases.get(start, {start}):
+            if scope_id == "global":
                 assigned_globals[alias] = max(assigned_globals.get(alias, _STATIC), _HOLDS_DYNAMIC)
+            else:
+                scope = scope_refs[scope_id]
+                scope[alias] = max(scope.get(alias, _STATIC), _HOLDS_DYNAMIC)
 
     def single_name(first, stop):
         """初始式只有一個名稱（可跨換行）時回傳該名稱。"""
@@ -583,7 +590,7 @@ def dynamic_length_sites(source):
                 stop = _expression_end(words, cursor + 1)
                 taints = initializer_taints(cursor + 1, stop, len(names))
                 if len(names) == 1 and (source := single_name(cursor + 1, stop)) is not None:
-                    link_alias(names[0], source)
+                    link_alias(local_binding(scopes[-1], names[0]), binding_of(source))
             # 新 local 在初始式結束後才生效；初始式內的同名引用仍指外層繫結（Codex 4930400226）。
             installs.append((stop, scopes[-1], names, taints))
             index = cursor
@@ -631,20 +638,19 @@ def dynamic_length_sites(source):
                 sites.append((tokens[index][1], name))
         elif (braces <= 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
               and (index == 0 or words[index - 1] in _LUA_STATEMENT_BOUNDARY)
-              and (equals := member_assignment(index)) is not None):
-            # `t.x = ...`／`t[k] = ...`：動態值寫進成員時，所屬表格標成成員含動態（Codex 4930585143）。
-            stop = _expression_end(words, equals + 1)
-            if tainted(equals + 1, stop) != _STATIC:
-                mark_holds_dynamic(word)
-        elif (braces <= 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_STATEMENT_KEYWORDS
-              and (index == 0 or words[index - 1] in _LUA_STATEMENT_BOUNDARY)
               and (targets := assignment_targets(index)) is not None):
-            names, equals = targets
+            targets, equals = targets
             stop = _expression_end(words, equals + 1)
-            if len(names) == 1 and (source := single_name(equals + 1, stop)) is not None:
-                link_alias(names[0], source)
-            # 重新賦值只能把繫結標成動態：可能沒執行的分支不得洗掉污染（Codex 4930226061）。
-            for name, dynamic in zip(names, initializer_taints(equals + 1, stop, len(names))):
+            if (len(targets) == 1 and not targets[0][1]
+                    and (source := single_name(equals + 1, stop)) is not None):
+                link_alias(binding_of(targets[0][0]), binding_of(source))
+            for (name, member), dynamic in zip(targets, initializer_taints(equals + 1, stop, len(targets))):
+                if member:
+                    # 動態值寫進成員時，所屬表格（含其別名）標成成員含動態。
+                    if dynamic != _STATIC:
+                        mark_holds_dynamic(name)
+                    continue
+                # 重新賦值只能把繫結標成動態：可能沒執行的分支不得洗掉污染（Codex 4930226061）。
                 for scope in reversed(scopes):
                     if name in scope:
                         scope[name] = max(scope[name], dynamic)
