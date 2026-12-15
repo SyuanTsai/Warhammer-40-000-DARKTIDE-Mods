@@ -419,7 +419,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local rows = {}; rows, rows.items = {items = {"a"}}, require("game")\nreturn #rows.items\n',
                       # 遮蔽 loader 名稱的靜態繫結只是一般表格（Codex 4935367790）。
                       b'local require = {"a"}; local rows = require\nreturn #rows\n',
-                      b'require = {"a"}\nlocal rows = require\nreturn #rows\n'):
+                      b'require = {"a"}\nlocal rows = require\nreturn #rows\n',
+                      # 目標比初始式多時也要更新多出來的目標（Codex 4935607121）。
+                      b'local rows = require("game"); local unused; unused, rows = {}; rows = rows or {"a"}\n'
+                      b'return #rows\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -435,6 +438,8 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                 self.assertEqual(dynamic_length_sites(continued), [(3, "rows")])
         # 遮蔽後呼叫與未遮蔽的讀取仍是動態（Codex 4935367790）。
         for loader in (b'local require = {"a"}; local rows = require("game")\nreturn #rows\n',
+                       # 多回傳值仍沿用最後一個初始式的來源（Codex 4935607121）。
+                       b'local rows = {}; local a; a, rows = require("game")\nreturn #rows\n',
                        b'local rows = require\nreturn #rows\n'):
             with self.subTest(source=loader):
                 self.assertEqual(dynamic_length_sites(loader), [(2, "rows")])

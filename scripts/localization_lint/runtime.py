@@ -859,6 +859,8 @@ def dynamic_length_sites(source):
             stop = _expression_end(words, equals + 1)
             # 右側先求值：別名來源與等級都在更新任何目標之前取得（Codex 4934773092）。
             links = [initializer_links(begin, end) for begin, end in initializer_parts(equals + 1, stop)]
+            # 目標比初始式多時，多出來的目標也要更新（nil 或多回傳值），沿用最後一個初始式（Codex 4935607121）。
+            links += [links[-1]] * (len(targets) - len(links))
             taints = initializer_taints(equals + 1, stop, len(targets))
             # 左側目標也先取得身分：成員目標寫進的是更新前的表格（Codex 4934969773）。
             target_bindings = [binding_of(name) for name, _ in targets]
