@@ -76,12 +76,12 @@ return {
 
     ["prophet_floor_enabled"] = {
         ["en"] = "Prophet of Decay floor attack rings",
-        ["zh-tw"] = "腐朽先知地面攻擊圓環",
+        ["zh-tw"] = "腐朽的先知地面攻擊圓環",
     },
 
     ["prophet_floor_enabled_description"] = {
         ["en"] = "During the Prophet's floor attack, outline the current safe ring in green and mark the surrounding damaging rings in orange. Reads the game's active boss effect and replicated safe zone. The arena's permanent green goop is visual scenery.",
-        ["zh-tw"] = "腐朽先知發動地面攻擊時，用綠色標出目前安全圓環的邊界，並用橘色標出周圍會造成傷害的圓環。這項功能會讀取遊戲中正在生效的首領效果，以及遊戲同步的安全區域。場地裡一直存在的綠色黏液只是場景裝飾。",
+        ["zh-tw"] = "腐朽的先知發動地面攻擊時，用綠色標出目前安全圓環的邊界，並用橘色標出周圍會造成傷害的圓環。這項功能會讀取遊戲中正在生效的首領效果，以及遊戲同步的安全區域。場地裡一直存在的綠色黏液只是場景裝飾。",
     },
 
     ["marker_style_off"] = {
