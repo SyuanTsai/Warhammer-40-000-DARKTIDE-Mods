@@ -132,6 +132,21 @@ class IncrementalStrictTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("本 PR 觸及 1 個無法驗證的既有項目，需人工核對", result.stderr)
 
+    # Scenario: The PR replaces an existing dynamic EN with a static string and keeps the zh-TW.
+    # Purpose: The comparison-only "old field" diagnostic describes base content, so removing dynamic
+    # code passes (Codex 4929733083).
+    def test_InterT736k_replacing_dynamic_value_with_static_passes(self):
+        self.write(EXISTING, DYNAMIC)
+        self.base = self.commit("dynamic baseline")
+        self.write(EXISTING, 'dynamic = {en="Label", ["zh-tw"]="動態"}')
+        head = self.commit("make it static")
+        report, error = self.lint(head)
+        self.assertIsNone(error)
+        self.assertEqual(report.failed, 0)
+        self.assertTrue(any(" 舊版欄位 " in item.subject for _, item in report.unverified),
+                        "the old dynamic field must still be shown as NOT VERIFIED")
+        self.assertEqual(self.run_diff(head, "--strict-new-dynamic").returncode, 0)
+
     # Scenario: Full strict is requested together with the incremental flag, or through the environment.
     # Purpose: The incremental mode never loosens full strict.
     def test_InterT736h_full_strict_wins(self):

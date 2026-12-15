@@ -27,6 +27,11 @@ def identity(path, item):
     return path, _LINE_NUMBER.sub("", item.subject), _LINE_NUMBER.sub("", item.reason)
 
 
+def _describes_base(item):
+    """比對時針對 OLD 欄位產生的診斷（「舊版欄位」）描述的是 base 既有的動態值，不是 PR 新增的寫法。"""
+    return " 舊版欄位 " in item.subject
+
+
 def _single_line(text):
     return text.replace("\r", r"\r").replace("\n", r"\n")
 
@@ -74,7 +79,7 @@ class LintReport:
             remaining, new = {}, []
             for entry in items:
                 location, item, path, revision = entry
-                if revision == "OLD":
+                if revision == "OLD" or _describes_base(item):
                     continue  # base 本身的內容一律是既有項目。
                 baseline = self.baselines.get(path)
                 if baseline is None:
