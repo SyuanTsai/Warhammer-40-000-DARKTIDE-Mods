@@ -421,6 +421,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            b'return #rows.items\n',
                            # 名稱與成員混合的多重賦值（Codex 4931223703）。
                            b'local rows = {}; local t = {}; rows, t.x = require("game"), 1\nreturn #rows\n',
+                           # 多重賦值逐位置建立別名（Codex 4931446252）。
+                           b'local rows = {}; local alias, unused = rows, 1; alias.items = require("game")\n'
+                           b'return #rows.items\n',
+                           # 重新賦值的目標與 `=` 之間換行（Codex 4931446271）。
+                           b'local rows = {}\nrows\n = require("game")\nreturn #rows\n',
                            # 宣告的 `=` 前換行（Codex 4930909249）。
                            b'local rows\n = require("game")\nreturn #rows\n',
                            # 表格內函式本體的賦值敘述（Codex 4930909275）。

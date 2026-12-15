@@ -465,8 +465,7 @@ def dynamic_length_sites(source):
                 return level
         return level
 
-    def initializer_taints(first, stop, count):
-        """多重賦值依位置對應各自的初始式；多出來的名稱取最後一個初始式（多回傳值）。"""
+    def initializer_parts(first, stop):
         parts, depth, start = [], 0, first
         for i in range(first, stop):
             if words[i] in ("(", "[", "{"):
@@ -477,7 +476,11 @@ def dynamic_length_sites(source):
                 parts.append((start, i))
                 start = i + 1
         parts.append((start, stop))
-        taints = [tainted(begin, end) for begin, end in parts]
+        return parts
+
+    def initializer_taints(first, stop, count):
+        """多重賦值依位置對應各自的初始式；多出來的名稱取最後一個初始式（多回傳值）。"""
+        taints = [tainted(begin, end) for begin, end in initializer_parts(first, stop)]
         return [taints[min(position, len(taints) - 1)] for position in range(count)]
 
     def assignment_targets(cursor):
@@ -502,8 +505,10 @@ def dynamic_length_sites(source):
                 else:
                     break
             targets.append((name, member))
+            # 目標、逗號與 `=` 之間可以換行（Codex 4931446271）。
+            cursor = skip_newlines(cursor)
             if cursor < len(words) and words[cursor] == ",":
-                cursor += 1
+                cursor = skip_newlines(cursor + 1)
             elif cursor < len(words) and words[cursor] == "=":
                 return targets, cursor
             else:
@@ -589,8 +594,10 @@ def dynamic_length_sites(source):
             if cursor < len(words) and words[cursor] == "=":
                 stop = _expression_end(words, cursor + 1)
                 taints = initializer_taints(cursor + 1, stop, len(names))
-                if len(names) == 1 and (source := single_name(cursor + 1, stop)) is not None:
-                    link_alias(local_binding(scopes[-1], names[0]), binding_of(source))
+                # 每個位置的單一名稱初始式都建立別名（Codex 4931446252）。
+                for name, (begin, end) in zip(names, initializer_parts(cursor + 1, stop)):
+                    if (source := single_name(begin, end)) is not None:
+                        link_alias(local_binding(scopes[-1], name), binding_of(source))
             # 新 local 在初始式結束後才生效；初始式內的同名引用仍指外層繫結（Codex 4930400226）。
             installs.append((stop, scopes[-1], names, taints))
             index = cursor
@@ -641,9 +648,9 @@ def dynamic_length_sites(source):
               and (targets := assignment_targets(index)) is not None):
             targets, equals = targets
             stop = _expression_end(words, equals + 1)
-            if (len(targets) == 1 and not targets[0][1]
-                    and (source := single_name(equals + 1, stop)) is not None):
-                link_alias(binding_of(targets[0][0]), binding_of(source))
+            for (name, member), (begin, end) in zip(targets, initializer_parts(equals + 1, stop)):
+                if not member and (source := single_name(begin, end)) is not None:
+                    link_alias(binding_of(name), binding_of(source))
             for (name, member), dynamic in zip(targets, initializer_taints(equals + 1, stop, len(targets))):
                 if member:
                     # 動態值寫進成員時，所屬表格（含其別名）標成成員含動態。
