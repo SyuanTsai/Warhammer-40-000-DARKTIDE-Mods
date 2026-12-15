@@ -333,8 +333,9 @@ def strip_lua_comments(source):
 _LUA_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 # 沙盒內這些全域是真實的標準函式庫或函式，不是 proxy。
 # 與 runtime.lua 的沙盒環境一致：這些是真實內建，不會產生 proxy（Codex 4930585127）。
-_LENGTH_SAFE_GLOBALS = frozenset({"string", "table", "math", "utf8", "select", "type", "tostring", "tonumber",
-                                  "pairs", "ipairs", "next", "assert", "error", "pcall", "unpack", "arg"})
+# arg、utf8 不在沙盒環境內，會由環境的 metatable 給出 proxy，因此不算安全（Codex 4930909262）。
+_LENGTH_SAFE_GLOBALS = frozenset({"string", "table", "math", "select", "type", "tostring", "tonumber",
+                                  "pairs", "ipairs", "next", "assert", "error", "pcall", "unpack"})
 
 
 def _blank_lua_literals(source):
@@ -514,6 +515,36 @@ def dynamic_length_sites(source):
                 return None
         return None
 
+    aliases = {}  # 名稱 → 共用同一張表的名稱集合（Codex 4930909233）。
+
+    def link_alias(name, other):
+        group = aliases.get(name, {name}) | aliases.get(other, {other})
+        for member_name in group:
+            aliases[member_name] = group
+
+    def mark_holds_dynamic(name):
+        for alias in aliases.get(name, {name}):
+            for scope in reversed(scopes):
+                if alias in scope:
+                    scope[alias] = max(scope[alias], _HOLDS_DYNAMIC)
+                    break
+            else:
+                assigned_globals[alias] = max(assigned_globals.get(alias, _STATIC), _HOLDS_DYNAMIC)
+
+    def single_name(first, stop):
+        """初始式只有一個名稱（可跨換行）時回傳該名稱。"""
+        tokens_in = [words[i] for i in range(first, stop) if words[i] != "\n"]
+        if len(tokens_in) == 1 and re.fullmatch(_LUA_NAME, tokens_in[0]) and tokens_in[0] not in _LUA_KEYWORDS:
+            return tokens_in[0]
+        return None
+
+    def skip_newlines(cursor):
+        while cursor < len(words) and words[cursor] == "\n":
+            cursor += 1
+        return cursor
+
+    # 函式本體內的敘述不屬於外層表格建構式：進入函式時保存並歸零大括號深度（Codex 4930909275）。
+    function_braces = {}
     index, repeat_ends, braces, installs = 0, [], 0, []
     while index < len(words):
         if installs and any(stop <= index for stop, *_ in installs):
@@ -538,24 +569,29 @@ def dynamic_length_sites(source):
             index += 1  # 交給 function 分支處理參數與作用域。
             continue
         if word == "local":
-            names, cursor = [], index + 1
+            # 名稱、逗號與 `=` 之間可以換行（Codex 4930909249）。
+            names, cursor = [], skip_newlines(index + 1)
             while cursor < len(words) and re.fullmatch(_LUA_NAME, words[cursor]):
                 names.append(words[cursor])
-                if cursor + 1 < len(words) and words[cursor + 1] == ",":
-                    cursor += 2
+                cursor = skip_newlines(cursor + 1)
+                if cursor < len(words) and words[cursor] == ",":
+                    cursor = skip_newlines(cursor + 1)
                 else:
-                    cursor += 1
                     break
             taints, stop = [_STATIC] * len(names), cursor
             if cursor < len(words) and words[cursor] == "=":
                 stop = _expression_end(words, cursor + 1)
                 taints = initializer_taints(cursor + 1, stop, len(names))
+                if len(names) == 1 and (source := single_name(cursor + 1, stop)) is not None:
+                    link_alias(names[0], source)
             # 新 local 在初始式結束後才生效；初始式內的同名引用仍指外層繫結（Codex 4930400226）。
             installs.append((stop, scopes[-1], names, taints))
             index = cursor
             continue
         if word == "function":
             scopes.append({})
+            function_braces[id(scopes[-1])] = braces
+            braces = 0
             cursor = index + 1
             while cursor < len(words) and words[cursor] != "(":
                 cursor += 1
@@ -584,7 +620,9 @@ def dynamic_length_sites(source):
         elif word == "until" and len(scopes) > 1:
             repeat_ends.append(_expression_end(words, index + 1))
         elif word in _LUA_CLOSERS and len(scopes) > 1:
-            scopes.pop()
+            closed = scopes.pop()
+            if id(closed) in function_braces:
+                braces = function_braces.pop(id(closed))
         elif word == "#" and index + 1 < len(words) and re.fullmatch(_LUA_NAME, words[index + 1]):
             name = words[index + 1]
             member = index + 2 < len(words) and words[index + 2] in _LUA_MEMBER
@@ -597,17 +635,14 @@ def dynamic_length_sites(source):
             # `t.x = ...`／`t[k] = ...`：動態值寫進成員時，所屬表格標成成員含動態（Codex 4930585143）。
             stop = _expression_end(words, equals + 1)
             if tainted(equals + 1, stop) != _STATIC:
-                for scope in reversed(scopes):
-                    if word in scope:
-                        scope[word] = max(scope[word], _HOLDS_DYNAMIC)
-                        break
-                else:
-                    assigned_globals[word] = max(assigned_globals.get(word, _STATIC), _HOLDS_DYNAMIC)
+                mark_holds_dynamic(word)
         elif (braces <= 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_STATEMENT_KEYWORDS
               and (index == 0 or words[index - 1] in _LUA_STATEMENT_BOUNDARY)
               and (targets := assignment_targets(index)) is not None):
             names, equals = targets
             stop = _expression_end(words, equals + 1)
+            if len(names) == 1 and (source := single_name(equals + 1, stop)) is not None:
+                link_alias(names[0], source)
             # 重新賦值只能把繫結標成動態：可能沒執行的分支不得洗掉污染（Codex 4930226061）。
             for name, dynamic in zip(names, initializer_taints(equals + 1, stop, len(names))):
                 for scope in reversed(scopes):

@@ -413,7 +413,14 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            # 初始式內的同名引用仍指外層繫結（Codex 4930400226）。
                            b'local rows = require("game"); do local rows = {#rows} end\n',
                            # 建構後才寫入的動態成員（Codex 4930585143）。
-                           b'local rows = {}; rows.items = require("game")\nreturn #rows.items\n'):
+                           b'local rows = {}; rows.items = require("game")\nreturn #rows.items\n',
+                           # 透過別名寫入成員（Codex 4930909233）。
+                           b'local rows = {}; local alias = rows; alias.items = require("game")\nreturn #rows.items\n',
+                           # 宣告的 `=` 前換行（Codex 4930909249）。
+                           b'local rows\n = require("game")\nreturn #rows\n',
+                           # 表格內函式本體的賦值敘述（Codex 4930909275）。
+                           b'local rows = {}; local helpers = {load = function() rows = require("game") end}\n'
+                           b'return #rows\n'):
             with self.subTest(source=reassigned):
                 self.assertEqual([name for _, name in dynamic_length_sites(reassigned)], ["rows"])
 
@@ -426,6 +433,13 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
         self.assertEqual(len(items), 1)
         self.assertTrue(items[0].strict_failure)
         self.assertIn("RecursionError", items[0].subject)
+
+    # Scenario: Globals the sandbox does not provide (arg, utf8).
+    # Purpose: The sandbox's environment metatable returns proxies for them, so their length is reported
+    # (Codex 4930909262).
+    def test_InterT71_globals_missing_from_sandbox_are_dynamic(self):
+        self.assertEqual(dynamic_length_sites(b'return #utf8.rows\n'), [(1, "utf8")])
+        self.assertEqual(dynamic_length_sites(b'return #arg\n'), [(1, "arg")])
 
     # Scenario: A large returned table with thousands of fields.
     # Purpose: The scan stays linear; a quadratic scan of this size takes minutes (Codex 4929221040).
