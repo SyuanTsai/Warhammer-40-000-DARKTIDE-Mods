@@ -379,7 +379,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       # repeat 區塊的 local 在 until 條件內仍可見（Codex 4929221025）。
                       b'repeat local rows = {"a"} until #rows == 1\n',
                       # 多重賦值依位置對應初始式（Codex 4930055060）。
-                      b'local rows, api = {"a", "b"}, require("game")\nlocal n = #rows\n'):
+                      b'local rows, api = {"a", "b"}, require("game")\nlocal n = #rows\n',
+                      # 數字字面值不是名稱（Codex 4930400235）；表格欄位鍵不是引用。
+                      b'local rows = string.rep("x", 0x2)\nreturn #rows\n',
+                      b'local t = {rows = {"a"}}\nreturn #t.rows\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -399,7 +402,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            # 可能沒執行的分支不能洗掉污染（Codex 4930226061）。
                            b'local rows = {}; if true then rows = require("game") else rows = {} end\nreturn #rows\n',
                            # 別名與成員存取沿用來源繫結（Codex 4930226048）。
-                           b'local api = require("game")\nlocal rows = api.rows\nreturn #rows\n'):
+                           b'local api = require("game")\nlocal rows = api.rows\nreturn #rows\n',
+                           # 表格成員含 proxy 時，對成員取長度要回報（Codex 4930400207）。
+                           b'local rows = {items = require("game")}\nreturn #rows.items\n',
+                           # 初始式內的同名引用仍指外層繫結（Codex 4930400226）。
+                           b'local rows = require("game"); do local rows = {#rows} end\n'):
             with self.subTest(source=reassigned):
                 self.assertEqual([name for _, name in dynamic_length_sites(reassigned)], ["rows"])
 

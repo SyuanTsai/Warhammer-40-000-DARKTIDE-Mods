@@ -356,7 +356,13 @@ def _blank_lua_literals(source):
     return bytes(out).decode("utf-8", errors="replace")
 
 
-_LUA_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\.\.\.|\.\.|==|~=|<=|>=|\n|[^\s]")
+# 數字字面值先於識別字比對，避免 0x2、1e3 被拆成數字與名稱（Codex 4930400235）。
+_LUA_NUMBER = (r"0[xX][0-9A-Fa-f]*(?:\.[0-9A-Fa-f]*)?(?:[pP][+-]?\d+)?(?:[uU]?[lL]{2}|i)?"
+               r"|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:[uU]?[lL]{2}|i)?")
+_LUA_TOKEN = re.compile(_LUA_NUMBER + r"|[A-Za-z_][A-Za-z0-9_]*|\.\.\.|\.\.|==|~=|<=|>=|\n|[^\s]")
+# 繫結的來源等級：靜態、表格成員含動態值、本身就是動態值。
+_STATIC, _HOLDS_DYNAMIC, _DYNAMIC = 0, 1, 2
+_LUA_MEMBER = (".", "[", ":")
 _LUA_OPENERS = frozenset({"do", "then", "repeat", "function"})
 _LUA_CLOSERS = frozenset({"end", "until"})
 _LUA_STATEMENT_KEYWORDS = frozenset({"local", "return", "if", "for", "while", "function", "do", "end", "else",
@@ -424,22 +430,34 @@ def dynamic_length_sites(source):
                 return scope[name]
         if name in assigned_globals:
             return assigned_globals[name]
-        return name not in _LENGTH_SAFE_GLOBALS
+        return _STATIC if name in _LENGTH_SAFE_GLOBALS else _DYNAMIC
 
     def tainted(first, last):
-        # 只看大括號外的 loader：`{require("x")}` 是長度已知的一般表格，只有元素是 proxy。
-        braces = 0
+        """初始式的來源等級。大括號外的 loader 是動態值；大括號內的只讓表格成員含動態值。"""
+        level, braces = _STATIC, 0
         for i in range(first, last):
-            if words[i] == "{":
+            word = words[i]
+            if word == "{":
                 braces += 1
-            elif words[i] == "}":
+            elif word == "}":
                 braces -= 1
-            elif braces <= 0 and words[i] in _LUA_TAINT_CALLS:
-                return True
-            elif (braces <= 0 and re.fullmatch(_LUA_NAME, words[i]) and words[i] not in _LUA_KEYWORDS
-                  and (i == 0 or words[i - 1] not in (".", ":")) and resolve(words[i])):
-                return True  # 別名或成員存取：來源繫結已是動態（Codex 4930226048）。
-        return False
+            elif word in _LUA_TAINT_CALLS:
+                level = max(level, _DYNAMIC if braces <= 0 else _HOLDS_DYNAMIC)
+            elif (re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
+                  and (i == 0 or words[i - 1] not in (".", ":"))
+                  and not (braces > 0 and i + 1 < last and words[i + 1] == "=")):
+                # 別名與成員存取沿用來源繫結（Codex 4930226048、4930400207）；表格建構式的欄位鍵不是引用。
+                source = resolve(word)
+                if source == _STATIC:
+                    continue
+                member = i + 1 < last and words[i + 1] in _LUA_MEMBER
+                if braces > 0:
+                    level = max(level, _HOLDS_DYNAMIC)
+                else:
+                    level = max(level, _DYNAMIC if member else source)
+            if level == _DYNAMIC:
+                return level
+        return level
 
     def initializer_taints(first, stop, count):
         """多重賦值依位置對應各自的初始式；多出來的名稱取最後一個初始式（多回傳值）。"""
@@ -470,8 +488,11 @@ def dynamic_length_sites(source):
                 return None
         return None
 
-    index, repeat_ends, braces = 0, [], 0
+    index, repeat_ends, braces, installs = 0, [], 0, []
     while index < len(words):
+        while installs and index >= installs[0][0]:
+            _, scope, names, taints = installs.pop(0)
+            scope.update(zip(names, taints))
         # repeat 區塊的 local 在 until 條件內仍可見，條件掃完才關閉作用域。
         while repeat_ends and index >= repeat_ends[-1]:
             repeat_ends.pop()
@@ -484,7 +505,7 @@ def dynamic_length_sites(source):
             braces -= 1
         if word == "local" and index + 1 < len(words) and words[index + 1] == "function":
             if index + 2 < len(words):
-                scopes[-1][words[index + 2]] = False
+                scopes[-1][words[index + 2]] = _STATIC
             index += 1  # 交給 function 分支處理參數與作用域。
             continue
         if word == "local":
@@ -496,12 +517,12 @@ def dynamic_length_sites(source):
                 else:
                     cursor += 1
                     break
-            taints = [False] * len(names)
+            taints, stop = [_STATIC] * len(names), cursor
             if cursor < len(words) and words[cursor] == "=":
                 stop = _expression_end(words, cursor + 1)
                 taints = initializer_taints(cursor + 1, stop, len(names))
-            for name, dynamic in zip(names, taints):
-                scopes[-1][name] = dynamic
+            # 新 local 在初始式結束後才生效；初始式內的同名引用仍指外層繫結（Codex 4930400226）。
+            installs.append((stop, scopes[-1], names, taints))
             index = cursor
             continue
         if word == "function":
@@ -512,7 +533,7 @@ def dynamic_length_sites(source):
             cursor += 1
             while cursor < len(words) and words[cursor] != ")":
                 if re.fullmatch(_LUA_NAME, words[cursor]):
-                    scopes[-1][words[cursor]] = False
+                    scopes[-1][words[cursor]] = _STATIC
                 cursor += 1
             index = cursor + 1
             continue
@@ -525,7 +546,7 @@ def dynamic_length_sites(source):
             index = cursor
             continue
         if word in ("do", "then", "repeat"):
-            scopes.append({name: False for name in pending})
+            scopes.append({name: _STATIC for name in pending})
             pending = []
         elif word in ("else", "elseif") and len(scopes) > 1:
             scopes.pop()
@@ -537,7 +558,9 @@ def dynamic_length_sites(source):
             scopes.pop()
         elif word == "#" and index + 1 < len(words) and re.fullmatch(_LUA_NAME, words[index + 1]):
             name = words[index + 1]
-            if name not in _LUA_STATEMENT_KEYWORDS and resolve(name):
+            member = index + 2 < len(words) and words[index + 2] in _LUA_MEMBER
+            source = resolve(name) if name not in _LUA_KEYWORDS else _STATIC
+            if source == _DYNAMIC or (member and source == _HOLDS_DYNAMIC):
                 sites.append((tokens[index][1], name))
         elif (braces <= 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_STATEMENT_KEYWORDS
               and (index == 0 or words[index - 1] in _LUA_STATEMENT_BOUNDARY)
@@ -548,10 +571,10 @@ def dynamic_length_sites(source):
             for name, dynamic in zip(names, initializer_taints(equals + 1, stop, len(names))):
                 for scope in reversed(scopes):
                     if name in scope:
-                        scope[name] = scope[name] or dynamic
+                        scope[name] = max(scope[name], dynamic)
                         break
                 else:
-                    assigned_globals[name] = assigned_globals.get(name, False) or dynamic
+                    assigned_globals[name] = max(assigned_globals.get(name, _STATIC), dynamic)
         index += 1
     return sites
 
