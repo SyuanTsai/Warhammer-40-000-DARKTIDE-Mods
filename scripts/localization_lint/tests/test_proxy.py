@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import time
 import unittest
 from unittest.mock import patch
 
@@ -372,7 +373,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local function helper()\n  local rows = require("game")\n  return rows\nend\n'
                       b'local rows = {"a", "b"}\nlocal n = #rows\n',
                       b'local rows = {"a"}\nlocal function helper()\n  local rows = require("game")\n  return rows\nend\n'
-                      b'local n = #rows\n'):
+                      b'local n = #rows\n',
+                      # 大括號裡的 loader 只讓元素成為 proxy，表格長度已知（Codex 4929221012）。
+                      b'local rows = {require("game")}\nlocal n = #rows\n',
+                      # repeat 區塊的 local 在 until 條件內仍可見（Codex 4929221025）。
+                      b'repeat local rows = {"a"} until #rows == 1\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -381,6 +386,20 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
     def test_InterT68_scoped_dynamic_length_is_reported(self):
         source = b'local rows = {"a"}\nlocal function helper()\n  local rows = require("game")\n  return #rows\nend\n'
         self.assertEqual(dynamic_length_sites(source), [(4, "rows")])
+        # 右側運算式跨行時仍要追到 loader（Codex 4929220998）。
+        for continued in (b'local rows =\n  require("game")\nreturn #rows\n',
+                          b'local rows = mod\n  :io_dofile("data")\nreturn #rows\n'):
+            with self.subTest(source=continued):
+                self.assertEqual(dynamic_length_sites(continued), [(3, "rows")])
+
+    # Scenario: A large returned table with thousands of fields.
+    # Purpose: The scan stays linear; a quadratic scan of this size takes minutes (Codex 4929221040).
+    def test_InterT69_length_scan_is_linear_on_large_tables(self):
+        fields = "".join(f'  field_{index} = {{\n    en = "Field {index}",\n  }},\n' for index in range(20000))
+        source = f"return {{\n{fields}}}\n".encode("utf-8")
+        started = time.monotonic()
+        self.assertEqual(dynamic_length_sites(source), [])
+        self.assertLess(time.monotonic() - started, 10)
 
     # Scenario: A proxy translation disappears or becomes an empty string.
     # Purpose: An unknown prior value does not excuse deleting its translation slot.

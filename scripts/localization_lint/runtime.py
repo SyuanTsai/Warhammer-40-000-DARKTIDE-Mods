@@ -364,16 +364,36 @@ _LUA_STATEMENT_KEYWORDS = frozenset({"local", "return", "if", "for", "while", "f
 _LUA_TAINT_CALLS = frozenset({"io_dofile", "require", "dofile"})
 
 
+# 換行前是這些 token，或換行後以這些 token 開頭時，運算式延續到下一行。
+_LUA_OPEN_TAIL = frozenset({"=", ",", "..", "+", "-", "*", "/", "%", "^", "==", "~=", "<", ">", "<=", ">=",
+                            "and", "or", "not", "#"})
+_LUA_CONTINUED_HEAD = frozenset({".", ":", "(", "[", "{", "..", "+", "-", "*", "/", "%", "^", "==", "~=", "<",
+                                 ">", "<=", ">=", "and", "or"})
+
+
+def _neighbour(tokens, index, step):
+    index += step
+    while 0 <= index < len(tokens) and tokens[index] == "\n":
+        index += step
+    return tokens[index] if 0 <= index < len(tokens) else None
+
+
 def _expression_end(tokens, index):
-    """右側運算式結束的位置：`;`、括號外的換行，或括號外的下一個敘述關鍵字。"""
+    """右側運算式結束的位置：`;`、括號外且運算式已完整的換行，或括號外的下一個敘述關鍵字。"""
     depth = 0
     while index < len(tokens):
         token = tokens[index]
-        if token in "([{":
+        if token in ("(", "[", "{"):
             depth += 1
-        elif token in ")]}":
+        elif token in (")", "]", "}"):
             depth -= 1
-        elif depth <= 0 and (token in (";", "\n") or token in _LUA_STATEMENT_KEYWORDS):
+            if depth < 0:
+                return index  # 離開外層括號：運算式已結束。
+        elif depth <= 0 and token == "\n":
+            if (_neighbour(tokens, index, -1) not in _LUA_OPEN_TAIL
+                    and _neighbour(tokens, index, 1) not in _LUA_CONTINUED_HEAD):
+                return index
+        elif depth <= 0 and (token == ";" or token in _LUA_STATEMENT_KEYWORDS):
             return index
         index += 1
     return index
@@ -386,7 +406,11 @@ def dynamic_length_sites(source):
     這是語法層的保守判斷：依區塊作用域解析名稱，只看直接作用在名稱上的 `#`。
     """
     code = _blank_lua_literals(source.removeprefix(b"\xef\xbb\xbf"))
-    tokens = [(match.group(), code.count("\n", 0, match.start()) + 1) for match in _LUA_TOKEN.finditer(code)]
+    tokens, line = [], 1
+    for match in _LUA_TOKEN.finditer(code):
+        tokens.append((match.group(), line))
+        if match.group() == "\n":
+            line += 1  # 逐 token 累計行號；字串內容已清空但保留換行。
     words = [token for token, _ in tokens]
     scopes, assigned_globals, pending, sites = [{}], {}, [], []
 
@@ -399,11 +423,29 @@ def dynamic_length_sites(source):
         return name not in _LENGTH_SAFE_GLOBALS
 
     def tainted(first, last):
-        return any(words[i] in _LUA_TAINT_CALLS for i in range(first, last))
+        # 只看大括號外的 loader：`{require("x")}` 是長度已知的一般表格，只有元素是 proxy。
+        braces = 0
+        for i in range(first, last):
+            if words[i] == "{":
+                braces += 1
+            elif words[i] == "}":
+                braces -= 1
+            elif braces <= 0 and words[i] in _LUA_TAINT_CALLS:
+                return True
+        return False
 
-    index = 0
+    index, repeat_ends, braces = 0, [], 0
     while index < len(words):
+        # repeat 區塊的 local 在 until 條件內仍可見，條件掃完才關閉作用域。
+        while repeat_ends and index >= repeat_ends[-1]:
+            repeat_ends.pop()
+            if len(scopes) > 1:
+                scopes.pop()
         word = words[index]
+        if word == "{":
+            braces += 1
+        elif word == "}":
+            braces -= 1
         if word == "local" and index + 1 < len(words) and words[index + 1] == "function":
             if index + 2 < len(words):
                 scopes[-1][words[index + 2]] = False
@@ -453,13 +495,15 @@ def dynamic_length_sites(source):
             scopes.pop()
             if word == "else":
                 scopes.append({})
+        elif word == "until" and len(scopes) > 1:
+            repeat_ends.append(_expression_end(words, index + 1))
         elif word in _LUA_CLOSERS and len(scopes) > 1:
             scopes.pop()
         elif word == "#" and index + 1 < len(words) and re.fullmatch(_LUA_NAME, words[index + 1]):
             name = words[index + 1]
             if name not in _LUA_STATEMENT_KEYWORDS and resolve(name):
                 sites.append((tokens[index][1], name))
-        elif (re.fullmatch(_LUA_NAME, word) and word not in _LUA_STATEMENT_KEYWORDS
+        elif (braces <= 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_STATEMENT_KEYWORDS
               and index + 1 < len(words) and words[index + 1] == "="
               and (index == 0 or words[index - 1] in (";", "\n"))):
             stop = _expression_end(words, index + 2)
