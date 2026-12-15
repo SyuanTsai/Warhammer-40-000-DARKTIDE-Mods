@@ -22,3 +22,4 @@ acquisition_method=manual-queue
 drive_intake_md5=1e11faa2e8b958886a35de3ec2b20c30
 private_fix=true
 private_fix_commit=4c155a90e92ad7dcacf8f6c46e616cca3d0ef422
+private_fix_paths=scripts/mods/ovenproof_scoreboard_plugin/hooks/offense_and_damage.lua
