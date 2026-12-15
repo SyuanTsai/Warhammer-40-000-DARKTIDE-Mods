@@ -356,28 +356,121 @@ def _blank_lua_literals(source):
     return bytes(out).decode("utf-8", errors="replace")
 
 
+_LUA_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\.\.\.|\.\.|==|~=|<=|>=|\n|[^\s]")
+_LUA_OPENERS = frozenset({"do", "then", "repeat", "function"})
+_LUA_CLOSERS = frozenset({"end", "until"})
+_LUA_STATEMENT_KEYWORDS = frozenset({"local", "return", "if", "for", "while", "function", "do", "end", "else",
+                                     "elseif", "until", "repeat", "break", "goto"})
+_LUA_TAINT_CALLS = frozenset({"io_dofile", "require", "dofile"})
+
+
+def _expression_end(tokens, index):
+    """右側運算式結束的位置：`;`、括號外的換行，或括號外的下一個敘述關鍵字。"""
+    depth = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token in "([{":
+            depth += 1
+        elif token in ")]}":
+            depth -= 1
+        elif depth <= 0 and (token in (";", "\n") or token in _LUA_STATEMENT_KEYWORDS):
+            return index
+        index += 1
+    return index
+
+
 def dynamic_length_sites(source):
-    """列出 `#name`，name 為未宣告的全域或由 io_dofile／require／dofile 取得的區域變數（SYP-737）。
+    """列出 `#name`，name 解析到的繫結是未宣告的全域，或由 io_dofile／require／dofile 取得（SYP-737）。
 
     LuaJIT 對 table 不呼叫 __len，沙盒 proxy 取長度一律為 0，由它驅動的迴圈會靜默產生零列。
-    這是語法層的保守判斷；只看直接作用在名稱上的 `#`。
+    這是語法層的保守判斷：依區塊作用域解析名稱，只看直接作用在名稱上的 `#`。
     """
     code = _blank_lua_literals(source.removeprefix(b"\xef\xbb\xbf"))
-    declared, tainted = set(), set()
-    for pattern in (rf"\blocal\s+function\s+({_LUA_NAME})", r"\bfunction\b[^(\n]*\(([^)]*)\)",
-                    rf"\blocal\s+({_LUA_NAME}(?:\s*,\s*{_LUA_NAME})*)",
-                    rf"\bfor\s+({_LUA_NAME}(?:\s*,\s*{_LUA_NAME})*)\s*(?:=|\bin\b)"):
-        for match in re.finditer(pattern, code):
-            declared.update(name.strip() for name in match.group(1).split(",")
-                            if re.fullmatch(_LUA_NAME, name.strip()))
-    for match in re.finditer(rf"\b(?:local\s+)?({_LUA_NAME}(?:\s*,\s*{_LUA_NAME})*)\s*=(?!=)\s*([^\n]*)", code):
-        if re.search(r"\b(?:io_dofile|require|dofile)\s*\(", match.group(2)):
-            tainted.update(name.strip() for name in match.group(1).split(","))
-    sites = []
-    for match in re.finditer(rf"#\s*({_LUA_NAME})", code):
-        name = match.group(1)
-        if name in tainted or (name not in declared and name not in _LENGTH_SAFE_GLOBALS):
-            sites.append((code.count("\n", 0, match.start()) + 1, name))
+    tokens = [(match.group(), code.count("\n", 0, match.start()) + 1) for match in _LUA_TOKEN.finditer(code)]
+    words = [token for token, _ in tokens]
+    scopes, assigned_globals, pending, sites = [{}], {}, [], []
+
+    def resolve(name):
+        for scope in reversed(scopes):
+            if name in scope:
+                return scope[name]
+        if name in assigned_globals:
+            return assigned_globals[name]
+        return name not in _LENGTH_SAFE_GLOBALS
+
+    def tainted(first, last):
+        return any(words[i] in _LUA_TAINT_CALLS for i in range(first, last))
+
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word == "local" and index + 1 < len(words) and words[index + 1] == "function":
+            if index + 2 < len(words):
+                scopes[-1][words[index + 2]] = False
+            index += 1  # 交給 function 分支處理參數與作用域。
+            continue
+        if word == "local":
+            names, cursor = [], index + 1
+            while cursor < len(words) and re.fullmatch(_LUA_NAME, words[cursor]):
+                names.append(words[cursor])
+                if cursor + 1 < len(words) and words[cursor + 1] == ",":
+                    cursor += 2
+                else:
+                    cursor += 1
+                    break
+            dynamic = False
+            if cursor < len(words) and words[cursor] == "=":
+                stop = _expression_end(words, cursor + 1)
+                dynamic = tainted(cursor + 1, stop)
+            for name in names:
+                scopes[-1][name] = dynamic
+            index = cursor
+            continue
+        if word == "function":
+            scopes.append({})
+            cursor = index + 1
+            while cursor < len(words) and words[cursor] != "(":
+                cursor += 1
+            cursor += 1
+            while cursor < len(words) and words[cursor] != ")":
+                if re.fullmatch(_LUA_NAME, words[cursor]):
+                    scopes[-1][words[cursor]] = False
+                cursor += 1
+            index = cursor + 1
+            continue
+        if word == "for":
+            cursor = index + 1
+            while cursor < len(words) and words[cursor] not in ("=", "in"):
+                if re.fullmatch(_LUA_NAME, words[cursor]):
+                    pending.append(words[cursor])
+                cursor += 1
+            index = cursor
+            continue
+        if word in ("do", "then", "repeat"):
+            scopes.append({name: False for name in pending})
+            pending = []
+        elif word in ("else", "elseif") and len(scopes) > 1:
+            scopes.pop()
+            if word == "else":
+                scopes.append({})
+        elif word in _LUA_CLOSERS and len(scopes) > 1:
+            scopes.pop()
+        elif word == "#" and index + 1 < len(words) and re.fullmatch(_LUA_NAME, words[index + 1]):
+            name = words[index + 1]
+            if name not in _LUA_STATEMENT_KEYWORDS and resolve(name):
+                sites.append((tokens[index][1], name))
+        elif (re.fullmatch(_LUA_NAME, word) and word not in _LUA_STATEMENT_KEYWORDS
+              and index + 1 < len(words) and words[index + 1] == "="
+              and (index == 0 or words[index - 1] in (";", "\n"))):
+            stop = _expression_end(words, index + 2)
+            dynamic = tainted(index + 2, stop)
+            for scope in reversed(scopes):
+                if word in scope:
+                    scope[word] = dynamic
+                    break
+            else:
+                assigned_globals[word] = dynamic
+        index += 1
     return sites
 
 

@@ -9,7 +9,8 @@ from scripts.test_env import resolve_luajit
 
 from scripts.localization_lint.__main__ import main
 from scripts.localization_lint.runtime import (
-    LocalizationValidationError, compare_localizations, dynamic_diagnostics, load_localization, validate_survival,
+    LocalizationValidationError, compare_localizations, dynamic_diagnostics, dynamic_length_sites, load_localization,
+    validate_survival,
 )
 
 
@@ -366,6 +367,20 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                   b't.n = {en = tostring(count(rows))}\nreturn t\n')
         self.assertEqual([item for item in dynamic_diagnostics(load_localization(source))
                           if "取長度" in item.reason], [])
+        # 同一行的 require 不污染前一個敘述；其他作用域的同名 require 繫結不污染這裡。
+        for quiet in (b'local rows = {"a", "b"}; local api = require("game")\nlocal n = #rows\n',
+                      b'local function helper()\n  local rows = require("game")\n  return rows\nend\n'
+                      b'local rows = {"a", "b"}\nlocal n = #rows\n',
+                      b'local rows = {"a"}\nlocal function helper()\n  local rows = require("game")\n  return rows\nend\n'
+                      b'local n = #rows\n'):
+            with self.subTest(source=quiet):
+                self.assertEqual(dynamic_length_sites(quiet), [])
+
+    # Scenario: The tainted binding is the one in scope at the length operation, inside a helper.
+    # Purpose: Scope tracking must not hide a real dynamic length (SYP-737).
+    def test_InterT68_scoped_dynamic_length_is_reported(self):
+        source = b'local rows = {"a"}\nlocal function helper()\n  local rows = require("game")\n  return #rows\nend\n'
+        self.assertEqual(dynamic_length_sites(source), [(4, "rows")])
 
     # Scenario: A proxy translation disappears or becomes an empty string.
     # Purpose: An unknown prior value does not excuse deleting its translation slot.
