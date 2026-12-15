@@ -404,7 +404,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local obj = {rows = {"a"}}; function obj:count() return #self.rows end\n',
                       b'local helper = {require = {"a"}}; local rows = helper.require\nreturn #rows\n',
                       # 不加分號的下一個敘述不屬於前一個初始式（Codex 4934120274）。
-                      b'local x = 1 y = require("game")\nreturn #x\n'):
+                      b'local x = 1 y = require("game")\nreturn #x\n',
+                      # 同一區塊內無條件改指向別的表格，舊別名關係解除（Codex 4934333677）。
+                      b'local rows = {items = {"a"}}; local alias = rows; alias = {}; alias.items = require("game")\n'
+                      b'return #rows.items\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -461,6 +464,10 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            b'local rows = helper.require("x")\nreturn #rows\n',
                            # 不加分號的相鄰敘述（Codex 4934120274）；括號內的成員路徑基底（Codex 4934120300）。
                            b'local rows = {}; local x = 1 rows = require("game")\nreturn #rows\n',
+                           # 可能沒執行的區塊內重新賦值、或指回自己時，保留別名關係。
+                           b'local rows = {}; local alias = rows; if c then alias = {} end; alias.items = require("game")\n'
+                           b'return #rows.items\n',
+                           b'local rows = {}; local alias = rows; alias = alias; alias.items = require("game")\nreturn #rows.items\n',
                            b'local rows = {items = {}}; (rows.items).data = require("game")\nreturn #rows.items.data\n',
                            # 宣告的 `=` 前換行（Codex 4930909249）。
                            b'local rows\n = require("game")\nreturn #rows\n',

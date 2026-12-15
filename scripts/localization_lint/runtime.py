@@ -649,6 +649,11 @@ def dynamic_length_sites(source):
         for member_binding in group:
             aliases[member_binding] = group
 
+    def unlink_alias(binding):
+        group = aliases.pop(binding, None)
+        if group is not None:
+            group.discard(binding)
+
     def mark_holds_dynamic(name):
         start = binding_of(name)
         for scope_id, alias, version in aliases.get(start, {start}):
@@ -836,10 +841,17 @@ def dynamic_length_sites(source):
               and (targets := assignment_targets(index)) is not None):
             targets, equals = targets
             stop = _expression_end(words, equals + 1)
-            for (name, member), (begin, end) in zip(targets, initializer_parts(equals + 1, stop)):
+            links = [initializer_links(begin, end) for begin, end in initializer_parts(equals + 1, stop)]
+            for (name, member), sources in zip(targets, links):
+                binding = binding_of(name)
+                unconditional = binding[0] == (id(scopes[-1]) if binding[0] != "global" or len(scopes) > 1 else "global")
+                if not member and unconditional and binding not in sources:
+                    # 同一區塊內無條件改指向別的表格：舊的別名關係不再成立（Codex 4934333677）。
+                    # 可能沒執行的巢狀區塊內重新賦值時保留舊關係，偏向回報。
+                    unlink_alias(binding)
                 # 名稱目標建立別名；成員目標存入表格參照時，所屬表格與被存入的表格同群組。
-                for source in initializer_links(begin, end):
-                    link_alias(binding_of(name), source)
+                for source in sources:
+                    link_alias(binding, source)
             for (name, member), dynamic in zip(targets, initializer_taints(equals + 1, stop, len(targets))):
                 if member:
                     # 動態值寫進成員時，所屬表格（含其別名）標成成員含動態。
