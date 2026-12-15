@@ -390,7 +390,12 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local api = {fn = function() local rows = {"a"}; return #rows end}\n',
                       # 同一區塊重新宣告是新繫結，舊別名的寫入不影響它（Codex 4932161994）。
                       b'local rows = {}; local alias = rows; local rows = {items = {"a"}}; '
-                      b'alias.items = require("game")\nreturn #rows.items\n'):
+                      b'alias.items = require("game")\nreturn #rows.items\n',
+                      # 欄位鍵與 `=` 之間換行仍是欄位鍵（Codex 4932616206）。
+                      b'local rows = {items\n = {"a"}}\nreturn #rows.items\n',
+                      # 呼叫結果的成員不是參數的成員。
+                      b'local function f(x) return {"a"} end\n'
+                      b'local api = {rows = require("game")}; local rows = f(api).rows\nreturn #rows\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -438,6 +443,8 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            # `.` 之後換行、分組括號包住的別名（Codex 4932401028、4932401041）。
                            b'local rows = {}\nrows.\nitems = require("game")\nreturn #rows.items\n',
                            b'local rows = {}; local alias = (rows); alias.items = require("game")\nreturn #rows.items\n',
+                           # 分組括號之後的成員存取（Codex 4932616192）。
+                           b'local api = {rows = require("game")}; local rows = (api).rows\nreturn #rows\n',
                            # 宣告的 `=` 前換行（Codex 4930909249）。
                            b'local rows\n = require("game")\nreturn #rows\n',
                            # 表格內函式本體的賦值敘述（Codex 4930909275）。

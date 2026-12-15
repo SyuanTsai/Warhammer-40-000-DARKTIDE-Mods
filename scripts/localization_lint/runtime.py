@@ -438,6 +438,40 @@ def dynamic_length_sites(source):
             return assigned_globals[name]
         return _STATIC if name in _LENGTH_SAFE_GLOBALS else _DYNAMIC
 
+    def next_word(cursor, last):
+        """`cursor` 起第一個不是換行的 token 位置。"""
+        while cursor < last and words[cursor] == "\n":
+            cursor += 1
+        return cursor
+
+    def is_field_key(i, last):
+        """表格建構式內 `name =`（可跨行）是欄位鍵，不是引用（Codex 4932616206）；`==` 是比較。"""
+        following = next_word(i + 1, last)
+        return following < last and words[following] == "="
+
+    def after_grouping(i, last):
+        """名稱之後略過包住它的分組括號，回傳下一個 token 位置（Codex 4932616192）。
+
+        只有左括號前不是函式呼叫（名稱、`)`、`]`、`}`、字串）時才算分組；`f(api).x` 的 `.x` 屬於呼叫結果。
+        """
+        opening, cursor = 0, i - 1
+        while cursor >= 0 and words[cursor] in ("\n", "("):
+            if words[cursor] == "(":
+                before = cursor - 1
+                while before >= 0 and words[before] == "\n":
+                    before -= 1
+                previous = words[before] if before >= 0 else ""
+                if (re.fullmatch(_LUA_NAME, previous) and previous not in _LUA_KEYWORDS) \
+                        or previous in (")", "]", "}", "'", '"'):
+                    break
+                opening += 1
+            cursor -= 1
+        following = next_word(i + 1, last)
+        while opening and following < last and words[following] == ")":
+            opening -= 1
+            following = next_word(following + 1, last)
+        return following
+
     def tainted(first, last):
         """初始式的來源等級。大括號外的 loader 是動態值；大括號內的只讓表格成員含動態值。"""
         level, braces = _STATIC, 0
@@ -451,15 +485,13 @@ def dynamic_length_sites(source):
                 level = max(level, _DYNAMIC if braces <= 0 else _HOLDS_DYNAMIC)
             elif (re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
                   and (i == 0 or words[i - 1] not in (".", ":"))
-                  and not (braces > 0 and i + 1 < last and words[i + 1] == "=")):
+                  and not (braces > 0 and is_field_key(i, last))):
                 # 別名與成員存取沿用來源繫結（Codex 4930226048、4930400207）；表格建構式的欄位鍵不是引用。
                 source = resolve(word)
                 if source == _STATIC:
                     continue
-                # 成員後綴可以在下一行（Codex 4932161961）。
-                following = i + 1
-                while following < last and words[following] == "\n":
-                    following += 1
+                # 成員後綴可以在下一行（Codex 4932161961）或分組括號之後（Codex 4932616192）。
+                following = after_grouping(i, last)
                 member = following < last and words[following] in _LUA_MEMBER
                 if braces > 0:
                     level = max(level, _HOLDS_DYNAMIC)
@@ -595,7 +627,7 @@ def dynamic_length_sites(source):
                 braces_in -= 1
             elif (braces_in > 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
                   and (i == 0 or words[i - 1] not in (".", ":"))
-                  and not (i + 1 < stop and words[i + 1] == "=")):
+                  and not is_field_key(i, stop)):
                 names.append(word)
         return names
 
