@@ -426,6 +426,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            b'return #rows.items\n',
                            # 重新賦值的目標與 `=` 之間換行（Codex 4931446271）。
                            b'local rows = {}\nrows\n = require("game")\nreturn #rows\n',
+                           # `#` 的運算元在下一行或括號內（Codex 4931702520）。
+                           b'local rows = require("game")\nlocal n = #\nrows\n',
+                           b'local rows = require("game")\nlocal n = #(rows)\n',
                            # 宣告的 `=` 前換行（Codex 4930909249）。
                            b'local rows\n = require("game")\nreturn #rows\n',
                            # 表格內函式本體的賦值敘述（Codex 4930909275）。
@@ -443,6 +446,13 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
         self.assertEqual(len(items), 1)
         self.assertTrue(items[0].strict_failure)
         self.assertIn("RecursionError", items[0].subject)
+
+    # Scenario: An alias initialized from a member path writes a dynamic member.
+    # Purpose: The write reaches the root binding, so '#root.items.rows' is reported (Codex 4931702537).
+    def test_InterT72_member_path_alias_propagates_to_root(self):
+        source = (b'local root = {items = {}}; local alias = root.items; alias.rows = require("game")\n'
+                  b'return #root.items.rows\n')
+        self.assertEqual(dynamic_length_sites(source), [(2, "root")])
 
     # Scenario: Globals the sandbox does not provide (arg, utf8).
     # Purpose: The sandbox's environment metatable returns proxies for them, so their length is reported

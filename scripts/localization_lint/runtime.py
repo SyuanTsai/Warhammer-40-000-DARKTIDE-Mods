@@ -544,10 +544,38 @@ def dynamic_length_sites(source):
                 scope[alias] = max(scope.get(alias, _STATIC), _HOLDS_DYNAMIC)
 
     def single_name(first, stop):
-        """初始式只有一個名稱（可跨換行）時回傳該名稱。"""
+        """初始式只是一個名稱或其成員路徑（可跨換行）時回傳根名稱。
+
+        `local alias = root.items` 與 root 共用可變的子表，保守地視為同一群組（Codex 4931702537）。
+        """
         tokens_in = [words[i] for i in range(first, stop) if words[i] != "\n"]
-        if len(tokens_in) == 1 and re.fullmatch(_LUA_NAME, tokens_in[0]) and tokens_in[0] not in _LUA_KEYWORDS:
-            return tokens_in[0]
+        if not tokens_in or not re.fullmatch(_LUA_NAME, tokens_in[0]) or tokens_in[0] in _LUA_KEYWORDS:
+            return None
+        position = 1
+        while position < len(tokens_in):
+            if (tokens_in[position] == "." and position + 1 < len(tokens_in)
+                    and re.fullmatch(_LUA_NAME, tokens_in[position + 1])):
+                position += 2
+            elif tokens_in[position] == "[":
+                depth = 0
+                while position < len(tokens_in):
+                    depth += {"[": 1, "]": -1}.get(tokens_in[position], 0)
+                    position += 1
+                    if depth == 0:
+                        break
+            else:
+                return None
+        return tokens_in[0]
+
+    def length_operand(cursor):
+        """`#` 之後的名稱與其後一個 token 的位置；略過換行與左括號。"""
+        while cursor < len(words) and words[cursor] in ("\n", "("):
+            cursor += 1
+        if cursor < len(words) and re.fullmatch(_LUA_NAME, words[cursor]):
+            after = skip_newlines(cursor + 1)
+            while after < len(words) and words[after] == ")":
+                after = skip_newlines(after + 1)
+            return words[cursor], after
         return None
 
     def skip_newlines(cursor):
@@ -637,9 +665,10 @@ def dynamic_length_sites(source):
             closed = scopes.pop()
             if id(closed) in function_braces:
                 braces = function_braces.pop(id(closed))
-        elif word == "#" and index + 1 < len(words) and re.fullmatch(_LUA_NAME, words[index + 1]):
-            name = words[index + 1]
-            member = index + 2 < len(words) and words[index + 2] in _LUA_MEMBER
+        elif word == "#" and (operand := length_operand(index + 1)) is not None:
+            # 運算元可以在下一行或包在括號內（Codex 4931702520）。
+            name, after = operand
+            member = after < len(words) and words[after] in _LUA_MEMBER
             source = resolve(name) if name not in _LUA_KEYWORDS else _STATIC
             if source == _DYNAMIC or (member and source == _HOLDS_DYNAMIC):
                 sites.append((tokens[index][1], name))
