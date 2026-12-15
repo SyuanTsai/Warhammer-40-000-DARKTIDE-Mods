@@ -257,6 +257,72 @@ def _protected(fields, key=None):
             (re.fullmatch(r"\[\d+\]", field) and int(field[1:-1]) >= 3))]
 
 
+_LONG_BRACKET = re.compile(rb"\[(=*)\[")
+
+
+def _long_bracket_end(source, match):
+    end = source.find(b"]" + match.group(1) + b"]", match.end())
+    return len(source) if end < 0 else end + len(match.group(1)) + 2
+
+
+_LUA_SPACE = b" \t\r\n\v\f"
+
+
+def _short_string_end(source, j, quote):
+    """Index just past a short string's closing quote; an unescaped newline ends it unterminated."""
+    n = len(source)
+    while j < n:
+        char = source[j:j + 1]
+        if char == quote:
+            return j + 1
+        if char in (b"\n", b"\r"):
+            return j
+        if char != b"\\":
+            j += 1
+            continue
+        escaped = source[j + 1:j + 2]
+        j += 2
+        if escaped in (b"\n", b"\r"):
+            # 跳脫換行：\r\n 或 \n\r 視為一個換行，字串繼續。
+            pair = source[j:j + 1]
+            if pair in (b"\n", b"\r") and pair != escaped:
+                j += 1
+        elif escaped == b"z":
+            while j < n and source[j:j + 1] in _LUA_SPACE:
+                j += 1
+    return n
+
+
+def strip_lua_comments(source):
+    """Blank out Lua comments so byte scans ignore commented-out code (SYP-739).
+
+    Strings and long strings are kept verbatim; byte offsets and line breaks are preserved.
+    """
+    out, i, n = bytearray(), 0, len(source)
+    while i < n:
+        char = source[i:i + 1]
+        if char in (b'"', b"'"):
+            j = _short_string_end(source, i + 1, char)
+            out += source[i:j]
+        elif char == b"[" and (match := _LONG_BRACKET.match(source, i)):
+            j = _long_bracket_end(source, match)
+            out += source[i:j]
+        elif source.startswith(b"--", i):
+            match = _LONG_BRACKET.match(source, i + 2)
+            if match:
+                j = _long_bracket_end(source, match)
+            else:
+                # Lua 也把單獨的 CR 視為換行。
+                ends = [end for end in (source.find(b"\n", i), source.find(b"\r", i)) if end >= 0]
+                j = min(ends, default=n)
+            out += re.sub(rb"[^\r\n]", b" ", source[i:j])
+        else:
+            j = i + 1
+            out += char
+        i = j
+    return bytes(out)
+
+
 def compare_localizations(old, new, *, old_source=b"", new_source=b""):
     for label, entries in (("OLD", old), ("NEW", new)):
         for item in dynamic_diagnostics(entries):
@@ -273,7 +339,9 @@ def compare_survival(old, new, *, old_source=b"", new_source=b"", verified=None)
     errors, deleted = [], []
     # 相同動態產生式仍在時，漏掉其中一個實例不是上游刪除整個 key。
     prefix_pattern = rb'\[\s*[\"\']([^\"\']+)[\"\']\s*\.\.'
-    prefixes = set(re.findall(prefix_pattern, old_source)) & set(re.findall(prefix_pattern, new_source))
+    # 註解內的寫法不會產生 key，只掃程式碼（SYP-739 lint-comment-dynamic-prefix-false-block）。
+    prefixes = (set(re.findall(prefix_pattern, strip_lua_comments(old_source)))
+                & set(re.findall(prefix_pattern, strip_lua_comments(new_source))))
     old_moods, new_moods = getattr(old, "mood_types", None), getattr(new, "mood_types", None)
     if prefixes and old_moods is not None and new_moods is not None and old_moods != new_moods:
         errors.append(f"MoodSettings.mood_types 清單改變：移除 {sorted(old_moods - new_moods)}；"

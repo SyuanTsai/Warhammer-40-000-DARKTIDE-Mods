@@ -19,7 +19,7 @@ def git(*args, raw=False):
 
 
 def _run_lint(args, localized_keys=None, *, defer_missing=False):
-    report = LintReport(strict_dynamic=args.strict_dynamic)
+    report = LintReport(strict_dynamic=args.strict_dynamic, strict_new_dynamic=args.strict_new_dynamic)
     requests = []
     lint_error = None
     try:
@@ -46,11 +46,15 @@ def main(argv=None):
     parser.add_argument("--diff", nargs=2, metavar=("BASE", "HEAD"))
     parser.add_argument("--mood-types", help="Override mood types used by localization validation")
     parser.add_argument("--strict-dynamic", action="store_true", help="Fail when changed dynamic localization is unverified")
+    parser.add_argument("--strict-new-dynamic", action="store_true",
+                        help="Fail only on unverified dynamic localization the PR adds, compared with the merge-base")
     parser.add_argument("--skill-request-out", help="Write structured missing-zh-tw requests for Skill classification")
     parser.add_argument("--skill-classifications", help="Apply exact, PR-bound Skill classifications from JSON")
     args = parser.parse_args(argv)
     if args.diff and args.paths:
         parser.error("--diff cannot be combined with positional paths")
+    if args.strict_new_dynamic and not args.diff:
+        parser.error("--strict-new-dynamic requires --diff BASE HEAD")
     if args.skill_request_out and args.skill_classifications:
         parser.error("--skill-request-out and --skill-classifications cannot be combined")
     if (args.skill_request_out or args.skill_classifications) and not args.diff:

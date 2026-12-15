@@ -5,13 +5,14 @@ PR 與索引比對要求新增詞條及英文有變動的詞條提供可見的�
 """
 
 import json
+from collections import Counter
 import subprocess
 import sys
 from functools import cache
 from pathlib import Path, PurePosixPath
 
 from scripts.test_env import resolve_luajit
-from .report import Unverified, lint_reporting
+from .report import Unverified, identity, lint_reporting
 from .runtime import (EN, TW, LocalizationValidationError, compare_survival, dynamic_diagnostics,
                       load_localization, resolve_mood_types, returned_entries, translation_coverage)
 
@@ -76,6 +77,7 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
             errors.append(f"{path}:{detail}" if separator else f"{path}: {diagnostic}")
             continue
         check_dynamic = path in changed and path not in unchanged_renames
+        first_record = len(report.unverified)
         localized_source_keys = localized_source_keys_by_path.get(path, ())
         try:
             if moods is None:
@@ -94,8 +96,12 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
             if compare:
                 try:
                     before = read_baseline(path)
+                    if before is None and check_dynamic:
+                        report.record_baseline(path, [])  # 新檔：base 沒有任何項目，全部算新增。
                     if before is not None:
-                        old = load_localization(before, mood_types=moods)
+                        # 基準的畸形 zh-tw 不擋修復它的候選；候選仍畸形時由 translation_coverage
+                        # 的型別檢查擋下（SYP-739 lint-invalid-baseline-blocks-repair）。
+                        old = load_localization(before, mood_types=moods, allow_invalid_tw=True)
                         if check_dynamic:
                             unchanged_localized_source_keys = {
                                 key for key in localized_source_keys
@@ -106,8 +112,13 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
                             for item in dynamic_diagnostics(
                                     old, localized_source_keys=unchanged_localized_source_keys):
                                 report.record_unverified(path, item, revision="OLD")
+                        if check_dynamic and report.strict_new_only:
+                            report.record_baseline(path, _baseline_items(
+                                old, english_ok=allowed_keys, localized_source_keys=localized_source_keys))
                 except (LocalizationValidationError, OSError, subprocess.CalledProcessError) as error:
                     errors.append(f"{path}: {error}")
+                    if check_dynamic:
+                        report.record_baseline(path, None)  # base 算不出來：fail closed。
                     if check_dynamic and isinstance(error, LocalizationValidationError):
                         for item in error.unverified:
                             report.record_unverified(path, item, revision="OLD")
@@ -150,6 +161,8 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
                         report.record_unverified(path, diagnostic)
                 else:
                     print(f"{path}: {diagnostic}", file=sys.stderr)
+            if check_dynamic and report.strict_new_only:
+                _record_touched(report, path, old, entries, report.unverified[first_record:])
             if survival_errors:
                 first, *remaining = survival_errors
                 errors.extend([f"{path}: OLD 繁中存續檢查失敗：\n{first}", *remaining])
@@ -165,6 +178,35 @@ def _lint_paths(paths, *, read, mood_types, report, read_baseline=None, english_
     errors.extend(report.strict_errors())
     if errors:
         raise LocalizationSyntaxError("\n".join(errors))
+
+
+def _baseline_items(old, *, english_ok, localized_source_keys):
+    """base 自身會產生的 NOT VERIFIED 項目：把 base 當成候選與自己比對（SYP-736 增量 strict）。"""
+    items = list(dynamic_diagnostics(old, localized_source_keys=localized_source_keys))
+    _, diagnostics = translation_coverage(
+        old, returned_entries(old), english_ok=english_ok, verified=set(),
+        localized_source_keys=localized_source_keys, missing_translation_keys=[],
+        defer_missing_translation_errors=True)
+    items.extend(item for item in diagnostics if isinstance(item, Unverified))
+    return items
+
+
+def _record_touched(report, path, old, entries, records):
+    """既有項目所屬的 key 在本 PR 有改動時，列入「需人工核對」；不判失敗。"""
+    baseline = report.baselines.get(path)
+    if not baseline:
+        return
+    remaining = Counter(baseline)
+    for location, item in records:
+        if location != path or not item.strict_failure:
+            continue
+        key = identity(path, item)
+        if remaining[key] <= 0:
+            continue
+        remaining[key] -= 1
+        name = item.subject.split(" 舊版欄位 ")[0].split(" 欄位 ")[0]
+        if (name in old or name in entries) and old.get(name) != entries.get(name):
+            report.record_touched(path, item)
 
 
 def _is_mod_localization(path):
