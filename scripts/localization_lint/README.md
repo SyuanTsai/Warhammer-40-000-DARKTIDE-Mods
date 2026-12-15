@@ -85,7 +85,9 @@ localization 路徑，使用 `/` 分隔。每個路徑對應完整詞條 key 的
 - 以 `iter ~= next` 等方式判別迭代器身分的程式，可能因載入器包裝 `next` 而走不同分支。
   直接把 proxy 當作原生迭代器的資料表參數，或傳給 `table.foreach`、`table.foreachi`，
   也可能略過動態診斷。
-- Lua 5.1／LuaJIT 對表格的 `#proxy` 無法攔截，可能靜默得到 `0`。
+- Lua 5.1／LuaJIT 對表格的 `#proxy` 無法攔截，沙盒內一律得到 `0`。lint 另以語法層掃描
+  （`dynamic_length_sites`）找出這類位置，記為 `NOT VERIFIED`，嚴格模式下失敗；掃描器本身
+  發生例外時同樣記為 `NOT VERIFIED`，不會當成沒有命中。見下方「語法層掃描的已知限制」。
 - `io_dofile` 讀取的輔助產生器不會執行。若沒有可觀察的 proxy 欄位、迭代或呼叫，
   這些來源產生的詞條可能略過且不出現在摘要中。
 - `Mods.lua.io.open` 在受控載入中一律回傳 `nil`，並將呼叫位置標記為 `NOT VERIFIED`。
@@ -96,11 +98,26 @@ localization 路徑，使用 `/` 分隔。每個路徑對應完整詞條 key 的
 - `*_localization.lua` 以外的本地化資料不在檢查範圍內。
 - 名為 `en` 的巢狀位置式子詞條仍可能與容器混淆，P2 尚未處理。
 - 既有繁中存續檢查會拒絕衍生 key 集合發生變動，沿用 #438 的行為。註解中的
-  `["prefix"..id]` 也可能觸發此規則。
+  `["prefix"..id]` 已不會觸發此規則（SYP-739）。
 - 大於 1e14 的不同數字 key 可能在攤平時合併。
-- 無法載入或結構無效的基準檔案會阻擋比對，例如 `["zh-tw"] = false`。須透過另一項變更
-  先修復基準。
+- 基準檔案的繁中欄位畸形（例如 `["zh-tw"] = false`）不再阻擋修復它的候選（SYP-739）；
+  無法載入的基準檔案仍會阻擋比對。
 - 遠端分支的必須通過檢查（required check）設定尚未驗證。
+
+### 語法層掃描的已知限制
+
+`dynamic_length_sites` 是語法層的保守判斷，不是完整的 Lua 語意分析。涵蓋範圍：直接繫結
+（`local`、全域、多重賦值）、別名與成員存取（含建構後寫入的成員）、分支與 `repeat` 作用域、
+遮蔽宣告。範圍內的漏報或誤報視為缺陷。
+
+以下寫法不在涵蓋範圍內，可能漏報，登記為 `lint-length-scan-out-of-scope-flows`
+（Skill `docs/known-gap-register.json`）。自動更新路徑由 Skill 掃描器獨立擋下，各類都有
+最小重現實證：
+
+- `rawset(t, k, loader())` 寫入的成員。
+- `setmetatable(t, {__index = loader()})` 經由 metatable 取得的成員。
+- 函式回傳值的流向，例如 `local function load() return mod:io_dofile(...) end`。
+- 跨函式的別名，例如以參數傳入後在函式內寫入成員。
 
 ## PR 缺譯的 Skill 判定
 

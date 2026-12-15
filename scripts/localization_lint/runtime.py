@@ -144,7 +144,11 @@ def load_localization(source, *, mood_types=None, allow_invalid_tw=False, locali
         raise LocalizationValidationError(result.stderr.decode("utf-8", errors="replace").strip(),
                                           unverified=tuple(dynamic_diagnostics(
                                               entries, localized_source_keys=localized_source_keys)))
-    entries.unverified_sites.extend(("proxy_length", f"#{name}", line) for line, name in dynamic_length_sites(source))
+    try:
+        length_sites = [("proxy_length", f"#{name}", line) for line, name in dynamic_length_sites(source)]
+    except Exception as error:  # noqa: BLE001 - 掃描器失敗須 fail closed，不可當成沒有命中。
+        length_sites = [("proxy_length", f"語法層掃描失敗（{type(error).__name__}）", 0)]
+    entries.unverified_sites.extend(length_sites)
     if not allow_invalid_tw:
         for key, fields in entries.items():
             error = _translation_type_error(key, fields)
@@ -328,8 +332,9 @@ def strip_lua_comments(source):
 
 _LUA_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 # 沙盒內這些全域是真實的標準函式庫或函式，不是 proxy。
+# 與 runtime.lua 的沙盒環境一致：這些是真實內建，不會產生 proxy（Codex 4930585127）。
 _LENGTH_SAFE_GLOBALS = frozenset({"string", "table", "math", "utf8", "select", "type", "tostring", "tonumber",
-                                  "pairs", "ipairs", "arg"})
+                                  "pairs", "ipairs", "next", "assert", "error", "pcall", "unpack", "arg"})
 
 
 def _blank_lua_literals(source):
@@ -488,11 +493,35 @@ def dynamic_length_sites(source):
                 return None
         return None
 
+    def member_assignment(cursor):
+        """`name.a[b].c = ...` 的 `=` 位置；不是成員賦值時回傳 None。"""
+        cursor += 1
+        if cursor >= len(words) or words[cursor] not in (".", "["):
+            return None
+        while cursor < len(words):
+            if words[cursor] == "." and cursor + 1 < len(words) and re.fullmatch(_LUA_NAME, words[cursor + 1]):
+                cursor += 2
+            elif words[cursor] == "[":
+                depth = 0
+                while cursor < len(words):
+                    depth += {"[": 1, "]": -1}.get(words[cursor], 0)
+                    cursor += 1
+                    if depth == 0:
+                        break
+            elif words[cursor] == "=":
+                return cursor
+            else:
+                return None
+        return None
+
     index, repeat_ends, braces, installs = 0, [], 0, []
     while index < len(words):
-        while installs and index >= installs[0][0]:
-            _, scope, names, taints = installs.pop(0)
-            scope.update(zip(names, taints))
+        if installs and any(stop <= index for stop, *_ in installs):
+            # 依初始式結束位置生效；巢狀函式內的宣告可能比外層宣告先結束（Codex 4930585114）。
+            ready = sorted((entry for entry in installs if entry[0] <= index), key=lambda entry: entry[0])
+            installs = [entry for entry in installs if entry[0] > index]
+            for _, scope, names, taints in ready:
+                scope.update(zip(names, taints))
         # repeat 區塊的 local 在 until 條件內仍可見，條件掃完才關閉作用域。
         while repeat_ends and index >= repeat_ends[-1]:
             repeat_ends.pop()
@@ -562,6 +591,18 @@ def dynamic_length_sites(source):
             source = resolve(name) if name not in _LUA_KEYWORDS else _STATIC
             if source == _DYNAMIC or (member and source == _HOLDS_DYNAMIC):
                 sites.append((tokens[index][1], name))
+        elif (braces <= 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
+              and (index == 0 or words[index - 1] in _LUA_STATEMENT_BOUNDARY)
+              and (equals := member_assignment(index)) is not None):
+            # `t.x = ...`／`t[k] = ...`：動態值寫進成員時，所屬表格標成成員含動態（Codex 4930585143）。
+            stop = _expression_end(words, equals + 1)
+            if tainted(equals + 1, stop) != _STATIC:
+                for scope in reversed(scopes):
+                    if word in scope:
+                        scope[word] = max(scope[word], _HOLDS_DYNAMIC)
+                        break
+                else:
+                    assigned_globals[word] = max(assigned_globals.get(word, _STATIC), _HOLDS_DYNAMIC)
         elif (braces <= 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_STATEMENT_KEYWORDS
               and (index == 0 or words[index - 1] in _LUA_STATEMENT_BOUNDARY)
               and (targets := assignment_targets(index)) is not None):

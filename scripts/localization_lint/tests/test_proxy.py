@@ -382,7 +382,12 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local rows, api = {"a", "b"}, require("game")\nlocal n = #rows\n',
                       # 數字字面值不是名稱（Codex 4930400235）；表格欄位鍵不是引用。
                       b'local rows = string.rep("x", 0x2)\nreturn #rows\n',
-                      b'local t = {rows = {"a"}}\nreturn #t.rows\n'):
+                      b'local t = {rows = {"a"}}\nreturn #t.rows\n',
+                      # 沙盒的真實內建不是 proxy（Codex 4930585127）。
+                      b'local rows = assert({"a", "b"})\nreturn #rows\n',
+                      b'local rows = unpack({{"a", "b"}})\nreturn #rows\n',
+                      # 巢狀函式內的 local 在其初始式結束後生效（Codex 4930585114）。
+                      b'local api = {fn = function() local rows = {"a"}; return #rows end}\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -406,9 +411,21 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            # 表格成員含 proxy 時，對成員取長度要回報（Codex 4930400207）。
                            b'local rows = {items = require("game")}\nreturn #rows.items\n',
                            # 初始式內的同名引用仍指外層繫結（Codex 4930400226）。
-                           b'local rows = require("game"); do local rows = {#rows} end\n'):
+                           b'local rows = require("game"); do local rows = {#rows} end\n',
+                           # 建構後才寫入的動態成員（Codex 4930585143）。
+                           b'local rows = {}; rows.items = require("game")\nreturn #rows.items\n'):
             with self.subTest(source=reassigned):
                 self.assertEqual([name for _, name in dynamic_length_sites(reassigned)], ["rows"])
+
+    # Scenario: The syntax-level length scan itself raises.
+    # Purpose: A scanner failure is NOT VERIFIED and a strict failure, never "no sites" (fail closed).
+    def test_InterT70_length_scan_failure_fails_closed(self):
+        source = 'return { key = { en = "Key", ["zh-tw"] = "鍵" } }\n'.encode("utf-8")
+        with patch("scripts.localization_lint.runtime.dynamic_length_sites", side_effect=RecursionError("deep")):
+            items = [item for item in dynamic_diagnostics(load_localization(source)) if "語法層掃描失敗" in item.subject]
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0].strict_failure)
+        self.assertIn("RecursionError", items[0].subject)
 
     # Scenario: A large returned table with thousands of fields.
     # Purpose: The scan stays linear; a quadratic scan of this size takes minutes (Codex 4929221040).
