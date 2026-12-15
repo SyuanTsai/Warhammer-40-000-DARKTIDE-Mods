@@ -422,7 +422,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'require = {"a"}\nlocal rows = require\nreturn #rows\n',
                       # 目標比初始式多時也要更新多出來的目標（Codex 4935607121）。
                       b'local rows = require("game"); local unused; unused, rows = {}; rows = rows or {"a"}\n'
-                      b'return #rows\n'):
+                      b'return #rows\n',
+                      # 括號內的複合運算式依 and/or 的可能結果判定，不看第一個名稱（Codex 4935786458）。
+                      b'return {key = {en = tostring(#(Unknown and {"a"} or {"b"}))}}\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -437,6 +439,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
             with self.subTest(source=continued):
                 self.assertEqual(dynamic_length_sites(continued), [(3, "rows")])
         # 遮蔽後呼叫與未遮蔽的讀取仍是動態（Codex 4935367790）。
+        # 括號內複合運算式的可能結果仍可能是動態的（Codex 4935786458）。
+        for grouped in (b'local rows = {"a"}\nreturn #(rows or Unknown)\n',
+                        b'local rows = {"a"}\nreturn #({} or require("game"))\n'):
+            with self.subTest(source=grouped):
+                self.assertTrue(dynamic_length_sites(grouped))
         for loader in (b'local require = {"a"}; local rows = require("game")\nreturn #rows\n',
                        # 多回傳值仍沿用最後一個初始式的來源（Codex 4935607121）。
                        b'local rows = {}; local a; a, rows = require("game")\nreturn #rows\n',

@@ -752,6 +752,37 @@ def dynamic_length_sites(source):
             return words[cursor], after
         return None
 
+    def grouped_length_parts(cursor):
+        """`#( ... )` 的括號內是複合運算式時，回傳可能成為長度運算元的片段與右括號後的位置。
+
+        `a and b or c` 的結果是每個 or 分支裡最後一個 and 運算元（偽值沒有長度）；
+        只有單一名稱或成員路徑時回傳 None，沿用原本的判定（Codex 4935786458）。
+        """
+        opening = skip_newlines(cursor)
+        if opening >= len(words) or words[opening] != "(":
+            return None
+        depth, close = 0, opening
+        while close < len(words):
+            depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(words[close], 0)
+            if depth == 0:
+                break
+            close += 1
+        if close >= len(words) or single_name(opening, close + 1) is not None:
+            return None
+        parts, depth, last_and = [], 0, opening + 1
+        for i in range(opening + 1, close + 1):
+            word = words[i]
+            if word in ("(", "[", "{"):
+                depth += 1
+            elif word in (")", "]", "}") and i < close:
+                depth -= 1
+            elif depth == 0 and word == "and":
+                last_and = i + 1
+            elif depth == 0 and (word == "or" or i == close):
+                parts.append((last_and, i))
+                last_and = i + 1
+        return parts, skip_newlines(close + 1)
+
     def skip_newlines(cursor):
         while cursor < len(words) and words[cursor] == "\n":
             cursor += 1
@@ -845,6 +876,22 @@ def dynamic_length_sites(source):
             closed = scopes.pop()
             if id(closed) in function_braces:
                 braces = function_braces.pop(id(closed))
+        elif word == "#" and (grouped := grouped_length_parts(index + 1)) is not None:
+            parts, after = grouped
+            member = after < len(words) and words[after] in _LUA_MEMBER
+            for begin, end in parts:
+                root = single_name(begin, end)
+                if root is not None:
+                    path = [w for w in words[begin:end] if w not in ("\n", "(", ")")]
+                    source = resolve(root) if root not in _LUA_KEYWORDS else _STATIC
+                    dynamic = source == _DYNAMIC or ((member or len(path) > 1) and source == _HOLDS_DYNAMIC)
+                else:
+                    root = next((w for w in words[begin:end] if re.fullmatch(_LUA_NAME, w)
+                                 and w not in _LUA_KEYWORDS), "#")
+                    dynamic = tainted(begin, end) == _DYNAMIC
+                if dynamic:
+                    sites.append((tokens[index][1], root))
+                    break
         elif word == "#" and (operand := length_operand(index + 1)) is not None:
             # 運算元可以在下一行或包在括號內（Codex 4931702520）。
             name, after = operand
