@@ -472,11 +472,29 @@ def dynamic_length_sites(source):
             following = next_word(following + 1, last)
         return following
 
+    def function_end(cursor, last):
+        """`function` 起到對應 `end` 之後的位置。函式本體有自己的作用域，不是外層初始式的值（Codex 4932863196）。"""
+        depth = 0
+        while cursor < last:
+            word = words[cursor]
+            if word in ("function", "if", "do"):
+                depth += 1
+            elif word == "end":
+                depth -= 1
+                if depth == 0:
+                    return cursor + 1
+            cursor += 1
+        return last
+
     def tainted(first, last):
         """初始式的來源等級。大括號外的 loader 是動態值；大括號內的只讓表格成員含動態值。"""
-        level, braces = _STATIC, 0
-        for i in range(first, last):
+        level, braces, i = _STATIC, 0, first - 1
+        while i + 1 < last:
+            i += 1
             word = words[i]
+            if word == "function":
+                i = function_end(i, last) - 1
+                continue
             if word == "{":
                 braces += 1
             elif word == "}":
@@ -584,7 +602,8 @@ def dynamic_length_sites(source):
         start = binding_of(name)
         for scope_id, alias, version in aliases.get(start, {start}):
             if scope_id == "global":
-                assigned_globals[alias] = max(assigned_globals.get(alias, _STATIC), _HOLDS_DYNAMIC)
+                # 尚未賦值的全域本身就是 proxy，寫入成員不能把它降成成員含動態。
+                assigned_globals[alias] = max(assigned_globals.get(alias, resolve(alias)), _HOLDS_DYNAMIC)
             elif versions.get((scope_id, alias), 0) == version:
                 scope = scope_refs[scope_id]
                 scope[alias] = max(scope.get(alias, _STATIC), _HOLDS_DYNAMIC)
@@ -618,10 +637,13 @@ def dynamic_length_sites(source):
 
     def contained_names(first, stop):
         """表格建構式內以值引用的名稱（不含欄位鍵、成員名與關鍵字）。"""
-        names, braces_in = [], 0
-        for i in range(first, stop):
+        names, braces_in, i = [], 0, first - 1
+        while i + 1 < stop:
+            i += 1
             word = words[i]
-            if word == "{":
+            if word == "function":
+                i = function_end(i, stop) - 1
+            elif word == "{":
                 braces_in += 1
             elif word == "}":
                 braces_in -= 1
@@ -770,7 +792,9 @@ def dynamic_length_sites(source):
                         scope[name] = max(scope[name], dynamic)
                         break
                 else:
-                    assigned_globals[name] = max(assigned_globals.get(name, _STATIC), dynamic)
+                    # 條件路徑上的第一次賦值可能沒執行，未賦值的全域仍是沙盒 proxy（Codex 4932863177）。
+                    prior = assigned_globals.get(name, _STATIC if len(scopes) == 1 else resolve(name))
+                    assigned_globals[name] = max(prior, dynamic)
         index += 1
     return sites
 

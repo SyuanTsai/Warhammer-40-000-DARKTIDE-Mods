@@ -395,7 +395,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local rows = {items\n = {"a"}}\nreturn #rows.items\n',
                       # 呼叫結果的成員不是參數的成員。
                       b'local function f(x) return {"a"} end\n'
-                      b'local api = {rows = require("game")}; local rows = f(api).rows\nreturn #rows\n'):
+                      b'local api = {rows = require("game")}; local rows = f(api).rows\nreturn #rows\n',
+                      # 建構式內的函式本體有自己的作用域（Codex 4932863196）。
+                      b'local root = {rows = {"a"}, count = function(list) return #list end}\nreturn #root.rows\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
@@ -445,6 +447,8 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            b'local rows = {}; local alias = (rows); alias.items = require("game")\nreturn #rows.items\n',
                            # 分組括號之後的成員存取（Codex 4932616192）。
                            b'local api = {rows = require("game")}; local rows = (api).rows\nreturn #rows\n',
+                           # 未宣告全域的第一次賦值在條件路徑上（Codex 4932863177）。
+                           b'if false then rows = {} end\nreturn #rows\n',
                            # 宣告的 `=` 前換行（Codex 4930909249）。
                            b'local rows\n = require("game")\nreturn #rows\n',
                            # 表格內函式本體的賦值敘述（Codex 4930909275）。
