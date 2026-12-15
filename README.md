@@ -913,6 +913,7 @@
 - MOD 版本：1.0.20
 - MOD 檔案名稱：PlasmaBFG 834 1.0.20 2026-11-11T20-18Z Ci3ojiHra
 - 手動維護最後下載日期：2026-11-26
+- 私人修正（非官方）：（待補說明）
 
 ### [SprintRelicHeavy](https://www.nexusmods.com/warhammer40kdarktide/mods/804)
     聖物劍操作強化
