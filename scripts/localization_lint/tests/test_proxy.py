@@ -414,7 +414,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       # 無條件重新賦值取代舊的來源（Codex 4934773079）；多重賦值先求右側（Codex 4934773092）。
                       b'local rows = require("game"); rows = {"a"}\nreturn #rows\n',
                       b'local rows = {}; local alias = rows; rows, alias = {items = {"a"}}, rows; '
-                      b'alias.items = require("game")\nreturn #rows.items\n'):
+                      b'alias.items = require("game")\nreturn #rows.items\n',
+                      # 左側成員目標寫進更新前的表格（Codex 4934969773）。
+                      b'local rows = {}; rows, rows.items = {items = {"a"}}, require("game")\nreturn #rows.items\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 

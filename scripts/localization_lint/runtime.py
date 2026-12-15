@@ -663,8 +663,8 @@ def dynamic_length_sites(source):
         for member_binding in group:
             aliases[member_binding] = group
 
-    def mark_holds_dynamic(name):
-        start = binding_of(name)
+    def mark_holds_dynamic(start):
+        """把繫結身分 `start`（含其別名群組）標成成員含動態。"""
         for scope_id, alias, version in aliases.get(start, {start}):
             if versions.get((scope_id, alias), 0) != version:
                 continue  # 舊身分：這個名稱已經改指向別的表格。
@@ -855,15 +855,16 @@ def dynamic_length_sites(source):
             # 右側先求值：別名來源與等級都在更新任何目標之前取得（Codex 4934773092）。
             links = [initializer_links(begin, end) for begin, end in initializer_parts(equals + 1, stop)]
             taints = initializer_taints(equals + 1, stop, len(targets))
-            for (name, member), sources, dynamic in zip(targets, links, taints):
+            # 左側目標也先取得身分：成員目標寫進的是更新前的表格（Codex 4934969773）。
+            target_bindings = [binding_of(name) for name, _ in targets]
+            for (name, member), sources, dynamic, binding in zip(targets, links, taints, target_bindings):
                 if member:
                     # 成員目標存入表格參照時，所屬表格與被存入的表格同群組；動態值讓所屬表格成員含動態。
                     for source in sources:
-                        link_alias(binding_of(name), source)
+                        link_alias(binding, source)
                     if dynamic != _STATIC:
-                        mark_holds_dynamic(name)
+                        mark_holds_dynamic(binding)
                     continue
-                binding = binding_of(name)
                 unconditional = binding[0] == (id(scopes[-1]) if binding[0] != "global" or len(scopes) > 1 else "global")
                 if unconditional:
                     # 同一區塊內無條件改指向新的值：新身分、新等級（Codex 4934333677、4934773079）。
