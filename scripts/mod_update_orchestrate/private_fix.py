@@ -13,7 +13,7 @@ from scripts.mod_update_watch.safe_extract import ArchiveError, extract
 from .base import find_base
 from .eol import default_format, format_note, repo_bytes
 from .gate import validate_private
-from .localization import Localization, LocalizationError
+from .localization import Localization, LocalizationError, zh_tw_masked_paths
 from .loc_layout import preserve_layout
 from .merge import private_changes
 from .pr import (UNRESOLVED_THREADS, commit_tree, preserve_removed_review, push, remote_head, removed_merge_guard,
@@ -54,7 +54,9 @@ def compare_archive(drive, processed, nexus_id, fields, directory, ours, workspa
         original = read_tree(locate_mod(target, directory))
     except (DriveError, ArchiveError, TreeError):
         return None, "封存原檔無法讀取、解壓或定位"
-    return private_changes(original, ours), f"{cell(filename)}（SHA-256 `{sha.lower()}`）"
+    # SYP-868: only the allow-listed enemy registry ignores pure zh-tw lines, exactly as process.py does.
+    masked = zh_tw_masked_paths((MODS / directory).as_posix(), nexus_id)
+    return private_changes(original, ours, zh_tw_masked=masked), f"{cell(filename)}（SHA-256 `{sha.lower()}`）"
 
 
 def translate_private(root, workspace, skill, mod_path, tree, before, nexus_id, *,

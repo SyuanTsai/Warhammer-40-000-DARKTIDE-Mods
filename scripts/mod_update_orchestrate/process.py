@@ -28,6 +28,7 @@ from .gameplay_context import gameplay_translation_args
 from .gate import validate_git, validate_paths, validate_upstream
 from .localization import (
     Localization, LocalizationBlocked, LocalizationError, enemy_registry_path, log_stage, read_json,
+    zh_tw_masked_paths,
 )
 from .loc_layout import FALLBACK_NOTE, preserve_layout
 from .merge import change_summary, mask_zh_tw_lines, merge_tree, private_changes
@@ -303,7 +304,7 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         raise LocalizationError("enemy registry: the rename route cannot publish the enemy registry")
     non_local = {path: value for path, value in new_tree.items() if not is_localization(path) and path != registry}
     ours_non_local = {path: value for path, value in ours.items() if not is_localization(path)}
-    zh_tw_masked = (masked_registry,) if masked_registry is not None else ()
+    zh_tw_masked = zh_tw_masked_paths(rename_from or mod_path, nexus_id)
     private_files = private_changes(base, ours_non_local, zh_tw_masked=zh_tw_masked) if base is not None else []
     private_recorded = hash_fields.get("private_fix") == "true"
     if registry is None:
@@ -457,7 +458,7 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
 
     def private_bytes(path, data):
         # SYP-868: the registry's pure zh-tw lines are translation output; every other line still counts.
-        return mask_zh_tw_lines(normalize(data)) if path == masked_registry else normalize(data)
+        return mask_zh_tw_lines(normalize(data)) if path in zh_tw_masked else normalize(data)
 
     # A registered deletion stays preserved when neither the repository nor the candidate has the file.
     changed_private_paths = [path for path in sorted(private_paths)

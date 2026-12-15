@@ -43,6 +43,12 @@ def enemy_registry_path(mod_path, source_id):
     return ENEMY_REGISTRIES.get((Path(mod_path).as_posix(), source_id))
 
 
+def zh_tw_masked_paths(mod_path, nexus_id):
+    """Paths whose pure zh-tw lines private-fix detection ignores: only the allow-listed registry."""
+    registry = enemy_registry_path(mod_path, f"nexus-{nexus_id}")
+    return (registry,) if registry is not None else ()
+
+
 def verified_localized_source_lint_keys(workset, receipt):
     """Return only Receipt-verified Skill units that explicitly need no zh-tw."""
     if (not isinstance(workset, dict) or not isinstance(receipt, dict)

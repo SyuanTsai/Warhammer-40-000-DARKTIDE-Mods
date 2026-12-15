@@ -24,7 +24,8 @@ from scripts.mod_update_orchestrate.localization import (
     enemy_registry_path,
 )
 from scripts.mod_update_orchestrate.merge import mask_zh_tw_lines, private_changes
-from scripts.mod_update_orchestrate.private_fix import translate_private
+from scripts.mod_update_orchestrate import private_fix as private_fix_module
+from scripts.mod_update_orchestrate.private_fix import check_mod, compare_archive, translate_private
 from scripts.mod_update_orchestrate.process import NeedsHuman, candidate, process
 from scripts.mod_update_orchestrate.tree import MODS
 from scripts.mod_update_watch.handoff import Received, build_received_marker
@@ -448,6 +449,96 @@ class RegistryCandidateTests(unittest.TestCase):
                       PATHS, self.scratch / "a", {LOC: LOC_BYTES, REG: REG_NEW}, self.scratch, self.scratch / "c",
                       self.scratch / "s", "a" * 40, max_items=None, dry_run=False, emit=Mock(),
                       rename_route=({"from": "AnotherScoreboard"}, (), LOC, LOC))
+
+
+class PushRouteRegistryTests(unittest.TestCase):
+    """The push-triggered private-fix check masks the registry exactly as process.py does."""
+
+    def setUp(self):
+        self.scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = self.scratch / "repo"
+        (self.root / ".hash").mkdir(parents=True)
+        self.hash_text = (f"nexus_id=1203\nversion=2.7.1\nsha256={'0' * 64}\nprivate_fix=true\n"
+                          f"private_fix_commit={'c' * 40}\nprivate_fix_paths={REG},{LOC}\n")
+        (self.root / PATHS[2]).write_text(self.hash_text, encoding="utf-8", newline="\n")
+        self.github = Mock()
+        self.github.pulls.return_value = []
+        self.emit = Mock()
+        self.spy = []
+        private_changes_real = private_fix_module.private_changes
+        self.enterContext(patch("scripts.mod_update_orchestrate.private_fix.private_changes",
+                                side_effect=lambda base, ours, **kw: self.spy.append(kw.get("zh_tw_masked"))
+                                or private_changes_real(base, ours, **kw)))
+
+    def install(self, directory, upstream, ours):
+        archive = self.scratch / f"{directory}.zip"
+        with zipfile.ZipFile(archive, "w") as output:
+            for name, data in upstream.items():
+                output.writestr(f"{directory}/{name}", data)
+        self.enterContext(patch("scripts.mod_update_orchestrate.private_fix.find_base",
+                                return_value=(archive, f"{directory}.zip")))
+        for name, data in ours.items():
+            path = self.root / MODS / directory / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+    def check(self, *, dry_run=False):
+        mod = SimpleNamespace(nexus_id=1203, directory="AnotherScoreboard", name="Another Scoreboard", hash_file=None)
+        git = Mock(side_effect=AssertionError("no Git write expected"))
+        check_mod(self.root, git, self.github, Mock(), "processed", "a" * 40, "b" * 40, self.scratch / "skill",
+                  self.scratch, mod, [f"{MOD}/{REG}"], cache=None, mode="manual", max_items=None,
+                  dry_run=dry_run, emit=self.emit)
+        return "\n".join(str(call.args[0]) for call in self.emit.call_args_list)
+
+    # Scenario: The pushed registry differs from the upstream archive only by pure zh-tw lines.
+    # Purpose: No non-zh-tw change: the .hash private-fix fields stay as is and no mark PR is opened.
+    def test_zh_tw_only_registry_is_not_a_private_change(self):
+        mod_file = {"AnotherScoreboard.mod": b"return {}\n"}
+        self.install("AnotherScoreboard", {**mod_file, REG: REG_UPSTREAM}, {**mod_file, REG: REG_APPLIED})
+        output = self.check()
+        self.assertEqual(self.spy, [(REG,)])
+        self.assertIn("不是私人修正", output)
+        self.github.write_pr.assert_not_called()
+        self.assertEqual((self.root / PATHS[2]).read_text(encoding="utf-8"), self.hash_text)
+        saved = _read_hash(self.root / PATHS[2])
+        self.assertEqual((saved["private_fix"], saved["private_fix_commit"], saved["private_fix_paths"]),
+                         ("true", "c" * 40, f"{REG},{LOC}"))
+
+    # Scenario: A zh-tw value gains `.. f()`, or a code line sits next to a zh-tw line.
+    # Purpose: Neither is a pure translation line, so the push route still reports the registry.
+    def test_non_translation_registry_edits_are_detected(self):
+        concatenated = REG_OURS.replace(POX_ZH_TW, POX_ZH_TW.replace(b'",\n', b'" .. f(),\n'))
+        inserted = REG_OURS.replace(POX_ZH_TW, POX_ZH_TW + b'                hidden = true,\n')
+        for name, ours in (("concatenation", concatenated), ("inserted code", inserted)):
+            with self.subTest(name=name):
+                self.setUp()
+                mod_file = {"AnotherScoreboard.mod": b"return {}\n"}
+                self.install("AnotherScoreboard", {**mod_file, REG: REG_UPSTREAM}, {**mod_file, REG: ours})
+                output = self.check(dry_run=True)
+                self.assertIn("偵測到私人修正", output)
+                self.assertIn(REG, output)
+                self.github.write_pr.assert_not_called()
+
+    # Scenario: zh-tw-only differences in paths that are not the allow-listed registry.
+    # Purpose: The push route masks nothing else: an x_enemies.lua beside the registry, the same
+    # registry path under another Nexus ID, and an ordinary *_localization.lua are compared unmasked.
+    def test_non_allow_listed_paths_are_not_masked(self):
+        other = "scripts/mods/AnotherScoreboard/x_enemies.lua"
+        mod_file = {"AnotherScoreboard.mod": b"return {}\n"}
+        self.install("AnotherScoreboard", {**mod_file, REG: REG_UPSTREAM, other: REG_UPSTREAM},
+                     {**mod_file, REG: REG_OURS, other: REG_OURS})
+        output = self.check(dry_run=True)
+        self.assertIn(f"- {other}", output)
+        self.assertNotIn(f"- {REG}", output)
+        self.spy.clear()
+        changes, _ = compare_archive(Mock(), "processed", 123, {"sha256": "0" * 64}, "AnotherScoreboard",
+                                     {**mod_file, REG: REG_OURS, other: REG_OURS}, self.scratch / "other")
+        self.assertEqual(self.spy, [()])
+        self.assertEqual(changes, [REG, other])
+        # compare_archive never sees *_localization.lua files; its mask still leaves them unmasked.
+        loc_old = b'return {\n    a = {\n        en = "A",\n    },\n}\n'
+        loc_new = loc_old.replace(b'en = "A",\n', b'en = "A",\n        ["zh-tw"] = "x",\n')
+        self.assertEqual(private_changes({LOC: loc_old}, {LOC: loc_new}, zh_tw_masked=(REG,)), [LOC])
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "syp868"
