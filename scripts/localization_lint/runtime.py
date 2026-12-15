@@ -643,7 +643,14 @@ def dynamic_length_sites(source):
             if name in scope:
                 scope_refs[id(scope)] = scope
                 return id(scope), name, versions.get((id(scope), name), 0)
-        return "global", name, 0
+        return "global", name, versions.get(("global", name), 0)
+
+    def rebind(binding):
+        """無條件重新賦值得到新的繫結身分；既有別名仍指向舊身分（Codex 4934333677、4934773092）。"""
+        scope_id, name, _ = binding
+        version = versions.get((scope_id, name), 0) + 1
+        versions[(scope_id, name)] = version
+        return scope_id, name, version
 
     def declare(scope, name):
         scope_refs[id(scope)] = scope
@@ -656,18 +663,15 @@ def dynamic_length_sites(source):
         for member_binding in group:
             aliases[member_binding] = group
 
-    def unlink_alias(binding):
-        group = aliases.pop(binding, None)
-        if group is not None:
-            group.discard(binding)
-
     def mark_holds_dynamic(name):
         start = binding_of(name)
         for scope_id, alias, version in aliases.get(start, {start}):
+            if versions.get((scope_id, alias), 0) != version:
+                continue  # 舊身分：這個名稱已經改指向別的表格。
             if scope_id == "global":
                 # 尚未賦值的全域本身就是 proxy，寫入成員不能把它降成成員含動態。
                 assigned_globals[alias] = max(assigned_globals.get(alias, resolve(alias)), _HOLDS_DYNAMIC)
-            elif versions.get((scope_id, alias), 0) == version:
+            else:
                 scope = scope_refs[scope_id]
                 scope[alias] = max(scope.get(alias, _STATIC), _HOLDS_DYNAMIC)
 
@@ -848,32 +852,33 @@ def dynamic_length_sites(source):
               and (targets := assignment_targets(index)) is not None):
             targets, equals = targets
             stop = _expression_end(words, equals + 1)
+            # 右側先求值：別名來源與等級都在更新任何目標之前取得（Codex 4934773092）。
             links = [initializer_links(begin, end) for begin, end in initializer_parts(equals + 1, stop)]
-            for (name, member), sources in zip(targets, links):
-                binding = binding_of(name)
-                unconditional = binding[0] == (id(scopes[-1]) if binding[0] != "global" or len(scopes) > 1 else "global")
-                if not member and unconditional and binding not in sources:
-                    # 同一區塊內無條件改指向別的表格：舊的別名關係不再成立（Codex 4934333677）。
-                    # 可能沒執行的巢狀區塊內重新賦值時保留舊關係，偏向回報。
-                    unlink_alias(binding)
-                # 名稱目標建立別名；成員目標存入表格參照時，所屬表格與被存入的表格同群組。
-                for source in sources:
-                    link_alias(binding, source)
-            for (name, member), dynamic in zip(targets, initializer_taints(equals + 1, stop, len(targets))):
+            taints = initializer_taints(equals + 1, stop, len(targets))
+            for (name, member), sources, dynamic in zip(targets, links, taints):
                 if member:
-                    # 動態值寫進成員時，所屬表格（含其別名）標成成員含動態。
+                    # 成員目標存入表格參照時，所屬表格與被存入的表格同群組；動態值讓所屬表格成員含動態。
+                    for source in sources:
+                        link_alias(binding_of(name), source)
                     if dynamic != _STATIC:
                         mark_holds_dynamic(name)
                     continue
-                # 重新賦值只能把繫結標成動態：可能沒執行的分支不得洗掉污染（Codex 4930226061）。
+                binding = binding_of(name)
+                unconditional = binding[0] == (id(scopes[-1]) if binding[0] != "global" or len(scopes) > 1 else "global")
+                if unconditional:
+                    # 同一區塊內無條件改指向新的值：新身分、新等級（Codex 4934333677、4934773079）。
+                    binding = rebind(binding)
+                for source in sources:
+                    link_alias(binding, source)
+                # 可能沒執行的巢狀區塊內重新賦值只能把繫結標得更動態（Codex 4930226061）。
                 for scope in reversed(scopes):
                     if name in scope:
-                        scope[name] = max(scope[name], dynamic)
+                        scope[name] = dynamic if unconditional else max(scope[name], dynamic)
                         break
                 else:
                     # 條件路徑上的第一次賦值可能沒執行，未賦值的全域仍是沙盒 proxy（Codex 4932863177）。
                     prior = assigned_globals.get(name, _STATIC if len(scopes) == 1 else resolve(name))
-                    assigned_globals[name] = max(prior, dynamic)
+                    assigned_globals[name] = dynamic if unconditional else max(prior, dynamic)
         index += 1
     return sites
 

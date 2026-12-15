@@ -410,7 +410,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'return #rows.items\n',
                       # `.` 之後換行的成員名稱不是獨立的全域（Codex 4934548527）。
                       b'local helper = {items = {"a"}}; local root = {rows = helper.\nitems}\nreturn #root.rows\n',
-                      b'local helper = {items = {"a"}}; local rows = helper.\nitems\nreturn #rows\n'):
+                      b'local helper = {items = {"a"}}; local rows = helper.\nitems\nreturn #rows\n',
+                      # 無條件重新賦值取代舊的來源（Codex 4934773079）；多重賦值先求右側（Codex 4934773092）。
+                      b'local rows = require("game"); rows = {"a"}\nreturn #rows\n',
+                      b'local rows = {}; local alias = rows; rows, alias = {items = {"a"}}, rows; '
+                      b'alias.items = require("game")\nreturn #rows.items\n'):
             with self.subTest(source=quiet):
                 self.assertEqual(dynamic_length_sites(quiet), [])
 
