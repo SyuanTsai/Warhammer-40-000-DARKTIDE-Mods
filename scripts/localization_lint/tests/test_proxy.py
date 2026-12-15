@@ -435,6 +435,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                            # 成員後綴或成員目標鏈跨行（Codex 4932161961、4932161983）。
                            b'local api = {rows = require("game")}\nlocal rows = api\n .rows\nreturn #rows\n',
                            b'local rows = {}\nrows\n .items = require("game")\nreturn #rows.items\n',
+                           # `.` 之後換行、分組括號包住的別名（Codex 4932401028、4932401041）。
+                           b'local rows = {}\nrows.\nitems = require("game")\nreturn #rows.items\n',
+                           b'local rows = {}; local alias = (rows); alias.items = require("game")\nreturn #rows.items\n',
                            # 宣告的 `=` 前換行（Codex 4930909249）。
                            b'local rows\n = require("game")\nreturn #rows\n',
                            # 表格內函式本體的賦值敘述（Codex 4930909275）。

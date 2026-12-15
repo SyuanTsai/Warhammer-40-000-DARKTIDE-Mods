@@ -500,8 +500,9 @@ def dynamic_length_sites(source):
                 peek = skip_newlines(cursor)
                 if peek < len(words) and words[peek] in (".", "["):
                     cursor = peek
-                if words[cursor] == "." and cursor + 1 < len(words) and re.fullmatch(_LUA_NAME, words[cursor + 1]):
-                    cursor, member = cursor + 2, True
+                after_dot = skip_newlines(cursor + 1)  # `.` 與成員名稱之間也可以換行（Codex 4932401028）。
+                if words[cursor] == "." and after_dot < len(words) and re.fullmatch(_LUA_NAME, words[after_dot]):
+                    cursor, member = after_dot + 1, True
                 elif words[cursor] == "[":
                     depth = 0
                     while cursor < len(words):
@@ -562,6 +563,9 @@ def dynamic_length_sites(source):
         `local alias = root.items` 與 root 共用可變的子表，保守地視為同一群組（Codex 4931702537）。
         """
         tokens_in = [words[i] for i in range(first, stop) if words[i] != "\n"]
+        # 分組括號不改變表格身分：`(rows)` 與 `rows` 相同（Codex 4932401041）。
+        while len(tokens_in) >= 2 and tokens_in[0] == "(" and tokens_in[-1] == ")":
+            tokens_in = tokens_in[1:-1]
         if not tokens_in or not re.fullmatch(_LUA_NAME, tokens_in[0]) or tokens_in[0] in _LUA_KEYWORDS:
             return None
         position = 1
