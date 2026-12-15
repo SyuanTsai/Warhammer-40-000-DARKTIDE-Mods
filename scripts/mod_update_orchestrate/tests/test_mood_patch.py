@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.localization_lint.runtime import DEFAULT_MOODS
 from scripts.mod_update_orchestrate.mood_patch import (
     mood_name_entries, reapply_mood_name_patch, write_mood_list_evidence,
 )
@@ -112,3 +113,22 @@ class MoodListEvidenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+VFX_SWAPPER_LOCALIZATION = (Path(__file__).resolve().parents[3] / "Warhammer 40,000 DARKTIDE" / "mods" / "vfx_swapper"
+                            / "scripts" / "mods" / "vfx_swapper" / "vfx_swapper_localization.lua")
+
+
+class MoodListLockTests(unittest.TestCase):
+    # Scenario: 固定的 DEFAULT_MOODS 與 repo 內 VFX Swapper 實際的 mood_names_zh_tw 名稱表。
+    # Purpose: 任一邊新增或移除 mood 都要讓 CI 失敗，並列出兩邊各自多出的鍵（SYP-870）。
+    def test_UnitT870_default_moods_match_vfx_swapper_name_table(self):
+        entries = mood_name_entries(VFX_SWAPPER_LOCALIZATION.read_bytes())
+        self.assertIsNotNone(entries, "VFX Swapper 的 mood_names_zh_tw 名稱表不存在或不是純字面值")
+        listed, named = set(DEFAULT_MOODS), set(entries)
+        self.assertEqual(len(DEFAULT_MOODS), len(listed), "DEFAULT_MOODS 有重複名稱")
+        self.assertTrue(
+            listed == named,
+            f"DEFAULT_MOODS 與 VFX Swapper 名稱表不一致：只在 DEFAULT_MOODS {sorted(listed - named)}；"
+            f"只在名稱表 {sorted(named - listed)}",
+        )
