@@ -395,7 +395,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                 self.assertEqual(dynamic_length_sites(continued), [(3, "rows")])
         # 緊接在區塊關鍵字後的重新賦值也要追蹤（Codex 4930055075）。
         for reassigned in (b'local rows = {}; if true then rows = require("game") end\nreturn #rows\n',
-                           b'local rows = {}\nlocal api\napi, rows = 1, require("game")\nreturn #rows\n'):
+                           b'local rows = {}\nlocal api\napi, rows = 1, require("game")\nreturn #rows\n',
+                           # 可能沒執行的分支不能洗掉污染（Codex 4930226061）。
+                           b'local rows = {}; if true then rows = require("game") else rows = {} end\nreturn #rows\n',
+                           # 別名與成員存取沿用來源繫結（Codex 4930226048）。
+                           b'local api = require("game")\nlocal rows = api.rows\nreturn #rows\n'):
             with self.subTest(source=reassigned):
                 self.assertEqual([name for _, name in dynamic_length_sites(reassigned)], ["rows"])
 

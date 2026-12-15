@@ -362,6 +362,8 @@ _LUA_CLOSERS = frozenset({"end", "until"})
 _LUA_STATEMENT_KEYWORDS = frozenset({"local", "return", "if", "for", "while", "function", "do", "end", "else",
                                      "elseif", "until", "repeat", "break", "goto"})
 _LUA_TAINT_CALLS = frozenset({"io_dofile", "require", "dofile"})
+_LUA_KEYWORDS = frozenset({"and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if",
+                           "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"})
 # 賦值敘述可以直接接在這些 token 之後開始（同一行的區塊關鍵字或前一個呼叫敘述）。
 _LUA_STATEMENT_BOUNDARY = frozenset({";", "\n", "then", "do", "else", "repeat", "end", ")"})
 
@@ -434,6 +436,9 @@ def dynamic_length_sites(source):
                 braces -= 1
             elif braces <= 0 and words[i] in _LUA_TAINT_CALLS:
                 return True
+            elif (braces <= 0 and re.fullmatch(_LUA_NAME, words[i]) and words[i] not in _LUA_KEYWORDS
+                  and (i == 0 or words[i - 1] not in (".", ":")) and resolve(words[i])):
+                return True  # 別名或成員存取：來源繫結已是動態（Codex 4930226048）。
         return False
 
     def initializer_taints(first, stop, count):
@@ -539,13 +544,14 @@ def dynamic_length_sites(source):
               and (targets := assignment_targets(index)) is not None):
             names, equals = targets
             stop = _expression_end(words, equals + 1)
+            # 重新賦值只能把繫結標成動態：可能沒執行的分支不得洗掉污染（Codex 4930226061）。
             for name, dynamic in zip(names, initializer_taints(equals + 1, stop, len(names))):
                 for scope in reversed(scopes):
                     if name in scope:
-                        scope[name] = dynamic
+                        scope[name] = scope[name] or dynamic
                         break
                 else:
-                    assigned_globals[name] = dynamic
+                    assigned_globals[name] = assigned_globals.get(name, False) or dynamic
         index += 1
     return sites
 
