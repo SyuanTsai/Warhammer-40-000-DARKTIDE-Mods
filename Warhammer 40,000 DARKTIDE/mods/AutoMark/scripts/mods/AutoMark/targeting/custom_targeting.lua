@@ -1,71 +1,72 @@
 ---@class AutoMarkMod:DMFMod
-local mod                                  = get_mod("AutoMark")
-local context                              = mod.context
-local mark_context                         = mod.mark_context
-local TAG_NAMES                            = mod.TAG_NAMES
-local mod_settings                         = mod.settings
-local companion_cancel_mark_breed_settings = mod.companion_cancel_mark_breed_settings
-local noospheric_command_breed_settings    = mod.noospheric_command_breed_settings
-local visibility_cache                     = mod.visibility_cache
-local visibility_check_frame               = mod.visibility_check_frame
-local servo_skull_visibility_cache         = mod.servo_skull_visibility_cache
-local servo_skull_visibility_check_frame   = mod.servo_skull_visibility_check_frame
+local mod                                = get_mod("AutoMark")
+local context                            = mod.context
+local mark_context                       = mod.mark_context
+local TAG_NAMES                          = mod.TAG_NAMES
+local mod_settings                       = mod.settings
+local cyber_mastiff_breed_settings       = mod.cyber_mastiff_breed_settings
+local servo_skull_breed_settings         = mod.servo_skull_breed_settings
+local accusing_oratory_breed_settings    = mod.accusing_oratory_breed_settings
+local visibility_cache                   = mod.visibility_cache
+local visibility_check_frame             = mod.visibility_check_frame
+local servo_skull_visibility_cache       = mod.servo_skull_visibility_cache
+local servo_skull_visibility_check_frame = mod.servo_skull_visibility_check_frame
 
 -- Imports
-local Breed                                = require("scripts/utilities/breed")
-local SpecialRulesSettings                 = require("scripts/settings/ability/special_rules_settings")
-local HitZone                              = require("scripts/utilities/attack/hit_zone")
-local Breed_height                         = Breed.height
-local special_rules                        = SpecialRulesSettings.special_rules
+local Breed                              = require("scripts/utilities/breed")
+local SpecialRulesSettings               = require("scripts/settings/ability/special_rules_settings")
+local HitZone                            = require("scripts/utilities/attack/hit_zone")
+local Breed_height                       = Breed.height
+local special_rules                      = SpecialRulesSettings.special_rules
 
 -- Global Cache
-local CLASS                                = CLASS
-local HEALTH_ALIVE                         = HEALTH_ALIVE
-local Managers                             = Managers
-local get_game_object_field                = GameSession.game_object_field
-local Actor_unit                           = Actor.unit
-local Actor_world_bounds                   = Actor.world_bounds
-local Unit_box                             = Unit.box
-local Unit_node                            = Unit.node
-local Unit_world_position                  = Unit.world_position
-local PhysicsWorld_raycast                 = PhysicsWorld.raycast
-local PhysicsWorld_make_raycast            = PhysicsWorld.make_raycast
-local PhysicsWorld_linear_sphere_sweep     = PhysicsWorld.linear_sphere_sweep
-local Raycast_cast                         = Raycast.cast
-local ScriptUnit_extension                 = ScriptUnit.extension
-local math_abs                             = math.abs
-local math_max                             = math.max
-local math_cos                             = math.cos
-local math_rad                             = math.rad
-local Vector3_dot                          = Vector3.dot
-local Vector3_normalize                    = Vector3.normalize
-local Vector3_length                       = Vector3.length
-local Vector3_distance                     = Vector3.distance
-local Vector3_distance_squared             = Vector3.distance_squared
-local Vector3_flat                         = Vector3.flat
-local Matrix4x4_right                      = Matrix4x4.right
-local Matrix4x4_forward                    = Matrix4x4.forward
-local Quaternion_forward                   = Quaternion.forward
-local Quaternion_up                        = Quaternion.up
-local table_clear                          = table.clear
+local CLASS                              = CLASS
+local HEALTH_ALIVE                       = HEALTH_ALIVE
+local Managers                           = Managers
+local get_game_object_field              = GameSession.game_object_field
+local Actor_unit                         = Actor.unit
+local Actor_world_bounds                 = Actor.world_bounds
+local Unit_box                           = Unit.box
+local Unit_node                          = Unit.node
+local Unit_world_position                = Unit.world_position
+local PhysicsWorld_raycast               = PhysicsWorld.raycast
+local PhysicsWorld_make_raycast          = PhysicsWorld.make_raycast
+local PhysicsWorld_linear_sphere_sweep   = PhysicsWorld.linear_sphere_sweep
+local Raycast_cast                       = Raycast.cast
+local ScriptUnit_extension               = ScriptUnit.extension
+local math_abs                           = math.abs
+local math_max                           = math.max
+local math_cos                           = math.cos
+local math_rad                           = math.rad
+local Vector3_dot                        = Vector3.dot
+local Vector3_normalize                  = Vector3.normalize
+local Vector3_length                     = Vector3.length
+local Vector3_distance                   = Vector3.distance
+local Vector3_distance_squared           = Vector3.distance_squared
+local Vector3_flat                       = Vector3.flat
+local Matrix4x4_right                    = Matrix4x4.right
+local Matrix4x4_forward                  = Matrix4x4.forward
+local Quaternion_forward                 = Quaternion.forward
+local Quaternion_up                      = Quaternion.up
+local table_clear                        = table.clear
 
 -- Constants
-local INDEX_POSITION                       = 1
-local INDEX_DISTANCE                       = 2
-local INDEX_NORMAL                         = 3
-local INDEX_ACTOR                          = 4
-local COLLISION_FILTER                     = "filter_player_ping_target_selection"
-local EMPTY_TABLE                          = {}
-local MAX_VISIBILITY_CHECKS_PER_FRAME      = 10
-local VIEW_CHECK_MIN_DISTANCE              = 3
-local VIEW_CHECK_MIN_DOT                   = 0.75
-local AIM_CHECK_FILTER                     = "filter_player_ping_target_validation"
-local AIM_CHECK_MAX_HITS                   = 128
-local AIM_CHECK_MIN_RADIUS                 = 1
-local AIM_CHECK_RADIUS_PER_METER           = 0.052
+local INDEX_POSITION                     = 1
+local INDEX_DISTANCE                     = 2
+local INDEX_NORMAL                       = 3
+local INDEX_ACTOR                        = 4
+local COLLISION_FILTER                   = "filter_player_ping_target_selection"
+local EMPTY_TABLE                        = {}
+local MAX_VISIBILITY_CHECKS_PER_FRAME    = 10
+local VIEW_CHECK_MIN_DISTANCE            = 3
+local VIEW_CHECK_MIN_DOT                 = 0.75
+local AIM_CHECK_FILTER                   = "filter_player_ping_target_validation"
+local AIM_CHECK_MAX_HITS                 = 128
+local AIM_CHECK_MIN_RADIUS               = 1
+local AIM_CHECK_RADIUS_PER_METER         = 0.052
 
 -- Params
-local visibility_raycast_object            = nil
+local visibility_raycast_object          = nil
 
 function mod:init_visibility_raycast_objects()
     local smart_targeting_extension = context.smart_targeting_extension
@@ -97,6 +98,16 @@ function mod:is_dormant_daemonhost(target_unit)
     local unit_data_extension = ScriptUnit_extension(target_unit, "unit_data_system")
     local breed_data = unit_data_extension and unit_data_extension._breed
     if breed_data and breed_data.tags.witch and not is_target_aggroed(target_unit) then
+        return true
+    end
+
+    return false
+end
+
+function mod:is_poxburster(target_unit)
+    local unit_data_extension = ScriptUnit_extension(target_unit, "unit_data_system")
+    local breed_data = unit_data_extension and unit_data_extension._breed
+    if breed_data and breed_data.name == "chaos_poxwalker_bomber" then
         return true
     end
 
@@ -245,7 +256,7 @@ local function is_cyber_mastiff_tag_target_valid(target_tag_ids, target_breed_na
     end
 
     -- check if target is within range limitation
-    local breed_settings = companion_cancel_mark_breed_settings[target_breed_name]
+    local breed_settings = cyber_mastiff_breed_settings[target_breed_name]
     local player_max_distance
     local companion_range_limitation
     if breed_settings and breed_settings.override then
@@ -319,7 +330,7 @@ function mod:has_enough_capacitance(target_unit)
     local unit_data_extension = ScriptUnit_extension(target_unit, "unit_data_system")
     local breed_data = unit_data_extension and unit_data_extension._breed
     local breed_name = breed_data and breed_data.name
-    local breed_settings = noospheric_command_breed_settings[breed_name]
+    local breed_settings = servo_skull_breed_settings[breed_name]
     local player_ability_extension = context.player_ability_extension
     local max_ability_charges = player_ability_extension and player_ability_extension:max_ability_charges("combat_ability")
     local remaining_capacitance = get_remaining_ability_capacitance()
@@ -341,7 +352,7 @@ local function is_servo_skull_tag_target_valid(target_breed_name, target_breed_d
     end
 
     -- check if target is within range limitation
-    local breed_settings = noospheric_command_breed_settings[target_breed_name]
+    local breed_settings = servo_skull_breed_settings[target_breed_name]
     local servo_skull_range_limitation
     if breed_settings and breed_settings.override then
         servo_skull_range_limitation = breed_settings.range_limitation or 0
@@ -367,6 +378,46 @@ local function is_servo_skull_tag_target_valid(target_breed_name, target_breed_d
     return true
 end
 
+local function has_enough_faith(breed_name, breed_data, max_faith, remaining_faith)
+    if not breed_data or not max_faith or not remaining_faith then
+        return false
+    end
+
+    local breed_settings = accusing_oratory_breed_settings[breed_name]
+    local faith_threshold
+    if breed_settings and breed_settings.override then
+        faith_threshold = breed_settings.faith_threshold or 0
+    else
+        faith_threshold = mod_settings.accusing_oratory_mark_faith_threshold
+    end
+
+    if 1 / faith_threshold < 0 then
+        faith_threshold = max_faith + faith_threshold
+    end
+
+    return remaining_faith >= faith_threshold
+end
+
+local function is_accusing_oratory_target_valid(target_breed_name, target_breed_data, target_attacking_unit_id, game_session, max_faith, remaining_faith)
+    if target_breed_name == "chaos_mutator_ritualist" then
+        if not is_ritual_started(target_attacking_unit_id, game_session) then
+            return false
+        end
+    elseif target_breed_name == "cultist_ritualist" then
+        -- do nothing
+    else
+        if mod_settings.accusing_oratory_mark_ignore_unaggroed and target_attacking_unit_id == -1 then
+            return false
+        end
+    end
+
+    if not has_enough_faith(target_breed_name, target_breed_data, max_faith, remaining_faith) then
+        return false
+    end
+
+    return true
+end
+
 local function is_sticky_targeting(tag_name, tag_context, breed_name, breed_data)
     if tag_name == TAG_NAMES.COMPANION_TAG then
         if not mod_settings.companion_mark_sticky_targeting then
@@ -381,7 +432,7 @@ local function is_sticky_targeting(tag_name, tag_context, breed_name, breed_data
             return false
         end
 
-        local breed_settings = companion_cancel_mark_breed_settings[breed_name]
+        local breed_settings = cyber_mastiff_breed_settings[breed_name]
         if breed_settings and breed_settings.override then
             return breed_settings.sticky_targeting
         end
@@ -406,7 +457,7 @@ local function is_sticky_targeting(tag_name, tag_context, breed_name, breed_data
             return false
         end
 
-        local breed_settings = noospheric_command_breed_settings[breed_name]
+        local breed_settings = servo_skull_breed_settings[breed_name]
         if breed_settings and breed_settings.override then
             return breed_settings.sticky_targeting
         end
@@ -580,6 +631,12 @@ local IGNORE_THREAT_PRIORITY_BREED_NAMES = {
     cultist_ritualist = true,
     chaos_mutator_ritualist = true,
 }
+local SISTER_RESCUE_TYPES = {
+    pounced = true,
+    mutant_charged = true,
+    grabbed = true,
+}
+local teammate_disabler_units = setmetatable({}, { __mode = "k" })
 function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_context, class_settings, marked_tag)
     local player = context.player
     local player_unit = player and player.player_unit
@@ -617,7 +674,7 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
     local canceled_units = tag_context and tag_context.canceled_units or EMPTY_TABLE
     local execution_order_units = mark_context.execution_order_units or EMPTY_TABLE
     local breed_priorities = class_settings and class_settings.breed_priorities or EMPTY_TABLE
-    local companion_position, max_ability_charges, remaining_capacitance
+    local companion_position, max_ability_charges, remaining_capacitance, max_faith, remaining_faith
     if tag_name == TAG_NAMES.COMPANION_TAG then
         local companion_spawner_extension = context.companion_spawner_extension
         local companion_units = companion_spawner_extension and companion_spawner_extension:companion_units()
@@ -629,9 +686,34 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
         local servo_skull_los_node = servo_skull_unit and Unit_node(servo_skull_unit, "skull_aim_center")
         companion_position = servo_skull_los_node and Unit_world_position(servo_skull_unit, servo_skull_los_node)
         local player_ability_extension = context.player_ability_extension
-        max_ability_charges = player_ability_extension and player_ability_extension:max_ability_charges("combat_ability")
+        max_ability_charges = player_ability_extension and player_ability_extension:max_ability_charges("combat_ability") or 3
         remaining_capacitance = get_remaining_ability_capacitance()
+    elseif tag_name == TAG_NAMES.SISTER_TAG then
+        local player_ability_extension = context.player_ability_extension
+        max_faith = player_ability_extension and player_ability_extension:max_ability_resource("combat_ability") or 100
+        remaining_faith = player_ability_extension and player_ability_extension:remaining_ability_resource("combat_ability") or 0
+        if mod_settings.accusing_oratory_mark_rescue_only then
+            table_clear(teammate_disabler_units)
+            local disabler_num = 0
+            for _, other_player in pairs(Managers.state.player_unit_spawn:alive_players()) do
+                if other_player ~= player then
+                    local unit_data_extension = ScriptUnit.has_extension(other_player.player_unit, "unit_data_system")
+                    local disabled_character_state_component = unit_data_extension and unit_data_extension:read_component("disabled_character_state")
+                    if disabled_character_state_component and SISTER_RESCUE_TYPES[disabled_character_state_component.disabling_type] then
+                        local disabling_unit = disabled_character_state_component.disabling_unit
+                        if HEALTH_ALIVE[disabling_unit] then
+                            teammate_disabler_units[disabling_unit] = true
+                            disabler_num = disabler_num + 1
+                        end
+                    end
+                end
+            end
+            if disabler_num <= 0 then
+                return
+            end
+        end
     end
+    local rescue_only = tag_name == TAG_NAMES.SISTER_TAG and mod_settings.accusing_oratory_mark_rescue_only
     local threat_priority = tag_name == TAG_NAMES.COMPANION_TAG and mod_settings.companion_mark_threat_priority or tag_name == TAG_NAMES.SERVO_SKULL_TAG and mod_settings.servo_skull_mark_threat_priority
     local execution_order_priority = tag_name == TAG_NAMES.COMPANION_TAG and mod_settings.execution_order_priority and context.has_execution_order
     local execution_order_force_mark = tag_name == TAG_NAMES.COMPANION_TAG and mod_settings.execution_order_force_mark and context.has_execution_order
@@ -656,7 +738,7 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
         best_unit_priority, best_unit_is_dormant_daemonhost = get_breed_priority(best_unit_breed_name, best_unit_breed_data, breed_priorities, best_unit_attacking_unit_id)
         best_unit_marked_by_execution_order = execution_order_units[best_unit]
         best_unit_is_attacking_player = best_unit_attacking_unit_id == player_unit_id
-        best_unit_is_sticky_targeting = is_sticky_targeting(tag_name, tag_context, best_unit_breed_name, best_unit_breed_data) == true
+        best_unit_is_sticky_targeting = not not is_sticky_targeting(tag_name, tag_context, best_unit_breed_name, best_unit_breed_data)
     end
 
     for i = 1, num_hits do
@@ -668,7 +750,7 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
 
         local hit_unit = Actor_unit(hit_actor)
         -- ignore player unit, already marked unit and dead unit
-        if hit_unit == player_unit or hit_unit == marked_unit or canceled_units[hit_unit] or not HEALTH_ALIVE[hit_unit] then
+        if hit_unit == player_unit or hit_unit == marked_unit or canceled_units[hit_unit] or not HEALTH_ALIVE[hit_unit] or rescue_only and not teammate_disabler_units[hit_unit] then
             goto continue
         end
 
@@ -716,6 +798,11 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
             best_unit_score = best_unit_score + (best_unit_is_attacking_player and 100 or 0)
         end
 
+        if rescue_only then
+            hit_unit_score = hit_unit_score + (teammate_disabler_units[hit_unit] and 100 or 0)
+            best_unit_score = best_unit_score + (teammate_disabler_units[best_unit] and 100 or 0)
+        end
+
         if hit_unit_score <= best_unit_score then
             goto continue
         end
@@ -750,6 +837,10 @@ function mod:find_auto_mark_target_unit(min_range, max_range, tag_name, tag_cont
             end
         elseif tag_name == TAG_NAMES.SERVO_SKULL_TAG then
             if not is_servo_skull_tag_target_valid(hit_unit_breed_name, hit_unit_breed_data, hit_unit_attacking_unit_id, game_session, companion_position, hit_unit_center_pos, max_ability_charges, remaining_capacitance) then
+                goto continue
+            end
+        elseif tag_name == TAG_NAMES.SISTER_TAG then
+            if not is_accusing_oratory_target_valid(hit_unit_breed_name, hit_unit_breed_data, hit_unit_attacking_unit_id, game_session, max_faith, remaining_faith) then
                 goto continue
             end
         end

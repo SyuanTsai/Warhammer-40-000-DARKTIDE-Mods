@@ -375,3 +375,7 @@ mod:hook_safe(CLASS.EventManager, "trigger", function(self, event_name)
         init_game_settings()
     end
 end)
+
+mod:hook_safe("PingReporter", "_take_measure", function(self, dt)
+    context.latest_ping = (self._measures[#self._measures] or 0) / 1000
+end)

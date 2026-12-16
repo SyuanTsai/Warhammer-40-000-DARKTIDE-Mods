@@ -166,6 +166,11 @@ local widgets = {
                 default_value = true,
             },
             {
+                setting_id    = "disable_double_tag",
+                type          = "checkbox",
+                default_value = false,
+            },
+            {
                 setting_id    = "debug_mode",
                 type          = "checkbox",
                 default_value = false
@@ -180,7 +185,7 @@ local widgets = {
                 setting_id    = "focus_target_ignore_unaggroed",
                 type          = "checkbox",
                 title         = "ignore_unaggroed",
-                default_value = false,
+                default_value = true,
             },
             {
                 setting_id    = "focus_target_overwrite",
@@ -235,9 +240,9 @@ local widgets = {
             },
             {
                 setting_id    = "companion_mark_ignore_unaggroed",
-                title         = "ignore_unaggroed",
                 type          = "checkbox",
-                default_value = false,
+                title         = "ignore_unaggroed",
+                default_value = true,
             },
             {
                 setting_id      = "companion_range_limitation",
@@ -266,9 +271,9 @@ local widgets = {
             },
             {
                 setting_id    = "companion_mark_threat_priority",
+                type          = "checkbox",
                 title         = "threat_priority",
                 tooltip       = "threat_priority_tooltip",
-                type          = "checkbox",
                 default_value = false,
             },
             {
@@ -463,7 +468,7 @@ local widgets = {
                 setting_id    = "servo_skull_mark_ignore_unaggroed",
                 type          = "checkbox",
                 title         = "ignore_unaggroed",
-                default_value = false,
+                default_value = true,
             },
             {
                 setting_id      = "servo_skull_range_limitation",
@@ -531,6 +536,8 @@ local widgets = {
             {
                 setting_id    = "capacitance_retention",
                 type          = "checkbox",
+                title         = "capacitance_retention",
+                tooltip       = "capacitance_retention_tooltip",
                 default_value = false,
                 sub_widgets   = {
                     {
@@ -662,6 +669,8 @@ local widgets = {
                             {
                                 setting_id      = "capacitance_retention_breed_threshold",
                                 type            = "numeric",
+                                title           = "capacitance_retention",
+                                tooltip         = "capacitance_retention_tooltip",
                                 default_value   = 0,
                                 range           = { -1000, 1000 },
                                 unit_text       = "percent",
@@ -693,6 +702,79 @@ local widgets = {
                                 range           = { 0, 100 },
                                 unit_text       = "percent",
                                 decimals_number = 0
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    },
+    {
+        setting_id = "dauntless_settings",
+        type = "group",
+        sub_widgets = {
+            {
+                setting_id      = "accusing_oratory_mark_keybind",
+                type            = "keybind",
+                default_value   = {},
+                keybind_global  = false,
+                keybind_trigger = "pressed",
+                keybind_type    = "function_call",
+                function_name   = "accusing_oratory_mark",
+            },
+            {
+                setting_id    = "accusing_oratory_mark_ignore_unaggroed",
+                type          = "checkbox",
+                title         = "ignore_unaggroed",
+                default_value = true,
+            },
+            {
+                setting_id    = "accusing_oratory_mark_rescue_only",
+                type          = "checkbox",
+                default_value = true,
+            },
+            {
+                setting_id      = "accusing_oratory_mark_faith_threshold",
+                type            = "numeric",
+                title           = "accusing_oratory_mark_faith_threshold",
+                tooltip         = "accusing_oratory_mark_faith_threshold_tooltip",
+                default_value   = 0,
+                range           = { -300, 300 },
+                decimals_number = 0,
+            },
+            {
+                setting_id    = "accusing_oratory_breed_name",
+                type          = "dropdown",
+                title         = "enemy_settings",
+                tooltip       = "enemy_settings_tooltip",
+                default_value = breed_name_options[1].value,
+                options       = table.clone(breed_name_options),
+                sub_widgets   = {
+                    {
+                        setting_id           = "reset_all_accusing_oratory_breed_settings",
+                        type                 = "button",
+                        title                = "enemy_settings_reset",
+                        tooltip              = "enemy_settings_reset_tooltip",
+                        button_text          = "hold_to_reset",
+                        button_trigger       = "held",
+                        button_hold_duration = 1.5,
+                        function_name        = "reset_all_accusing_oratory_breed_settings",
+                    },
+                    {
+                        setting_id    = "accusing_oratory_breed_override",
+                        type          = "checkbox",
+                        title         = "enemy_settings_override",
+                        tooltip       = "enemy_settings_override_tooltip",
+                        default_value = false,
+                        sub_widgets   = {
+                            {
+                                setting_id      = "accusing_oratory_mark_faith_threshold_breed",
+                                type            = "numeric",
+                                title           = "accusing_oratory_mark_faith_threshold",
+                                tooltip         = "accusing_oratory_mark_faith_threshold_tooltip",
+                                default_value   = 0,
+                                range           = { -300, 300 },
+                                decimals_number = 0,
                             },
                         }
                     },
@@ -746,8 +828,8 @@ local widgets = {
             {
                 setting_id      = "cooldown",
                 type            = "numeric",
-                default_value   = 25,
-                range           = { 10, 50 },
+                default_value   = 10,
+                range           = { 5, 50 },
                 unit_text       = "second",
                 decimals_number = 1
             },
