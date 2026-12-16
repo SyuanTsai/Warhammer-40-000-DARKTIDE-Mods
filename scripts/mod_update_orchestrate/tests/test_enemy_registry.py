@@ -28,6 +28,7 @@ from scripts.mod_update_orchestrate import private_fix as private_fix_module
 from scripts.mod_update_orchestrate.private_fix import check_mod, compare_archive, translate_private
 from scripts.mod_update_orchestrate.process import NeedsHuman, candidate, process
 from scripts.mod_update_orchestrate.tree import MODS
+from scripts.mod_update_orchestrate.zh_tw_backfill import BACKFILL_NOTE, backfill_private_line
 from scripts.mod_update_watch.handoff import Received, build_received_marker
 from scripts.mod_update_watch.registry import _read_hash
 
@@ -63,7 +64,22 @@ REG_OURS = (
 REG_UPSTREAM = REG_NEW = REG_OURS.replace(POX_ZH_TW, b"")
 # Apply restores the OLD zh-tw line and adds the newly translated one.
 REG_APPLIED = REG_OURS.replace(b'en = "Flamers",\n', b'en = "Flamers",\n' + FLAMER_ZH_TW)
-LOC_BYTES = b"return {}\n"
+# SYP-942: main's localization loop carries the private zh-tw line; upstream NEW lacks it.
+LOOP_PRIVATE = b'\t\t["zh-tw"] = enemy.name["zh-tw"],\n'
+LOC_BYTES = (
+    b'local enemies = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_enemies")\n'
+    b'local localization = {}\n'
+    b'for _, enemy in ipairs(enemies.specials) do\n'
+    b'\tlocalization[enemy.label] = {\n'
+    b'\t\ten = enemy.name.en,\n' + LOOP_PRIVATE +
+    b'\t}\n'
+    b'end\n'
+    b'return localization\n'
+)
+LOC_UPSTREAM = LOC_BYTES.replace(LOOP_PRIVATE, b"")
+MAIN_BLOB = "f" * 40
+BACKFILL = backfill_private_line(LOC_UPSTREAM, LOC_BYTES, MAIN_BLOB, LOC,
+                                 b"AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_enemies")[1]
 
 
 def sha256(data):
@@ -122,6 +138,7 @@ class RegistryLocalizationTests(unittest.TestCase):
                            "base", source_id, self.root / "cache")
         skill = FakeSkill(loc, **fake)
         self.enterContext(patch.object(loc, "powershell", side_effect=skill))
+        self.enterContext(patch.object(loc, "_main_blob", return_value=(MAIN_BLOB, LOC_BYTES)))
         return loc, skill
 
     def receipt_args(self, skill):
@@ -140,7 +157,7 @@ class RegistryLocalizationTests(unittest.TestCase):
     # Purpose: Receipt re-proves the frozen NEW/merged registry pair and the verified bytes are returned.
     def test_registry_is_staged_applied_and_bound_to_receipt(self):
         loc, skill = self.localization()
-        loc.generate({LOC: LOC_BYTES, REG: REG_NEW, "AnotherScoreboard.mod": b"return {}\n"})
+        loc.generate({LOC: LOC_UPSTREAM, REG: REG_NEW, "AnotherScoreboard.mod": b"return {}\n"})
         self.assertEqual((loc.stage / REG).read_bytes(), REG_NEW)
         self.assertEqual((loc.artifacts / ENEMY_REGISTRY_NEW).read_bytes(), REG_NEW)
         self.assertFalse((loc.stage / "AnotherScoreboard.mod").exists())
@@ -156,7 +173,7 @@ class RegistryLocalizationTests(unittest.TestCase):
     # Purpose: The Receipt is rejected and no registry bytes are released for publication.
     def test_legacy_registry_receipt_publishes_no_registry(self):
         loc, skill = self.localization(receipt_assurance="legacy-no-document-proof")
-        loc.generate({LOC: LOC_BYTES, REG: REG_NEW})
+        loc.generate({LOC: LOC_UPSTREAM, REG: REG_NEW})
         with self.assertRaisesRegex(LocalizationError, "coverage_assurance_not_v2: .*regenerate the workset"):
             loc.apply(READY, {})
         self.assertIn("-EnemyRegistryNewPath", self.receipt_args(skill))
@@ -170,7 +187,7 @@ class RegistryLocalizationTests(unittest.TestCase):
                 self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
                 (self.root / "run").mkdir()
                 loc, skill = self.localization(**fake)
-                loc.generate({LOC: LOC_BYTES, REG: REG_NEW})
+                loc.generate({LOC: LOC_UPSTREAM, REG: REG_NEW})
                 with self.assertRaisesRegex(LocalizationError, "no enemy registry output"):
                     loc.apply(READY, {})
                 self.assertIsNone(loc.enemy_registry_output)
@@ -184,7 +201,7 @@ class RegistryLocalizationTests(unittest.TestCase):
                 self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
                 (self.root / "run").mkdir()
                 loc, skill = self.localization(recorded_output=recorded)
-                loc.generate({LOC: LOC_BYTES, REG: REG_NEW})
+                loc.generate({LOC: LOC_UPSTREAM, REG: REG_NEW})
                 with self.assertRaisesRegex(LocalizationError, "outputSha256"):
                     loc.apply(READY, {})
                 self.assertIsNone(loc.enemy_registry_output)
@@ -192,7 +209,7 @@ class RegistryLocalizationTests(unittest.TestCase):
 
     def test_registry_size_must_match_apply_output_size(self):
         loc, skill = self.localization()
-        loc.generate({LOC: LOC_BYTES, REG: REG_NEW})
+        loc.generate({LOC: LOC_UPSTREAM, REG: REG_NEW})
         apply = skill.__call__
 
         def wrong_size(script, *args):
@@ -239,7 +256,7 @@ class RegistryLocalizationTests(unittest.TestCase):
 
     def test_terminology_correction_refuses_staged_registry(self):
         loc, skill = self.localization()
-        loc.generate({LOC: LOC_BYTES, REG: REG_NEW})
+        loc.generate({LOC: LOC_UPSTREAM, REG: REG_NEW})
         with self.assertRaisesRegex(LocalizationError, "terminology"):
             loc.apply(READY, {}, terminology=(Mock(), 1203, 1, LOC_BYTES))
         self.assertEqual([script for script, _ in skill.calls], ["New-LocalizationWorkset"])
@@ -322,6 +339,7 @@ class RegistryCandidateTests(unittest.TestCase):
         self.loc.translate.return_value = (0, {}, READY)
         self.loc.apply.return_value = (LOC_BYTES, [])
         self.loc.enemy_registry_output = REG_APPLIED
+        self.loc.zh_tw_backfill = BACKFILL
         self.loc.localized_source_lint_keys = frozenset()
         self.git = Mock(side_effect=lambda command, *args, raw=False: (
             b"" if command == "cat-file" else "" if command == "status" else "a" * 40))
@@ -352,7 +370,7 @@ class RegistryCandidateTests(unittest.TestCase):
     def run_candidate(self, new_tree=None):
         mod = SimpleNamespace(nexus_id=1203, directory="AnotherScoreboard", name="Another Scoreboard",
                               baseline_version="2.7.1", hash_file=None)
-        new_tree = {"AnotherScoreboard.mod": b"return {}\n", LOC: LOC_BYTES, REG: REG_NEW} if new_tree is None else new_tree
+        new_tree = {"AnotherScoreboard.mod": b"return {}\n", LOC: LOC_UPSTREAM, REG: REG_NEW} if new_tree is None else new_tree
         return candidate(self.root, self.git, self.github, Mock(), "processed", ISSUE, 7, RECEIPT, mod, PATHS,
                          self.scratch / "new-archive", new_tree, self.scratch, self.scratch / "cache",
                          self.scratch / "skill", "a" * 40, max_items=None, dry_run=False, emit=Mock())
@@ -437,6 +455,42 @@ class RegistryCandidateTests(unittest.TestCase):
                     self.run_candidate()
                 self.assertEqual(self.installed, [])
                 self.assertEqual((self.root / MOD / REG).read_bytes(), REG_OURS)
+                self.github.write_pr.assert_not_called()
+
+    # Scenario: SYP-942: a ready 1203 candidate whose localization keeps the backfilled line.
+    # Purpose: The PR evidence names the backfill with both the upstream and the backfilled digests.
+    def test_backfilled_line_is_marked_in_pr_evidence(self):
+        self.run_candidate()
+        changes = self.pr_body.call_args.args[5]
+        (note,) = [delta for path, delta in changes if BACKFILL_NOTE in delta]
+        self.assertIn(BACKFILL.upstream_sha256, note)
+        self.assertIn(BACKFILL.backfilled_sha256, note)
+        self.assertIn(MAIN_BLOB, note)
+        self.assertEqual((self.root / MOD / LOC).read_bytes(), LOC_BYTES)
+
+    # Scenario: SYP-942: after insertion the line is dropped, duplicated or edited, or the evidence is missing.
+    # Purpose: The candidate stops before anything is written, so nothing is committed or pushed.
+    def test_tampered_backfill_is_never_published(self):
+        cases = {"dropped": (LOC_UPSTREAM, BACKFILL),
+                 "duplicated": (LOC_BYTES.replace(LOOP_PRIVATE, LOOP_PRIVATE * 2), BACKFILL),
+                 "edited": (LOC_BYTES.replace(LOOP_PRIVATE, LOOP_PRIVATE.replace(b"name", b"nome")), BACKFILL),
+                 "no evidence": (LOC_BYTES, None), "mock evidence": (LOC_BYTES, Mock())}
+        # Leave the localization file out of the registered private paths so only the backfill guard can stop it.
+        hash_text = f"nexus_id=1203\nprivate_fix=true\nprivate_fix_commit={'c' * 40}\nprivate_fix_paths={REG}\n"
+        self.hash_file.write_text(hash_text, encoding="utf-8")
+        for name, (applied, evidence) in cases.items():
+            with self.subTest(name):
+                self.loc.apply.return_value = (applied, [])
+                self.loc.zh_tw_backfill = evidence
+                readme = (self.root / "README.md").read_bytes() if (self.root / "README.md").exists() else None
+                with (patch("scripts.mod_update_orchestrate.process.preserve_layout",
+                            side_effect=lambda before, output: (output, "")),
+                      self.assertRaisesRegex(LocalizationError, "zh-tw backfill")):
+                    self.run_candidate()
+                self.assertEqual(self.installed, [])
+                self.assertEqual((self.root / MOD / LOC).read_bytes(), LOC_BYTES)
+                self.assertEqual(self.hash_file.read_text(encoding="utf-8"), hash_text)
+                self.assertEqual((self.root / "README.md").read_bytes() if readme is not None else None, readme)
                 self.github.write_pr.assert_not_called()
 
     def test_registry_absent_from_upstream_uses_ordinary_paths(self):
@@ -633,7 +687,10 @@ class AnotherScoreboardSkillReplayTests(unittest.TestCase):
         self.c2_reg = fixture("c2_enemies.lua.gz")
         c2_loc = fixture("c2_localization.lua.gz")
         self.assertEqual(c2_loc.count(LOOP_ZH_CN), 1)
-        self.new_loc = c2_loc.replace(LOOP_ZH_CN, LOOP_ZH_CN + LOOP_ZH_TW)
+        # SYP-942: NEW is the raw C2 upstream; the orchestrator backfills main's private loop line.
+        self.assertNotIn(LOOP_ZH_TW, c2_loc)
+        self.assertEqual(self.main_loc.count(LOOP_ZH_TW), 1)
+        self.new_loc = c2_loc
         # Background check: C2 and main registries differ only by pure zh-tw lines.
         self.assertNotEqual(self.c2_reg, self.main_reg)
         self.assertEqual(mask_zh_tw_lines(self.c2_reg), mask_zh_tw_lines(self.main_reg))
@@ -752,9 +809,13 @@ class AnotherScoreboardSkillReplayTests(unittest.TestCase):
         published_lines = {line.strip() for line in published.splitlines()}
         self.assertTrue(all(line in published_lines for line in old_zh_tw))
         self.assertIn(LOOP_ZH_TW, self.git("show", f"{final}:{MOD}/{LOC}", raw=True))
+        published_loc = self.git("show", f"{final}:{MOD}/{LOC}", raw=True)
+        self.assertEqual(published_loc.count(LOOP_ZH_TW), 1)
         body = github.write_pr.call_args.args[3]
         # Neither a code change nor a private change: the registry is translation output only.
         self.assertNotIn("AnotherScoreboard_enemies.lua", body)
+        self.assertIn(BACKFILL_NOTE, body)
+        self.assertIn(hashlib.sha256(self.new_loc).hexdigest(), body)
         github.needs_human.assert_not_called()
         github.merge_pr.assert_not_called()
         saved = self.git("show", f"{final}:{PATHS[2]}")
