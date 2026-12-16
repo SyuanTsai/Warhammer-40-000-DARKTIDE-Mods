@@ -1,0 +1,14 @@
+nexus_id=953
+nexus_url=https://www.nexusmods.com/warhammer40kdarktide/mods/953
+nexus_page_version=1.4
+nexus_last_updated=2026-12-12T09:27:06.0000000+00:00
+main_file_id=10694
+version=1.4
+main_file_uploaded_at_utc=2026-12-12T09:27:06.0000000+00:00
+filename=controlled_chaos.zip 953 1.4 2026-12-12T09-27Z FQPKZQv6e.zip
+size_bytes=18882
+sha256=33dcf2a2201fe45a56dfb72ab4cfc6164327aa2f0bee5114690b39db343e3d84
+acquisition_method=manual-queue
+repo_directory=controlled_chaos
+maintenance_date=2026-12-17
+algorithm=SHA-256
