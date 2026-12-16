@@ -103,11 +103,7 @@ local function check_call(name, value)
 end
 local modeled_members = {}
 local proxy_mt = {
-    __index = function(t, key)
-        local origin = proxy_sources[t]
-        local members = modeled_members[origin]
-        return (members and members[key]) or proxy(origin .. '.' .. describe(key))
-    end,
+    __index = function(t, key) return proxy(proxy_sources[t] .. '.' .. describe(key)) end,
     __call = function(t, ...)
         local name = proxy_sources[t]
         local args = {}
@@ -134,10 +130,14 @@ local proxy_mt = {
 for _, op in ipairs({'__add', '__sub', '__mul', '__div', '__mod', '__pow', '__unm'}) do
     proxy_mt[op] = function(a, b) return proxy(describe(a) .. ' ' .. op .. ' ' .. describe(b)) end
 end
+local modeled_proxy_mt = copy(proxy_mt)
+modeled_proxy_mt.__index = function(t, key)
+    return modeled_members[proxy_sources[t]][key] or proxy_mt.__index(t, key)
+end
 proxy = function(origin)
     assert(#origin <= 1000000, 'proxy source exceeds limit')
     if not proxy_cache[origin] then
-        local value = setmetatable({}, proxy_mt)
+        local value = setmetatable({}, modeled_members[origin] and modeled_proxy_mt or proxy_mt)
         proxy_sources[value], proxy_cache[origin] = origin, value
     end
     return proxy_cache[origin]
