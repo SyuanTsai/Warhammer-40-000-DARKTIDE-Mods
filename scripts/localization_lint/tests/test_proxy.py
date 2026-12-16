@@ -86,6 +86,26 @@ return {unknown_color={en=input.apply_color_to_input_text("Label", Color.blue(25
                 self.assertEqual(kind, "proxy")
                 self.assertIn(dependency, origin)
 
+    # Scenario: A MOD selects named game colors through a localization helper.
+    # Purpose: Verify colored labels and keep unsupported palette entries unverified.
+    def test_InterT13_game_palette_formats_localization_labels(self):
+        source = b'''local function colored(name, text)
+    local color = Color[name](255, true)
+    return string.format("{#color(%d,%d,%d)}%s{#reset()}", color[2], color[3], color[4], text)
+end
+return {salmon={en=colored("light_salmon", "Buff")},
+        red={en=colored("ui_red_light", "Buff")},
+        green={en=colored("citadel_nurgling_green", "Buff")},
+        unknown={en=colored("not_a_game_color", "Buff")}}'''
+        entries = load_localization(source)
+        for key, rgb in (("salmon", "255,160,122"), ("red", "255,54,36"), ("green", "132,156,99")):
+            with self.subTest(color=key):
+                self.assertEqual(entries[f'return["{key}"]']['["en"]'],
+                                 ("string", f"{{#color({rgb})}}Buff{{#reset()}}"))
+        kind, provenance = entries['return["unknown"]']['["en"]']
+        self.assertEqual(kind, "proxy")
+        self.assertIn("Color.not_a_game_color", provenance)
+
     # Scenario: Proxy strings pass through table.concat, and API calls create keys.
     # Purpose: Concatenation preserves provenance and distinct call inputs keep keys distinct.
     def test_InterT15_table_concat_and_call_arguments_preserve_sources(self):
