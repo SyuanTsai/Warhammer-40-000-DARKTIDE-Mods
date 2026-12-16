@@ -48,6 +48,7 @@ from .reviewed import (
 )
 from .section import DEFAULT_SECTION, choose_section, describe
 from .tree import MODS, TreeError, is_localization, locate_mod, read_repo_tree, read_tree
+from .zh_tw_backfill import verify_backfilled
 from . import rename
 
 
@@ -469,6 +470,15 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
         raise NeedsHuman("private-fix", "更新候選變更已登記的私人修正檔，請確認修正仍有效。\n\n"
                          + "\n".join(f"- {cell(path)}" for path in changed_private_paths))
 
+    backfill = None
+    if registry is not None:
+        # SYP-942: before anything is written, the candidate must still carry main's backfilled line once.
+        backfill = loc.zh_tw_backfill
+        try:
+            verify_backfilled(backfill, merged.get(loc.relative), f"{loc.relative} candidate")
+        except ValueError as error:
+            raise LocalizationError(str(error)) from None
+
     if removed_route:
         protect_removed_old(ours, merged)
 
@@ -553,6 +563,8 @@ def candidate(root, git, github, drive, processed, issue, number, receipt, mod, 
                     if path != registry and (not is_localization(path) or delta == FORMAT_ONLY or MIXED_EOL in delta)]
     if layout_note:
         code_changes.append((loc.relative, layout_note))
+    if backfill is not None:
+        code_changes.append((loc.relative, backfill.note()))
     if unquoted_keys:
         code_changes.append((loc.relative, unquoted_note(unquoted_keys)))
     if skipped_paths:

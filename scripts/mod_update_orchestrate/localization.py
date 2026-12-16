@@ -10,6 +10,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -26,6 +27,7 @@ from .reviewed import (
     TERMINOLOGY_CORRECTION, TerminologyEvidence, canonical_json, verify_resume, verify_terminology_proof,
 )
 from .tree import MODS, is_localization
+from .zh_tw_backfill import BACKFILL_BLOCK_CODE, BackfillBlocked, backfill_private_line, verify_backfilled
 
 # SYP-868: the only enemy registry the orchestrator stages beside a localization
 # file, keyed by (MOD repository path, Skill source id). Adding an entry needs
@@ -36,6 +38,9 @@ ENEMY_REGISTRIES = {
 }
 ENEMY_REGISTRY_NEW = "new-enemy-registry.lua"
 ENEMY_REGISTRY_MERGED = "merged-enemy-registry.lua"
+# SYP-942: raw upstream localization and the evidence of the backfilled private line.
+ZH_TW_BACKFILL_UPSTREAM = "upstream-new.lua"
+ZH_TW_BACKFILL_EVIDENCE = "zh-tw-backfill.json"
 
 
 def enemy_registry_path(mod_path, source_id):
@@ -238,6 +243,7 @@ class Localization:
         self.enemy_registry = enemy_registry_path(mod_path, source_id)
         self.enemy_registry_staged = False
         self.enemy_registry_output = None
+        self.zh_tw_backfill = None
 
     def powershell(self, script, *args):
         luajit, receipt = test_env.resolve_luajit_with_receipt()
@@ -315,6 +321,45 @@ class Localization:
             return None
         return result.stdout if result.returncode == 0 else None
 
+    def _main_blob(self, relative):
+        """The localization blob id and bytes at the base (main) commit, or (None, None)."""
+        spec = f"{self.base_oid}:{Path(self.mod_path).as_posix()}/{Path(relative).as_posix()}"
+        try:
+            found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", spec], cwd=self.root, capture_output=True)
+            oid = found.stdout.decode("ascii").strip() if found.returncode == 0 else ""
+            if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", oid):
+                return None, None
+            kind = subprocess.run(["git", "cat-file", "-t", oid], cwd=self.root, capture_output=True)
+            if kind.returncode != 0 or kind.stdout.strip() != b"blob":
+                return None, None
+            blob = subprocess.run(["git", "cat-file", "blob", oid], cwd=self.root, capture_output=True)
+        except (OSError, UnicodeDecodeError):
+            return None, None
+        return (oid, blob.stdout) if blob.returncode == 0 else (None, None)
+
+    def _backfill_zh_tw(self, upstream, content):
+        """SYP-942: copy main's private enemy-loop zh-tw line into the staged NEW, or block."""
+        oid, main = self._main_blob(self.relative)
+        module = f"{Path(self.mod_path).name}/{Path(self.enemy_registry).with_suffix('').as_posix()}"
+        try:
+            backfilled, backfill = backfill_private_line(content, main, oid, self.relative, module.encode("utf-8"))
+        except BackfillBlocked as error:
+            raise LocalizationBlocked(classify_workset_result({
+                "blockingContract": "localization-blockers-v1", "outcome": "needs-human-decision",
+                "reason": str(error),
+                "blockers": [{"code": BACKFILL_BLOCK_CODE, "detailCode": error.detail, "stage": "staging",
+                              "key": self.relative, "missingEvidence": str(error),
+                              "humanDecision": {"required": True, "decision":
+                                                "確認上游敵人迴圈後，人工處理 main 的私人 zh-tw 行"}}],
+            })) from None
+        # Evidence names the raw upstream archive bytes, before any staging patch.
+        backfill = replace(backfill, upstream_sha256=hashlib.sha256(upstream).hexdigest())
+        (self.artifacts / ZH_TW_BACKFILL_UPSTREAM).write_bytes(upstream)
+        (self.artifacts / ZH_TW_BACKFILL_EVIDENCE).write_text(
+            json.dumps(backfill.record(), ensure_ascii=True, indent=2) + "\n", encoding="utf-8")
+        self.zh_tw_backfill = backfill
+        return backfilled
+
     def generate(self, new_files):
         locations = [path for path in new_files if is_localization(path)]
         if len(locations) != 1:
@@ -323,15 +368,19 @@ class Localization:
         staged = self.stage / self.relative
         staged.parent.mkdir(parents=True)
         self.artifacts.mkdir()
+        upstream = new_files[self.relative]
         # SYP-832 R5: reapply the private mood-name zh-TW patch before the Skill proves NEW.
-        content = reapply_mood_name_patch(self._base_bytes(self.relative), new_files[self.relative])
+        content = reapply_mood_name_patch(self._base_bytes(self.relative), upstream)
+        registry = self.enemy_registry
+        stage_registry = registry is not None and registry != self.relative and registry in new_files
+        if stage_registry:
+            content = self._backfill_zh_tw(upstream, content)
         new_files[self.relative] = content
         staged.write_bytes(content)
         (self.artifacts / "new.lua").write_bytes(content)
         # SYP-868: only the allow-listed registry is staged, at its own relative path.
         # When NEW lacks it the Skill still blocks with enemy_registry_source_unavailable.
-        registry = self.enemy_registry
-        if registry is not None and registry != self.relative and registry in new_files:
+        if stage_registry:
             staged_registry = self.stage / registry
             staged_registry.parent.mkdir(parents=True, exist_ok=True)
             staged_registry.write_bytes(new_files[registry])
@@ -422,6 +471,8 @@ class Localization:
         if result.get("result") != "passed":
             raise LocalizationError("Apply 未通過")
         require_coverage_v2(result, "Apply")
+        if self.zh_tw_backfill is not None:
+            self._verify_zh_tw_backfill()
         merged = self.artifacts / "merged.lua"
         shutil.copyfile(self.stage / self.relative, merged)
         workset_snapshot, workset_sha256, workset_path = self._snapshot_workset_for_receipt()
@@ -445,6 +496,22 @@ class Localization:
         self.localized_source_lint_keys = localized_source_lint_keys
         self.enemy_registry_output = registry_bytes
         return merged_bytes, unquoted_keys
+
+    def _verify_zh_tw_backfill(self):
+        """SYP-942: NEW evidence is still the backfilled bytes and Apply kept the line exactly once."""
+        backfill = self.zh_tw_backfill
+        try:
+            new = (self.artifacts / "new.lua").read_bytes()
+            applied = (self.stage / self.relative).read_bytes()
+        except OSError:
+            raise LocalizationError("zh-tw backfill: unable to read the staged localization") from None
+        if hashlib.sha256(new).hexdigest() != backfill.backfilled_sha256:
+            raise LocalizationError("zh-tw backfill: NEW evidence differs from the backfilled bytes")
+        try:
+            verify_backfilled(backfill, new, "NEW evidence")
+            verify_backfilled(backfill, applied, "Apply output")
+        except ValueError as error:
+            raise LocalizationError(str(error)) from None
 
     def _enemy_registry_evidence(self, workset_snapshot):
         """Bind the staged registry to Apply's receipt and freeze it as Receipt evidence.
