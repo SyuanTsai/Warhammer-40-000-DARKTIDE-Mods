@@ -101,6 +101,7 @@ local function check_call(name, value)
         record_site(unverified_calls, name, line)
     end
 end
+local modeled_members = {}
 local proxy_mt = {
     __index = function(t, key) return proxy(proxy_sources[t] .. '.' .. describe(key)) end,
     __call = function(t, ...)
@@ -129,14 +130,44 @@ local proxy_mt = {
 for _, op in ipairs({'__add', '__sub', '__mul', '__div', '__mod', '__pow', '__unm'}) do
     proxy_mt[op] = function(a, b) return proxy(describe(a) .. ' ' .. op .. ' ' .. describe(b)) end
 end
+local modeled_proxy_mt = copy(proxy_mt)
+modeled_proxy_mt.__index = function(t, key)
+    return modeled_members[proxy_sources[t]][key] or proxy_mt.__index(t, key)
+end
 proxy = function(origin)
     assert(#origin <= 1000000, 'proxy source exceeds limit')
     if not proxy_cache[origin] then
-        local value = setmetatable({}, proxy_mt)
+        local value = setmetatable({}, modeled_members[origin] and modeled_proxy_mt or proxy_mt)
         proxy_sources[value], proxy_cache[origin] = origin, value
     end
     return proxy_cache[origin]
 end
+local function is_color_byte(value)
+    return type(value) == 'number' and value >= 0 and value <= 255 and value % 1 == 0
+end
+
+-- Model the game warning color and its pure text formatter inside the sandbox.
+-- Other color functions, input APIs and unresolved arguments retain their provenance.
+modeled_members['global.Color'] = {
+    terminal_text_warning_light = function(alpha, as_array)
+        if as_array == true and (alpha == nil or is_color_byte(alpha)) then
+            return {alpha or 255, 255, 170, 30}
+        end
+        return proxy('global.Color.terminal_text_warning_light')(alpha, as_array)
+    end,
+}
+local input_utils_origin = 'require(scripts/managers/input/input_utils)'
+modeled_members[input_utils_origin] = {
+    apply_color_to_input_text = function(text, color)
+        if type(text) == 'string' and not provenance(text) and type(color) == 'table' and not provenance(color) then
+            local r, g, b = rawget(color, 2), rawget(color, 3), rawget(color, 4)
+            if is_color_byte(r) and is_color_byte(g) and is_color_byte(b) then
+                return string.format('{#color(%d,%d,%d)}%s{#reset()}', r, g, b, text)
+            end
+        end
+        return proxy(input_utils_origin .. '.apply_color_to_input_text')(text, color)
+    end,
+}
 local function fallback(t, name)
     return setmetatable(t, {__index = function(_, key) return proxy(name .. '.' .. describe(key)) end})
 end

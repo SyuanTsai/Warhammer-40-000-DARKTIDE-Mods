@@ -49,6 +49,43 @@ formatted={en=string.format("%d", Color.red()[2])}}''')
             self.assertEqual(kind, "proxy")
             self.assertIn(origin, value)
 
+    # Scenario: A localization helper highlights translated text with the game warning color.
+    # Purpose: Keep the three locales and their formatting tokens statically verifiable.
+    def test_InterT11_input_color_formats_known_localization(self):
+        source = '''local input = require("scripts/managers/input/input_utils")
+local function highlight(text)
+    return input.apply_color_to_input_text(text, Color["terminal_text_warning_light"](255, true))
+end
+return {tooltip={en=highlight("Press Once") .. " %s",
+                 ["zh-cn"]=highlight("按一次") .. " %s",
+                 ["zh-tw"]=highlight("按一次") .. " %s"}}'''
+        key = 'return["tooltip"]'
+        loaded = load_localization(source.encode("utf-8"))
+        for locale, text in (("en", "Press Once"), ("zh-cn", "按一次"), ("zh-tw", "按一次")):
+            with self.subTest(locale=locale):
+                self.assertEqual(loaded[key][f'["{locale}"]'],
+                                 ("string", "{#color(255,170,30)}" + text + "{#reset()} %s"))
+        with self.assertRaisesRegex(LocalizationValidationError, "tooltip"):
+            validate_survival(source.encode("utf-8"), source.replace(
+                '["zh-tw"]=highlight("按一次") .. " %s"', '').encode("utf-8"))
+
+    # Scenario: The formatter receives an unresolved color or an unresolved text value.
+    # Purpose: Preserve the unverified result and its source for inputs outside the concrete model.
+    def test_InterT12_input_color_preserves_unverified_inputs(self):
+        source = b'''local input = require("scripts/managers/input/input_utils")
+return {unknown_color={en=input.apply_color_to_input_text("Label", Color.blue(255, true))},
+        unknown_text={en=input.apply_color_to_input_text(Unknown.text,
+                        Color.terminal_text_warning_light(255, true))},
+        unsupported_color_form={en=input.apply_color_to_input_text("Label",
+                               Color.terminal_text_warning_light(255, false))}}'''
+        loaded = load_localization(source)
+        for key, dependency in (("unknown_color", "Color.blue"), ("unknown_text", "Unknown.text"),
+                                ("unsupported_color_form", "terminal_text_warning_light")):
+            with self.subTest(key=key):
+                kind, origin = loaded[f'return["{key}"]']['["en"]']
+                self.assertEqual(kind, "proxy")
+                self.assertIn(dependency, origin)
+
     # Scenario: Proxy strings pass through table.concat, and API calls create keys.
     # Purpose: Concatenation preserves provenance and distinct call inputs keep keys distinct.
     def test_InterT15_table_concat_and_call_arguments_preserve_sources(self):
