@@ -347,42 +347,56 @@ class PinnedSkillCoverageTests(unittest.TestCase):
     # and reports legacy-no-document-proof at New, Apply or Receipt.
     # Purpose: The orchestrator rejects each of those results and the repository's OLD zh-TW is untouched.
     def test_InterT738_stripped_rehashed_workset_is_rejected_by_the_pinned_skill(self):
+        # New still reports legacy-no-document-proof for an existing pre-coverage workset, so the
+        # orchestrator's own coverage_assurance_not_v2 check stops it. From Skill 6914497 (SYP-738)
+        # Apply and Receipt refuse a stripped workset themselves, before reporting any result, so the
+        # refusal is the Skill's own regenerate message in that script's run log.
         old = self.file.read_bytes()
         real = Localization.powershell
         expected = {"New": [NEW_SCRIPT, APPLY_SCRIPT, NEW_SCRIPT], "Apply": [NEW_SCRIPT, APPLY_SCRIPT],
                     "Receipt": [NEW_SCRIPT, APPLY_SCRIPT, RECEIPT_SCRIPT]}
+        skill_refusal = "Legacy localization coverage: regenerate the workset for document proof v2."
         for stage, scripts in expected.items():
             with self.subTest(stage=stage):
                 loc = self.localization(f"run-{stage}")
                 calls = []
+                logged = []
 
                 def skill(script, *args):
                     if script == APPLY_SCRIPT and stage == "Apply":
                         self.strip_coverage(loc)
+                    calls.append(script)
                     result = real(loc, script, *args)
-                    calls.append((script, result.get("coverageAssurance")))
                     if script == NEW_SCRIPT and stage == "New":
                         # A resumed workset: already applied, then stripped and rehashed. The pinned Skill
                         # re-validates it on a repeated New and reports legacy-no-document-proof.
                         self.assertEqual(result["coverageAssurance"], COVERAGE_ASSURANCE_V2)
+                        calls.append(APPLY_SCRIPT)
                         applied = real(loc, APPLY_SCRIPT, "-WorksetPath", loc.workset)
-                        calls.append((APPLY_SCRIPT, applied.get("coverageAssurance")))
+                        self.assertEqual(applied["coverageAssurance"], COVERAGE_ASSURANCE_V2)
                         self.strip_coverage(loc)
+                        calls.append(script)
                         result = real(loc, script, *args)
-                        calls.append((script, result.get("coverageAssurance")))
+                        self.assertEqual(result["coverageAssurance"], LEGACY)
                     if script == APPLY_SCRIPT and stage == "Receipt":
                         self.strip_coverage(loc)
                     return result
 
-                with patch.object(loc, "powershell", side_effect=skill):
-                    with self.assertRaisesRegex(
-                            LocalizationError, f"coverage_assurance_not_v2: Skill {stage} reported "
-                                               f"coverageAssurance='{LEGACY}'.*regenerate the workset"):
+                if stage == "New":
+                    pattern = (f"coverage_assurance_not_v2: Skill New reported "
+                               f"coverageAssurance='{LEGACY}'.*regenerate the workset")
+                else:
+                    pattern = f"Skill {scripts[-1]} 執行或驗證失敗"
+                with patch.object(loc, "powershell", side_effect=skill), \
+                        patch("scripts.mod_update_orchestrate.localization._log", side_effect=logged.append):
+                    with self.assertRaisesRegex(LocalizationError, pattern):
                         # A resumed legacy retry needs Apply to leave raw NEW intact (no archived raw NEW).
                         raw = old if stage == "New" else b'return { stable = { en = "Stable" } }\n'
                         loc.apply(loc.generate({LOC: raw}), {})
-                self.assertEqual([script for script, _ in calls], scripts)
-                self.assertEqual(calls[-1][1], LEGACY)
+                self.assertEqual(calls, scripts)
+                if stage != "New":
+                    self.assertTrue(any(line.startswith(f"Skill {scripts[-1]} [stderr]") and skill_refusal in line
+                                        for line in logged), logged[-5:])
                 self.assertEqual(self.file.read_bytes(), old)
                 self.assertEqual(loc.localized_source_lint_keys, frozenset())
 
