@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import functools
 import re
 import subprocess
 import unicodedata
@@ -807,9 +808,17 @@ def dynamic_length_sites(source):
                 braces_in -= 1
             elif (braces_in > 0 and re.fullmatch(_LUA_NAME, word) and word not in _LUA_KEYWORDS
                   and not is_member_name(i)
-                  and not is_field_key(i, stop)):
+                  and not is_field_key(i, stop)
+                  and not is_length_operand(i, first)):
                 names.append(word)
         return names
+
+    def is_length_operand(i, first):
+        """名稱是 `#` 的運算元（可隔著左括號與換行）：存入的是數字，不是表格參照（Codex 4938892485）。"""
+        j = i - 1
+        while j >= first and words[j] in ("(", "\n"):
+            j -= 1
+        return j >= first and words[j] == "#"
 
     def initializer_links(first, stop):
         """初始式指向的既有繫結：單一名稱或成員路徑的根，以及建構式內以值引用的表格
@@ -856,6 +865,32 @@ def dynamic_length_sites(source):
             cursor += 1
         return cursor
 
+    def assign_targets(targets, links, taints, target_bindings, scopes):
+        """一般賦值的目標更新；scopes 是賦值敘述開始時的作用域鏈。"""
+        for (name, member), sources, dynamic, binding in zip(targets, links, taints, target_bindings):
+            if member:
+                # 成員目標存入表格參照時，所屬表格與被存入的表格同群組；動態值讓所屬表格成員含動態。
+                for source in sources:
+                    link_alias(binding, source)
+                if dynamic != _STATIC:
+                    mark_holds_dynamic(binding)
+                continue
+            unconditional = binding[0] == (id(scopes[-1]) if binding[0] != "global" or len(scopes) > 1 else "global")
+            if unconditional:
+                # 同一區塊內無條件改指向新的值：新身分、新等級（Codex 4934333677、4934773079）。
+                binding = rebind(binding)
+            for source in sources:
+                link_alias(binding, source)
+            # 可能沒執行的巢狀區塊內重新賦值只能把繫結標得更動態（Codex 4930226061）。
+            for scope in reversed(scopes):
+                if name in scope:
+                    scope[name] = dynamic if unconditional else max(scope[name], dynamic)
+                    break
+            else:
+                # 條件路徑上的第一次賦值可能沒執行，未賦值的全域仍是沙盒 proxy（Codex 4932863177）。
+                prior = assigned_globals.get(name, _STATIC if len(scopes) == 1 else resolve(name))
+                assigned_globals[name] = dynamic if unconditional else max(prior, dynamic)
+
     # 函式本體內的敘述不屬於外層表格建構式：進入函式時保存並歸零大括號深度（Codex 4930909275）。
     function_braces = {}
     index, repeat_ends, braces, installs = 0, [], 0, []
@@ -864,8 +899,12 @@ def dynamic_length_sites(source):
             # 依初始式結束位置生效；巢狀函式內的宣告可能比外層宣告先結束（Codex 4930585114）。
             ready = sorted((entry for entry in installs if entry[0] <= index), key=lambda entry: entry[0])
             installs = [entry for entry in installs if entry[0] > index]
-            for _, scope, names, taints in ready:
-                scope.update(zip(names, taints))
+            for entry in ready:
+                if len(entry) == 2:
+                    entry[1]()
+                else:
+                    _, scope, names, taints = entry
+                    scope.update(zip(names, taints))
         # repeat 區塊的 local 在 until 條件內仍可見，條件掃完才關閉作用域。
         while repeat_ends and index >= repeat_ends[-1]:
             repeat_ends.pop()
@@ -980,29 +1019,9 @@ def dynamic_length_sites(source):
             taints = initializer_taints(equals + 1, stop, len(targets))
             # 左側目標也先取得身分：成員目標寫進的是更新前的表格（Codex 4934969773）。
             target_bindings = [binding_of(name) for name, _ in targets]
-            for (name, member), sources, dynamic, binding in zip(targets, links, taints, target_bindings):
-                if member:
-                    # 成員目標存入表格參照時，所屬表格與被存入的表格同群組；動態值讓所屬表格成員含動態。
-                    for source in sources:
-                        link_alias(binding, source)
-                    if dynamic != _STATIC:
-                        mark_holds_dynamic(binding)
-                    continue
-                unconditional = binding[0] == (id(scopes[-1]) if binding[0] != "global" or len(scopes) > 1 else "global")
-                if unconditional:
-                    # 同一區塊內無條件改指向新的值：新身分、新等級（Codex 4934333677、4934773079）。
-                    binding = rebind(binding)
-                for source in sources:
-                    link_alias(binding, source)
-                # 可能沒執行的巢狀區塊內重新賦值只能把繫結標得更動態（Codex 4930226061）。
-                for scope in reversed(scopes):
-                    if name in scope:
-                        scope[name] = dynamic if unconditional else max(scope[name], dynamic)
-                        break
-                else:
-                    # 條件路徑上的第一次賦值可能沒執行，未賦值的全域仍是沙盒 proxy（Codex 4932863177）。
-                    prior = assigned_globals.get(name, _STATIC if len(scopes) == 1 else resolve(name))
-                    assigned_globals[name] = dynamic if unconditional else max(prior, dynamic)
+            # 右側掃完才更新目標：右側的長度運算仍看到賦值前的繫結（Codex 4938892496）。
+            installs.append((stop, functools.partial(assign_targets, targets, links, taints, target_bindings,
+                                                     list(scopes))))
         index += 1
     return sites
 

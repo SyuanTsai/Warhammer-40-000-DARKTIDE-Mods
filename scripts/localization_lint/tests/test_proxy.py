@@ -449,6 +449,11 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                       b'local rows = (Unknown) and ({"a"})\nreturn #rows\n',
                       # 長度運算元多包一層括號時也遞迴拆開（Codex 4938759782）。
                       b'return {key = {en = tostring(#((Unknown and {"a"} or {"b"})))}}\n',
+                      # 建構式內只取長度的名稱存入數字，不是表格參照（Codex 4938892485）。
+                      b'local rows = {items={"a"}}; local box = {count=#rows}; box.other=Unknown\n'
+                      b'return {key={en=tostring(#rows.items)}}\n',
+                      # 右側的長度運算看賦值前的繫結（Codex 4938892496）。
+                      b'local rows = {items={"a"}}; rows = {n=#rows.items, extra=Unknown}; return {key={en="static"}}\n',
                       # runtime.lua 的 Localize 回傳一般字串（Codex 4938112560）。
                       b'local text = Localize("some_key"); return {key = {en = tostring(#text)}}\n'):
             with self.subTest(source=quiet):
@@ -471,6 +476,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                         b'local rows = {"a"}\nreturn #({} or require("game"))\n'):
             with self.subTest(source=grouped):
                 self.assertTrue(dynamic_length_sites(grouped))
+        # 右側的長度運算看賦值前的繫結：舊值動態時，換成靜態值之前的 #rows 仍要報出（Codex 4938892496）。
+        self.assertEqual(dynamic_length_sites(b'local rows = require("game")\nrows = {n = #rows}\nreturn #rows\n'),
+                         [(2, "rows")])
         for loader in (b'local require = {"a"}; local rows = require("game")\nreturn #rows\n',
                        # 多回傳值仍沿用最後一個初始式的來源（Codex 4935607121）。
                        b'local rows = {}; local a; a, rows = require("game")\nreturn #rows\n',
@@ -484,6 +492,9 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                        b'local rows = {"a"} and {"b"} or require("game")\nreturn #rows\n',
                        b'local a, rows = {}, (f or g)(1)\nreturn #rows\n',
                        b'local rows = ({"a"} and (Unknown or {"b"}))\nreturn #rows\n',
+                       # 建構式內以值存入的表格仍是別名；賦值完成後才換成新的繫結。
+                       b'local rows = {}; local box = {list=rows}; box.list.items = Unknown\nreturn #rows.items\n',
+                       b'local rows = {}; rows = require("game"); local n = 0\nreturn #rows\n',
                        b'local a, rows = Unknown [==[x]==]\nreturn #rows\n',
                        b'local a, rows = Unknown["f"]("x")\nreturn #rows\n',
                        b'local rows = require\nreturn #rows\n'):
