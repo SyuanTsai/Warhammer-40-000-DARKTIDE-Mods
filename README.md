@@ -756,7 +756,8 @@
 - Acquisition method: manual-queue
 
 ### [Chest Preview](https://www.nexusmods.com/warhammer40kdarktide/mods/1736)
-    （待補）
+    寶箱預覽。在未開啟的寶箱上方顯示可能取得的物品圖示，並標示預測的可信程度。
+- 原作者：aftensleuken
 - MOD 網站最後更新日期：Last updated 12 December 2026, 11:32PM
 - MOD 版本：1.0.2
 - MOD 檔案名稱：ChestPreview 1736 1.0.2 2026-12-12T15-32Z AVBg7VzqY
