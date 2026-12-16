@@ -146,16 +146,34 @@ local function is_color_byte(value)
     return type(value) == 'number' and value >= 0 and value <= 255 and value % 1 == 0
 end
 
--- Model the game warning color and its pure text formatter inside the sandbox.
--- Other color functions, input APIs and unresolved arguments retain their provenance.
-modeled_members['global.Color'] = {
-    terminal_text_warning_light = function(alpha, as_array)
-        if as_array == true and (alpha == nil or is_color_byte(alpha)) then
-            return {alpha or 255, 255, 170, 30}
-        end
-        return proxy('global.Color.terminal_text_warning_light')(alpha, as_array)
-    end,
+-- Game RGB values from scripts/foundation/utilities/color.lua (Darktide 1.14.1).
+-- Model only the array form of these colors. Unsupported calls remain proxies.
+local game_palette = {
+    blue_violet = {138, 43, 226},
+    citadel_dorn_yellow = {255, 242, 0},
+    citadel_nurgling_green = {132, 156, 99},
+    citadel_ogryn_camo = {157, 169, 75},
+    dodger_blue = {30, 144, 255},
+    item_rarity_5 = {208, 136, 48},
+    light_salmon = {255, 160, 122},
+    lime = {0, 255, 0},
+    olive = {128, 128, 0},
+    terminal_text_warning_light = {255, 170, 30},
+    ui_red_light = {255, 54, 36},
+    yellow_green = {154, 205, 50},
 }
+local color_members = {}
+for name, rgb in pairs(game_palette) do
+    local origin = 'global.Color.' .. name
+    color_members[name] = function(alpha, as_array)
+        if as_array == true and (alpha == nil or is_color_byte(alpha)) then
+            return {alpha or 255, rgb[1], rgb[2], rgb[3]}
+        end
+        return proxy(origin)(alpha, as_array)
+    end
+end
+modeled_members['global.Color'] = color_members
+
 local input_utils_origin = 'require(scripts/managers/input/input_utils)'
 modeled_members[input_utils_origin] = {
     apply_color_to_input_text = function(text, color)
