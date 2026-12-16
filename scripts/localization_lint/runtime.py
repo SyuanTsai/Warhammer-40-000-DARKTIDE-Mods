@@ -848,19 +848,8 @@ def dynamic_length_sites(source):
             close += 1
         if close >= len(words) or single_name(opening, close + 1) is not None:
             return None
-        parts, depth, last_and = [], 0, opening + 1
-        for i in range(opening + 1, close + 1):
-            word = words[i]
-            if word in ("(", "[", "{"):
-                depth += 1
-            elif word in (")", "]", "}") and i < close:
-                depth -= 1
-            elif depth == 0 and word == "and":
-                last_and = i + 1
-            elif depth == 0 and (word == "or" or i == close):
-                parts.append((last_and, i))
-                last_and = i + 1
-        return parts, skip_newlines(close + 1)
+        # 與初始式相同的結果判定，多層分組括號也遞迴拆開（Codex 4938759782）。
+        return result_operands(opening + 1, close), skip_newlines(close + 1)
 
     def skip_newlines(cursor):
         while cursor < len(words) and words[cursor] == "\n":
