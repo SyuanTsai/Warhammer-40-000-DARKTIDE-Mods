@@ -101,8 +101,13 @@ local function check_call(name, value)
         record_site(unverified_calls, name, line)
     end
 end
+local modeled_members = {}
 local proxy_mt = {
-    __index = function(t, key) return proxy(proxy_sources[t] .. '.' .. describe(key)) end,
+    __index = function(t, key)
+        local origin = proxy_sources[t]
+        local members = modeled_members[origin]
+        return (members and members[key]) or proxy(origin .. '.' .. describe(key))
+    end,
     __call = function(t, ...)
         local name = proxy_sources[t]
         local args = {}
@@ -137,6 +142,32 @@ proxy = function(origin)
     end
     return proxy_cache[origin]
 end
+local function is_color_byte(value)
+    return type(value) == 'number' and value >= 0 and value <= 255 and value % 1 == 0
+end
+
+-- Model the game warning color and its pure text formatter inside the sandbox.
+-- Other color functions, input APIs and unresolved arguments retain their provenance.
+modeled_members['global.Color'] = {
+    terminal_text_warning_light = function(alpha, as_array)
+        if as_array == true and (alpha == nil or is_color_byte(alpha)) then
+            return {alpha or 255, 255, 170, 30}
+        end
+        return proxy('global.Color.terminal_text_warning_light')(alpha, as_array)
+    end,
+}
+local input_utils_origin = 'require(scripts/managers/input/input_utils)'
+modeled_members[input_utils_origin] = {
+    apply_color_to_input_text = function(text, color)
+        if type(text) == 'string' and not provenance(text) and type(color) == 'table' and not provenance(color) then
+            local r, g, b = rawget(color, 2), rawget(color, 3), rawget(color, 4)
+            if is_color_byte(r) and is_color_byte(g) and is_color_byte(b) then
+                return string.format('{#color(%d,%d,%d)}%s{#reset()}', r, g, b, text)
+            end
+        end
+        return proxy(input_utils_origin .. '.apply_color_to_input_text')(text, color)
+    end,
+}
 local function fallback(t, name)
     return setmetatable(t, {__index = function(_, key) return proxy(name .. '.' .. describe(key)) end})
 end
