@@ -488,6 +488,7 @@
 - GitHub :
 - Source=>  https://github.com/Backup158/DarktideOvenproofScoreboardPluginPatch
 - Fork  =>  https://github.com/SyuanTsai/Darktide-Mods-OvenproofScoreboardPluginPatch
+- 私人修正（非官方）：修正 `hooks/offense_and_damage.lua` 的統計。電擊傷害改為先於近戰與遠程分類判定，不再被算進其他類別；爆炸是否影響遠程命中率的設定改為從 MOD 設定讀取。這不是遊戲官方或 MOD 原作者發布的更新。此檔案以相對 MOD 根目錄的路徑登記在 `.hash/ovenproof_scoreboard_plugin.hash` 的 `private_fix_paths`。
 
 ### [Scoreboard Explosive](https://www.nexusmods.com/warhammer40kdarktide/mods/113)
     爆桶爆炸
