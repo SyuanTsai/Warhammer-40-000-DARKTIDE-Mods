@@ -15,6 +15,7 @@ local ScriptUnit         = ScriptUnit
 
 local Breed = mod:original_require("scripts/utilities/breed")
 local EnemyCatalog = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_enemies")
+local engine_text = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_engine_text")
 
 -- The Grudge Marks a boss can carry (game 1.14): { buff_name, loc_string, ... } per mark.
 local GrudgeMarksTemplates = {}
@@ -166,6 +167,15 @@ local OTHER_DETAIL_STATS = {
     other_companion_damage = true,
     other_electrocution_damage = true,
     other_misc_damage = true,
+}
+
+-- The melee and ranged rows under Weakspot hits and Critical hits (shown with the damage
+-- details): their parent row and the hit count their rate is taken of.
+local HIT_DETAIL_STATS = {
+    headshots_melee = { parent = "headshots", denominator = "melee_hits" },
+    headshots_ranged = { parent = "headshots", denominator = "ranged_hits" },
+    critical_hits_melee = { parent = "critical_hits", denominator = "melee_hits" },
+    critical_hits_ranged = { parent = "critical_hits", denominator = "ranged_hits" },
 }
 
 local COMPANION_DAMAGE_PROFILES = {
@@ -405,13 +415,7 @@ function Stats.finalize_boss_encounter(boss_unit)
     local breed_name = breed and breed.name or "unknown"
     local identity = _boss_identities[boss_unit]
     local localization_key = identity and identity.localization_key or breed and breed.display_name
-    local display_name = breed_name
-    if localization_key then
-        local ok, localized = pcall(Localize, localization_key)
-        if ok and localized and localized ~= "" then
-            display_name = localized
-        end
-    end
+    local display_name = engine_text(localization_key) or breed_name
 
     _boss_damage[boss_unit] = nil
     _boss_max_health[boss_unit] = nil
@@ -470,9 +474,15 @@ local STAT_DEFS = {
 
     { id = "combat_utility",       label = "row_utility",              cat = "combat",       dir = "asc",  accum = "set", style = "main", no_values = true },
     { id = "headshots",            label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", style = "sub" },
+    { id = "headshots_melee",      label = "row_hits_melee",           cat = "combat",       dir = "asc",  accum = "add", parent = "headshots", style = "sub" },
+    { id = "headshots_ranged",     label = "row_hits_ranged",          cat = "combat",       dir = "asc",  accum = "add", parent = "headshots", style = "sub" },
     { id = "weakspot_ratio_hits",  label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub" },
     { id = "melee_ranged_hits",    label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub" },
     { id = "critical_hits",        label = "row_critical_hits",        cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", style = "sub" },
+    { id = "critical_hits_melee",  label = "row_hits_melee",           cat = "combat",       dir = "asc",  accum = "add", parent = "critical_hits", style = "sub" },
+    { id = "critical_hits_ranged", label = "row_hits_ranged",          cat = "combat",       dir = "asc",  accum = "add", parent = "critical_hits", style = "sub" },
+    { id = "melee_hits",           label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub" },
+    { id = "ranged_hits",          label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub" },
     { id = "critical_ratio_hits",  label = "row_critical_hits",        cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub" },
     { id = "enemies_staggered",    label = "row_enemies_staggered",    cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", style = "sub" },
     { id = "debuffs_applied",      label = "row_debuffs_applied",      cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", style = "sub" },
@@ -1086,7 +1096,8 @@ function Stats.kill_damage_values(stat_id)
 end
 
 function Stats.hit_percentage_values(stat_id)
-    local numerator_id = stat_id == "headshots" and "weakspot_ratio_hits"
+    local detail = HIT_DETAIL_STATS[stat_id]
+    local numerator_id = detail and stat_id or stat_id == "headshots" and "weakspot_ratio_hits"
         or stat_id == "critical_hits" and "critical_ratio_hits"
     if not numerator_id then
         return nil
@@ -1094,7 +1105,7 @@ function Stats.hit_percentage_values(stat_id)
 
     local values = {}
     local numerator = _data[numerator_id]
-    local denominator = _data.melee_ranged_hits
+    local denominator = _data[detail and detail.denominator or "melee_ranged_hits"]
 
     for aid, denominator_entry in pairs(denominator) do
         local hits = denominator_entry.score or 0
@@ -1198,6 +1209,12 @@ function Stats.is_enemy_detail(stat_id)
     return ENEMY_DETAIL_STATS[stat_id] == true
 end
 
+-- The parent row's id for a melee or ranged hit row, else nil.
+function Stats.hit_detail_parent(stat_id)
+    local detail = HIT_DETAIL_STATS[stat_id]
+    return detail and detail.parent or nil
+end
+
 function Stats.is_dot_detail(stat_id)
     return DOT_DETAIL_STATS[stat_id] == true
 end
@@ -1213,12 +1230,7 @@ function Stats.boss_marks_names(marks)
     for key in string.gmatch(marks, "[^" .. BOSS_MARKS_SEPARATOR .. "]+") do
         local name = key
         if string.sub(key, 1, 4) == "loc_" then
-            local ok, localized = pcall(Localize, key)
-            if ok and type(localized) == "string" and localized ~= "" and string.sub(localized, 1, 1) ~= "<" then
-                name = localized
-            else
-                name = string.gsub(string.gsub(key, "^loc_grudge_marks_", ""), "_", " ")
-            end
+            name = engine_text(key) or string.gsub(string.gsub(key, "^loc_grudge_marks_", ""), "_", " ")
         end
         names[#names + 1] = name
     end
@@ -1383,12 +1395,16 @@ function Stats.handle_attack(aid, damage_profile, attacked_unit, hit_weakspot, d
         Stats.record("highest_hit", aid, damage)
     end
     if melee_or_ranged and not NON_HIT_ATTACK_RESULTS[attack_result] then
+        local melee = attack_type == "melee"
         Stats.record("melee_ranged_hits", aid, 1)
+        Stats.record(melee and "melee_hits" or "ranged_hits", aid, 1)
         if hit_weakspot then
             Stats.record("weakspot_ratio_hits", aid, 1)
+            Stats.record(melee and "headshots_melee" or "headshots_ranged", aid, 1)
         end
         if is_critical_strike and (damage or 0) > 0 then
             Stats.record("critical_ratio_hits", aid, 1)
+            Stats.record(melee and "critical_hits_melee" or "critical_hits_ranged", aid, 1)
         end
     end
 

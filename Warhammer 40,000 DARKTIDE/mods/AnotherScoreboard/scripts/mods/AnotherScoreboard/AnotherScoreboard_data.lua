@@ -3,6 +3,7 @@ local live_stats = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboa
 local archetypes = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_archetypes")
 local scoreboard_stats = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_scoreboard_stats")
 local themes = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_themes")
+local engine_text = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_engine_text")
 
 -- Widgets titled by their setting id, with the tooltip <setting id>_tooltip unless one is given.
 local function widget(setting_id, widget_type, default_value, tooltip)
@@ -60,9 +61,8 @@ local function archetype_options()
 
     for i = 1, #archetypes do
         local archetype = archetypes[i]
-        local ok, display_name = pcall(Localize, archetype.localization_key)
         options[i] = {
-            text = ok and type(display_name) == "string" and display_name ~= "" and display_name or archetype.fallback_name,
+            text = engine_text(archetype.localization_key) or archetype.fallback_name,
             value = archetype.id,
         }
     end

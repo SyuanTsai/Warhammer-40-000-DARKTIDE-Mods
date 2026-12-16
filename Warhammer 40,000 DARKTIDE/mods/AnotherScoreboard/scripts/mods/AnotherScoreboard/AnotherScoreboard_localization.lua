@@ -753,6 +753,61 @@ local localization = {
 	    ["zh-cn"] = "生命值损失",
 	    ["zh-tw"] = "損失生命值",
 	},
+	live_stat_lesser_kills = {
+	    en = "Lesser enemies killed",
+	    ["zh-cn"] = "普通敌人击杀",
+	    ["zh-tw"] = "擊殺雜兵數",
+	},
+	live_stat_critical_hits_melee = {
+	    en = "Critical hits (melee)",
+	    ["zh-cn"] = "暴击命中（近战）",
+	    ["zh-tw"] = "暴擊命中（近戰）",
+	},
+	live_stat_critical_hits_ranged = {
+	    en = "Critical hits (ranged)",
+	    ["zh-cn"] = "暴击命中（远程）",
+	    ["zh-tw"] = "暴擊命中（遠程）",
+	},
+	live_stat_critical_ratio_melee = {
+	    en = "Critical hit ratio (melee)",
+	    ["zh-cn"] = "暴击命中率（近战）",
+	    ["zh-tw"] = "暴擊命中比例（近戰）",
+	},
+	live_stat_critical_ratio_ranged = {
+	    en = "Critical hit ratio (ranged)",
+	    ["zh-cn"] = "暴击命中率（远程）",
+	    ["zh-tw"] = "暴擊命中比例（遠程）",
+	},
+	live_stat_weakspots_melee = {
+	    en = "Weakspots (melee)",
+	    ["zh-cn"] = "弱点命中（近战）",
+	    ["zh-tw"] = "弱點命中（近戰）",
+	},
+	live_stat_weakspots_ranged = {
+	    en = "Weakspots (ranged)",
+	    ["zh-cn"] = "弱点命中（远程）",
+	    ["zh-tw"] = "弱點命中（遠程）",
+	},
+	live_stat_weakspot_ratio_melee = {
+	    en = "Weakspot hit ratio (melee)",
+	    ["zh-cn"] = "弱点命中率（近战）",
+	    ["zh-tw"] = "弱點命中比例（近戰）",
+	},
+	live_stat_weakspot_ratio_ranged = {
+	    en = "Weakspot hit ratio (ranged)",
+	    ["zh-cn"] = "弱点命中率（远程）",
+	    ["zh-tw"] = "弱點命中比例（遠程）",
+	},
+	live_stat_unclassified_damage = {
+	    en = "Unclassified damage",
+	    ["zh-cn"] = "未分类伤害",
+	    ["zh-tw"] = "未分類傷害",
+	},
+	live_stat_ability_uses_per_minute = {
+	    en = "Ability uses per minute",
+	    ["zh-cn"] = "每分钟能力使用",
+	    ["zh-tw"] = "每分鐘戰鬥技能使用次數",
+	},
 	live_stat_specials = {
 	    en = "Specials killed",
 	    ["zh-cn"] = "特殊敌人击杀",
@@ -1019,6 +1074,61 @@ local localization = {
 	    en = "HP Lost",
 	    ["zh-cn"] = "生命损失",
 	    ["zh-tw"] = "損失生命值",
+	},
+	live_header_lesser_kills = {
+	    en = "Lesser",
+	    ["zh-cn"] = "普通",
+	    ["zh-tw"] = "雜兵",
+	},
+	live_header_critical_hits_melee = {
+	    en = "Melee Crit",
+	    ["zh-cn"] = "近战暴击",
+	    ["zh-tw"] = "近戰暴擊",
+	},
+	live_header_critical_hits_ranged = {
+	    en = "Ranged Crit",
+	    ["zh-cn"] = "远程暴击",
+	    ["zh-tw"] = "遠程暴擊",
+	},
+	live_header_critical_ratio_melee = {
+	    en = "Melee Crit %%",
+	    ["zh-cn"] = "近战暴击 %%",
+	    ["zh-tw"] = "近戰暴擊 %%",
+	},
+	live_header_critical_ratio_ranged = {
+	    en = "Ranged Crit %%",
+	    ["zh-cn"] = "远程暴击 %%",
+	    ["zh-tw"] = "遠程暴擊 %%",
+	},
+	live_header_weakspots_melee = {
+	    en = "Melee WS",
+	    ["zh-cn"] = "近战弱点",
+	    ["zh-tw"] = "近戰弱點",
+	},
+	live_header_weakspots_ranged = {
+	    en = "Ranged WS",
+	    ["zh-cn"] = "远程弱点",
+	    ["zh-tw"] = "遠程弱點",
+	},
+	live_header_weakspot_ratio_melee = {
+	    en = "Melee WS %%",
+	    ["zh-cn"] = "近战弱点 %%",
+	    ["zh-tw"] = "近戰弱點 %%",
+	},
+	live_header_weakspot_ratio_ranged = {
+	    en = "Ranged WS %%",
+	    ["zh-cn"] = "远程弱点 %%",
+	    ["zh-tw"] = "遠程弱點 %%",
+	},
+	live_header_unclassified_damage = {
+	    en = "Unclass.",
+	    ["zh-cn"] = "未分类",
+	    ["zh-tw"] = "未分類",
+	},
+	live_header_ability_uses_per_minute = {
+	    en = "Ability/min",
+	    ["zh-cn"] = "能力/分钟",
+	    ["zh-tw"] = "技能／分",
 	},
 	live_header_specials = {
 	    en = "Specials",
@@ -1620,6 +1730,16 @@ local localization = {
 	    en = "Weakspot hits",
 	    ["zh-cn"] = "弱点命中",
 	    ["zh-tw"] = "弱點命中",
+	},
+	row_hits_melee = {
+	    en = "Melee",
+	    ["zh-cn"] = "近战",
+	    ["zh-tw"] = "近戰",
+	},
+	row_hits_ranged = {
+	    en = "Ranged",
+	    ["zh-cn"] = "远程",
+	    ["zh-tw"] = "遠程",
 	},
 	row_critical_hits = {
 	    en = "Critical hits",
