@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import time
 import unittest
 from unittest.mock import patch
 
@@ -9,7 +10,8 @@ from scripts.test_env import resolve_luajit
 
 from scripts.localization_lint.__main__ import main
 from scripts.localization_lint.runtime import (
-    LocalizationValidationError, compare_localizations, load_localization, validate_survival,
+    LocalizationValidationError, compare_localizations, dynamic_diagnostics, dynamic_length_sites, load_localization,
+    validate_survival,
 )
 
 
@@ -340,6 +342,263 @@ return {label={en="A", ["zh-tw"]="譯文"}}'''.encode()
                 with self.subTest(newline=newline, escape=escape), \
                         self.assertRaisesRegex(LocalizationValidationError, "(?s)動態 key 清單改變.*x_a"):
                     validate_survival(source(["a", "b"]), source(["b", "c"]))
+
+    # Scenario: A loop is driven by the length of an io_dofile result or of an undeclared global.
+    # Purpose: LuaJIT ignores __len on tables, so the sandbox sees 0 rows; the site must be NOT VERIFIED
+    # (a strict failure), never silently zero (SYP-737 lint-proxy-length-and-io-dofile-generators).
+    def test_InterT66_length_of_dynamic_source_is_not_verified(self):
+        sources = {
+            "#src": b'local mod = get_mod("P")\nlocal src = mod:io_dofile("P/data")\nlocal t = {}\n'
+                    b'for i = 1, #src do t["row_" .. i] = {en = "Row"} end\nreturn t\n',
+            "#Unknown": b'local t = {}\nif #Unknown.rows == 0 then t.empty = {en = "Empty"} end\nreturn t\n',
+        }
+        for subject, source in sources.items():
+            with self.subTest(subject=subject):
+                items = [item for item in dynamic_diagnostics(load_localization(source))
+                         if "取長度" in item.reason]
+                self.assertEqual(len(items), 1, items)
+                self.assertIn(subject, items[0].subject)
+                self.assertTrue(items[0].strict_failure)
+
+    # Scenario: `#` on a local table literal, a function parameter, inside a string, or in a comment.
+    # Purpose: Only possibly-dynamic sources are reported; ordinary code and {#color} markup stay quiet.
+    def test_InterT67_length_of_static_values_is_not_reported(self):
+        source = (b'local rows = {"a", "b"}\nlocal function count(list) return #list end\n'
+                  b'-- #Commented\nlocal t = {}\nfor i = 1, #rows do t["r" .. i] = {en = "{#color(1,2,3)}R{#reset()}"} end\n'
+                  b't.n = {en = tostring(count(rows))}\nreturn t\n')
+        self.assertEqual([item for item in dynamic_diagnostics(load_localization(source))
+                          if "取長度" in item.reason], [])
+        # 同一行的 require 不污染前一個敘述；其他作用域的同名 require 繫結不污染這裡。
+        for quiet in (b'local rows = {"a", "b"}; local api = require("game")\nlocal n = #rows\n',
+                      b'local function helper()\n  local rows = require("game")\n  return rows\nend\n'
+                      b'local rows = {"a", "b"}\nlocal n = #rows\n',
+                      b'local rows = {"a"}\nlocal function helper()\n  local rows = require("game")\n  return rows\nend\n'
+                      b'local n = #rows\n',
+                      # 大括號裡的 loader 只讓元素成為 proxy，表格長度已知（Codex 4929221012）。
+                      b'local rows = {require("game")}\nlocal n = #rows\n',
+                      # repeat 區塊的 local 在 until 條件內仍可見（Codex 4929221025）。
+                      b'repeat local rows = {"a"} until #rows == 1\n',
+                      # 多重賦值依位置對應初始式（Codex 4930055060）。
+                      b'local rows, api = {"a", "b"}, require("game")\nlocal n = #rows\n',
+                      # 數字字面值不是名稱（Codex 4930400235）；表格欄位鍵不是引用。
+                      b'local rows = string.rep("x", 0x2)\nreturn #rows\n',
+                      b'local t = {rows = {"a"}}\nreturn #t.rows\n',
+                      # 沙盒的真實內建不是 proxy（Codex 4930585127）。
+                      b'local rows = assert({"a", "b"})\nreturn #rows\n',
+                      b'local rows = unpack({{"a", "b"}})\nreturn #rows\n',
+                      # 巢狀函式內的 local 在其初始式結束後生效（Codex 4930585114）。
+                      b'local api = {fn = function() local rows = {"a"}; return #rows end}\n',
+                      # 同一區塊重新宣告是新繫結，舊別名的寫入不影響它（Codex 4932161994）。
+                      b'local rows = {}; local alias = rows; local rows = {items = {"a"}}; '
+                      b'alias.items = require("game")\nreturn #rows.items\n',
+                      # 欄位鍵與 `=` 之間換行仍是欄位鍵（Codex 4932616206）。
+                      b'local rows = {items\n = {"a"}}\nreturn #rows.items\n',
+                      # 呼叫結果的成員不是參數的成員。
+                      b'local function f(x) return {"a"} end\n'
+                      b'local api = {rows = require("game")}; local rows = f(api).rows\nreturn #rows\n',
+                      # 建構式內的函式本體有自己的作用域（Codex 4932863196）。
+                      b'local root = {rows = {"a"}, count = function(list) return #list end}\nreturn #root.rows\n',
+                      # 欄位鍵叫 require 不是 loader（Codex 4933746907）。
+                      b'local rows = {require = {"a", "b"}}\nreturn #rows.require\n',
+                      # 冒號方法的隱含 self（Codex 4933929804）；讀取叫 require 的成員（Codex 4933929817）。
+                      b'local obj = {rows = {"a"}}; function obj:count() return #self.rows end\n',
+                      b'local helper = {require = {"a"}}; local rows = helper.require\nreturn #rows\n',
+                      # 不加分號的下一個敘述不屬於前一個初始式（Codex 4934120274）。
+                      b'local x = 1 y = require("game")\nreturn #x\n',
+                      # 同一區塊內無條件改指向別的表格，舊別名關係解除（Codex 4934333677）。
+                      b'local rows = {items = {"a"}}; local alias = rows; alias = {}; alias.items = require("game")\n'
+                      b'return #rows.items\n',
+                      # `.` 之後換行的成員名稱不是獨立的全域（Codex 4934548527）。
+                      b'local helper = {items = {"a"}}; local root = {rows = helper.\nitems}\nreturn #root.rows\n',
+                      b'local helper = {items = {"a"}}; local rows = helper.\nitems\nreturn #rows\n',
+                      # 無條件重新賦值取代舊的來源（Codex 4934773079）；多重賦值先求右側（Codex 4934773092）。
+                      b'local rows = require("game"); rows = {"a"}\nreturn #rows\n',
+                      b'local rows = {}; local alias = rows; rows, alias = {items = {"a"}}, rows; '
+                      b'alias.items = require("game")\nreturn #rows.items\n',
+                      # 左側成員目標寫進更新前的表格（Codex 4934969773）。
+                      b'local rows = {}; rows, rows.items = {items = {"a"}}, require("game")\nreturn #rows.items\n',
+                      # 遮蔽 loader 名稱的靜態繫結只是一般表格（Codex 4935367790）。
+                      b'local require = {"a"}; local rows = require\nreturn #rows\n',
+                      b'require = {"a"}\nlocal rows = require\nreturn #rows\n',
+                      # 目標比初始式多時也要更新多出來的目標（Codex 4935607121）。
+                      b'local rows = require("game"); local unused; unused, rows = {}; rows = rows or {"a"}\n'
+                      b'return #rows\n',
+                      # 括號內的複合運算式依 and/or 的可能結果判定，不看第一個名稱（Codex 4935786458）。
+                      b'return {key = {en = tostring(#(Unknown and {"a"} or {"b"}))}}\n',
+                      # 不會展開的初始式讓多出來的目標是 nil（Codex 4938112547）。
+                      b'local unused, rows = {items = Unknown}; rows = rows or {items = {"a"}}\n'
+                      b'return {key = {en = tostring(#rows.items)}}\n',
+                      b'local rows = {items = require("game")}; local unused; unused, rows = (Unknown)\n'
+                      b'rows = rows or {items = {"a"}}\nreturn #rows.items\n',
+                      # 多出來的 nil 目標不和最後一個初始式成為別名（Codex 4938112547）。
+                      b'local src = {items = {"a"}}; local a, rows; a, rows = src\nrows.items = Unknown\nreturn #src.items\n',
+                      # 索引初始式只有一個值（Codex 4938311069）。
+                      b'local src = {items = Unknown}; local unused, rows = src["items"]; rows = rows or {"a"}\n'
+                      b'return {key = {en = tostring(#rows)}}\n',
+                      b'local src = {items = {Unknown}}; local unused, rows = src.items[1]; rows = rows or {"a"}\n'
+                      b'return #rows\n',
+                      # 頂層有運算子的初始式只有一個值（Codex 4938464891）。
+                      b'local unused, rows = Unknown .. "x"; rows = rows or {"a"}; return {key={en=tostring(#rows)}}\n',
+                      b'local unused, rows = 1 + Unknown("n"); rows = rows or {"a"}\nreturn #rows\n',
+                      # 初始式的值依 and/or 可能的結果判定，條件不是值（Codex 4938464904）。
+                      b'local rows = Unknown and {"a"} or {"b"}; return {key={en=tostring(#rows)}}\n',
+                      b'local rows; rows = require("game") and {"a"} or {"b"}\nreturn #rows\n',
+                      # 分組括號內的 and/or 也依可能的結果判定（Codex 4938613667）。
+                      b'local rows = (Unknown and {"a"} or {"b"}); return {key={en=tostring(#rows)}}\n',
+                      b'local rows = Unknown and (Unknown and {"a"} or {"b"}) or {"c"}\nreturn #rows\n',
+                      b'local rows = (Unknown) and ({"a"})\nreturn #rows\n',
+                      # 長度運算元多包一層括號時也遞迴拆開（Codex 4938759782）。
+                      b'return {key = {en = tostring(#((Unknown and {"a"} or {"b"})))}}\n',
+                      # 建構式內只取長度的名稱存入數字，不是表格參照（Codex 4938892485）。
+                      b'local rows = {items={"a"}}; local box = {count=#rows}; box.other=Unknown\n'
+                      b'return {key={en=tostring(#rows.items)}}\n',
+                      # 右側的長度運算看賦值前的繫結（Codex 4938892496）。
+                      b'local rows = {items={"a"}}; rows = {n=#rows.items, extra=Unknown}; return {key={en="static"}}\n',
+                      # runtime.lua 的 Localize 回傳一般字串（Codex 4938112560）。
+                      b'local text = Localize("some_key"); return {key = {en = tostring(#text)}}\n'):
+            with self.subTest(source=quiet):
+                self.assertEqual(dynamic_length_sites(quiet), [])
+
+    # Scenario: The tainted binding is the one in scope at the length operation, inside a helper.
+    # Purpose: Scope tracking must not hide a real dynamic length (SYP-737).
+    def test_InterT68_scoped_dynamic_length_is_reported(self):
+        source = b'local rows = {"a"}\nlocal function helper()\n  local rows = require("game")\n  return #rows\nend\n'
+        self.assertEqual(dynamic_length_sites(source), [(4, "rows")])
+        # 右側運算式跨行時仍要追到 loader（Codex 4929220998）。
+        for continued in (b'local rows =\n  require("game")\nreturn #rows\n',
+                          b'local rows = mod\n  :io_dofile("data")\nreturn #rows\n'):
+            with self.subTest(source=continued):
+                self.assertEqual(dynamic_length_sites(continued), [(3, "rows")])
+        # 遮蔽後呼叫與未遮蔽的讀取仍是動態（Codex 4935367790）。
+        # 括號內複合運算式的可能結果仍可能是動態的（Codex 4935786458）。
+        for grouped in (b'local rows = {"a"}\nreturn #(rows or Unknown)\n',
+                        b'return #(({"a"} and (Unknown or {"b"})))\n',
+                        b'local rows = {"a"}\nreturn #({} or require("game"))\n'):
+            with self.subTest(source=grouped):
+                self.assertTrue(dynamic_length_sites(grouped))
+        # 右側的長度運算看賦值前的繫結：舊值動態時，換成靜態值之前的 #rows 仍要報出（Codex 4938892496）。
+        self.assertEqual(dynamic_length_sites(b'local rows = require("game")\nrows = {n = #rows}\nreturn #rows\n'),
+                         [(2, "rows")])
+        for loader in (b'local require = {"a"}; local rows = require("game")\nreturn #rows\n',
+                       # 多回傳值仍沿用最後一個初始式的來源（Codex 4935607121）。
+                       b'local rows = {}; local a; a, rows = require("game")\nreturn #rows\n',
+                       # 以呼叫結尾的初始式仍會展開（Codex 4938112547）。
+                       b'local a, rows = {}, require("game")\nreturn #rows\n',
+                       b'local a, rows = Unknown("x")\nreturn #rows\n',
+                       b'local a; local rows = {}; a, rows = Unknown {"x"}\nreturn #rows\n',
+                       b'local a, rows = Unknown [[x]]\nreturn #rows\n',
+                       # and/or 的結果運算元仍可能是動態值（Codex 4938464904）。
+                       b'local rows = {"a"} and Unknown or {"b"}\nreturn #rows\n',
+                       b'local rows = {"a"} and {"b"} or require("game")\nreturn #rows\n',
+                       b'local a, rows = {}, (f or g)(1)\nreturn #rows\n',
+                       b'local rows = ({"a"} and (Unknown or {"b"}))\nreturn #rows\n',
+                       # 建構式內以值存入的表格仍是別名；賦值完成後才換成新的繫結。
+                       b'local rows = {}; local box = {list=rows}; box.list.items = Unknown\nreturn #rows.items\n',
+                       b'local rows = {}; rows = require("game"); local n = 0\nreturn #rows\n',
+                       b'local a, rows = Unknown [==[x]==]\nreturn #rows\n',
+                       b'local a, rows = Unknown["f"]("x")\nreturn #rows\n',
+                       b'local rows = require\nreturn #rows\n'):
+            with self.subTest(source=loader):
+                self.assertEqual(dynamic_length_sites(loader), [(2, "rows")])
+        # 緊接在區塊關鍵字後的重新賦值也要追蹤（Codex 4930055075）。
+        for reassigned in (b'local rows = {}; if true then rows = require("game") end\nreturn #rows\n',
+                           b'local rows = {}\nlocal api\napi, rows = 1, require("game")\nreturn #rows\n',
+                           # 可能沒執行的分支不能洗掉污染（Codex 4930226061）。
+                           b'local rows = {}; if true then rows = require("game") else rows = {} end\nreturn #rows\n',
+                           # 別名與成員存取沿用來源繫結（Codex 4930226048）。
+                           b'local api = require("game")\nlocal rows = api.rows\nreturn #rows\n',
+                           # 表格成員含 proxy 時，對成員取長度要回報（Codex 4930400207）。
+                           b'local rows = {items = require("game")}\nreturn #rows.items\n',
+                           # 初始式內的同名引用仍指外層繫結（Codex 4930400226）。
+                           b'local rows = require("game"); do local rows = {#rows} end\n',
+                           # 建構後才寫入的動態成員（Codex 4930585143）。
+                           b'local rows = {}; rows.items = require("game")\nreturn #rows.items\n',
+                           # 透過別名寫入成員（Codex 4930909233）。
+                           b'local rows = {}; local alias = rows; alias.items = require("game")\nreturn #rows.items\n',
+                           # 別名以繫結為單位，遮蔽不轉移更新（Codex 4931223693）。
+                           b'local rows = {}; local alias = rows; do local rows = {}; alias.items = require("game") end\n'
+                           b'return #rows.items\n',
+                           # 名稱與成員混合的多重賦值（Codex 4931223703）。
+                           b'local rows = {}; local t = {}; rows, t.x = require("game"), 1\nreturn #rows\n',
+                           # 多重賦值逐位置建立別名（Codex 4931446252）。
+                           b'local rows = {}; local alias, unused = rows, 1; alias.items = require("game")\n'
+                           b'return #rows.items\n',
+                           # 重新賦值的目標與 `=` 之間換行（Codex 4931446271）。
+                           b'local rows = {}\nrows\n = require("game")\nreturn #rows\n',
+                           # `#` 的運算元在下一行或括號內（Codex 4931702520）。
+                           b'local rows = require("game")\nlocal n = #\nrows\n',
+                           b'local rows = require("game")\nlocal n = #(rows)\n',
+                           # 成員後綴或成員目標鏈跨行（Codex 4932161961、4932161983）。
+                           b'local api = {rows = require("game")}\nlocal rows = api\n .rows\nreturn #rows\n',
+                           b'local rows = {}\nrows\n .items = require("game")\nreturn #rows.items\n',
+                           # `.` 之後換行、分組括號包住的別名（Codex 4932401028、4932401041）。
+                           b'local rows = {}\nrows.\nitems = require("game")\nreturn #rows.items\n',
+                           b'local rows = {}; local alias = (rows); alias.items = require("game")\nreturn #rows.items\n',
+                           # 分組括號之後的成員存取（Codex 4932616192）。
+                           b'local api = {rows = require("game")}; local rows = (api).rows\nreturn #rows\n',
+                           # 未宣告全域的第一次賦值在條件路徑上（Codex 4932863177）。
+                           b'if false then rows = {} end\nreturn #rows\n',
+                           # 分組括號包住成員賦值的基底（Codex 4933929788）；成員裡的 loader 呼叫仍是動態。
+                           b'local rows = {}; (rows).items = require("game")\nreturn #rows.items\n',
+                           b'local rows = helper.require("x")\nreturn #rows\n',
+                           # 不加分號的相鄰敘述（Codex 4934120274）；括號內的成員路徑基底（Codex 4934120300）。
+                           b'local rows = {}; local x = 1 rows = require("game")\nreturn #rows\n',
+                           # 可能沒執行的區塊內重新賦值、或指回自己時，保留別名關係。
+                           b'local rows = {}; local alias = rows; if c then alias = {} end; alias.items = require("game")\n'
+                           b'return #rows.items\n',
+                           b'local rows = {}; local alias = rows; alias = alias; alias.items = require("game")\nreturn #rows.items\n',
+                           b'local rows = {items = {}}; (rows.items).data = require("game")\nreturn #rows.items.data\n',
+                           # 宣告的 `=` 前換行（Codex 4930909249）。
+                           b'local rows\n = require("game")\nreturn #rows\n',
+                           # 表格內函式本體的賦值敘述（Codex 4930909275）。
+                           b'local rows = {}; local helpers = {load = function() rows = require("game") end}\n'
+                           b'return #rows\n'):
+            with self.subTest(source=reassigned):
+                self.assertEqual([name for _, name in dynamic_length_sites(reassigned)], ["rows"])
+
+    # Scenario: The syntax-level length scan itself raises.
+    # Purpose: A scanner failure is NOT VERIFIED and a strict failure, never "no sites" (fail closed).
+    def test_InterT70_length_scan_failure_fails_closed(self):
+        source = 'return { key = { en = "Key", ["zh-tw"] = "鍵" } }\n'.encode("utf-8")
+        with patch("scripts.localization_lint.runtime.dynamic_length_sites", side_effect=RecursionError("deep")):
+            items = [item for item in dynamic_diagnostics(load_localization(source)) if "語法層掃描失敗" in item.subject]
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0].strict_failure)
+        self.assertIn("RecursionError", items[0].subject)
+
+    # Scenario: An alias initialized from a member path writes a dynamic member.
+    # Purpose: The write reaches the root binding, so '#root.items.rows' is reported (Codex 4931702537).
+    def test_InterT72_member_path_alias_propagates_to_root(self):
+        source = (b'local root = {items = {}}; local alias = root.items; alias.rows = require("game")\n'
+                  b'return #root.items.rows\n')
+        self.assertEqual(dynamic_length_sites(source), [(2, "root")])
+        # 分組括號只包住成員路徑的基底（Codex 4933746919）。
+        grouped = (b'local root = {items = {}}; local alias = (root).items; alias.rows = require("game")\n'
+                   b'return #root.items.rows\n')
+        self.assertEqual(dynamic_length_sites(grouped), [(2, "root")])
+        # 存進建構式或成員的表格參照，之後被寫入動態成員時也回推到容器（Codex 4931936643）。
+        for contained in (b'local rows = {}; local root = {items = rows}; rows.data = require("game")\n'
+                          b'return #root.items.data\n',
+                          b'local rows = {}; local root = {}; root.items = rows; rows.data = require("game")\n'
+                          b'return #root.items.data\n'):
+            with self.subTest(source=contained):
+                self.assertEqual(dynamic_length_sites(contained), [(2, "root")])
+
+    # Scenario: Globals the sandbox does not provide (arg, utf8).
+    # Purpose: The sandbox's environment metatable returns proxies for them, so their length is reported
+    # (Codex 4930909262).
+    def test_InterT71_globals_missing_from_sandbox_are_dynamic(self):
+        self.assertEqual(dynamic_length_sites(b'return #utf8.rows\n'), [(1, "utf8")])
+        self.assertEqual(dynamic_length_sites(b'return #arg\n'), [(1, "arg")])
+
+    # Scenario: A large returned table with thousands of fields.
+    # Purpose: The scan stays linear; a quadratic scan of this size takes minutes (Codex 4929221040).
+    def test_InterT69_length_scan_is_linear_on_large_tables(self):
+        fields = "".join(f'  field_{index} = {{\n    en = "Field {index}",\n  }},\n' for index in range(20000))
+        source = f"return {{\n{fields}}}\n".encode("utf-8")
+        started = time.monotonic()
+        self.assertEqual(dynamic_length_sites(source), [])
+        self.assertLess(time.monotonic() - started, 10)
 
     # Scenario: A proxy translation disappears or becomes an empty string.
     # Purpose: An unknown prior value does not excuse deleting its translation slot.
