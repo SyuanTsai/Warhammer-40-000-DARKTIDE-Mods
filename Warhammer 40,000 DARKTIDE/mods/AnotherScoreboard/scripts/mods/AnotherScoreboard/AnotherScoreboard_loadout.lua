@@ -7,6 +7,8 @@ local Archetypes = mod:original_require("scripts/settings/archetype/archetypes")
 
 local Loadout = {}
 local tree_icon_cache = {}
+local choice_node_cache = {}
+local choice_slot_categories = { slot_grenade_ability = "blitz", slot_combat_ability = "ability" }
 local weapon_slots = { "slot_primary", "slot_secondary" }
 local curio_slots = { "slot_attachment_1", "slot_attachment_2", "slot_attachment_3" }
 local curio_types = {
@@ -266,6 +268,48 @@ function Loadout.tree_icon(archetype_id, talent_id)
     end
 
     return icons and talent_id and icons[talent_id] or nil
+end
+
+-- The Blitz and Combat Ability cards of a class whose tree has ability_choice nodes (the
+-- Dauntless's Acts of Faith): its abilities have no ability_type and its nodes no tactical or
+-- ability type, so the slot comes from the node's choice, as in CharacterSheet
+-- (character_sheet.lua, `node.choices[selection_data.choice]`). Read from the saved node records,
+-- so missions recorded before this was drawn show them too.
+function Loadout.choice_signature(snapshot)
+    local archetype_id = snapshot and snapshot.archetype
+    local nodes = archetype_id and choice_node_cache[archetype_id]
+    if archetype_id and not nodes then
+        nodes = {}
+        local archetype = Archetypes[archetype_id]
+        local layouts = archetype and TalentLayoutParser.archetype_layouts(archetype) or {}
+        for i = 1, #layouts do
+            for _, node in ipairs(layouts[i].nodes or {}) do
+                if node.type == "ability_choice" and node.talent then
+                    nodes[node.talent] = node
+                end
+            end
+        end
+        choice_node_cache[archetype_id] = nodes
+    end
+
+    local result = { blitz = {}, ability = {} }
+    if not nodes or not next(nodes) then
+        return result
+    end
+    for _, layout in ipairs(snapshot.layouts or {}) do
+        for _, record in ipairs(layout.nodes or {}) do
+            local node = record.type == "ability_choice" and (record.tier or 0) > 0 and nodes[record.talent_id]
+            if node then
+                local choice = node.choices and node.choices[record.choice]
+                local entries = result[choice_slot_categories[choice and choice.target_slot or node.target_slot]]
+                if entries then
+                    entries[#entries + 1] = record.talent_id
+                end
+            end
+        end
+    end
+
+    return result
 end
 
 -- The icon a signature card draws: the tree's, else (a talent no node has, like a class's granted

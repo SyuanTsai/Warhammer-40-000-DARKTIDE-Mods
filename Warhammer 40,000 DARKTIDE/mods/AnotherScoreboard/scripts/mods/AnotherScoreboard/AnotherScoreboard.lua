@@ -1,5 +1,6 @@
 ---@class AnotherScoreboardMod: DMFMod
 local mod = get_mod("AnotherScoreboard")
+mod.engine_text = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_engine_text")
 
 do
     local External = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_external")
@@ -924,8 +925,7 @@ local function _class_display_name(archetype_id)
         return mod:localize("share_unknown_class")
     end
 
-    local ok, localized = pcall(Localize, entry.localization_key)
-    return ok and type(localized) == "string" and localized ~= "" and localized or entry.fallback_name
+    return mod.engine_text(entry.localization_key) or entry.fallback_name
 end
 
 -- Share mode: names by position in players, with the local player's left nil (shown as usual) and
@@ -1697,6 +1697,7 @@ function mod.scoreboard_detail_available(detail)
             or _scoreboard_stat_visible("elites_killed")
     elseif detail == "dot" then
         return _scoreboard_stat_visible("dot_damage") or _scoreboard_stat_visible("other_damage")
+            or _scoreboard_stat_visible("headshots") or _scoreboard_stat_visible("critical_hits")
     elseif detail == "boss" then
         return _scoreboard_stat_visible("damage_to_bosses")
     elseif detail == "survival" then
@@ -1737,7 +1738,7 @@ function mod.get_scoreboard_hint_text(show_enemy_details, show_dot_details, show
         parts[#parts + 1] = mod:localize(hint_id)
     end
 
-    if _scoreboard_stat_visible("dot_damage") or _scoreboard_stat_visible("other_damage") then
+    if mod.scoreboard_detail_available("dot") then
         parts[#parts + 1] = mod:localize(show_dot_details and "scoreboard_hint_hide_dot" or "scoreboard_hint_dot")
     end
 
@@ -1768,16 +1769,7 @@ function mod.get_scoreboard_hint_text(show_enemy_details, show_dot_details, show
 end
 
 local function _scoreboard_row_sort_text(row)
-    local text
-
-    if row.engine_localization_key then
-        local ok, localized = pcall(Localize, row.engine_localization_key)
-        if ok and localized and localized ~= "" then
-            text = localized
-        end
-    end
-
-    text = text or row.label_text
+    local text = mod.engine_text(row.engine_localization_key) or row.label_text
 
     if not text and row.label then
         text = mod:localize(row.label)
@@ -1912,9 +1904,11 @@ end
 
 local function _configure_hit_percentage(row)
     local enabled
-    if row.id == "headshots" then
+    -- A melee or ranged hit row follows its parent row's setting.
+    local stat_id = _Stats and _Stats.hit_detail_parent(row.id) or row.id
+    if stat_id == "headshots" then
         enabled = _settings.show_weakspot_percentage
-    elseif row.id == "critical_hits" then
+    elseif stat_id == "critical_hits" then
         enabled = _settings.show_critical_percentage
     else
         return
@@ -1975,7 +1969,8 @@ function mod.filter_scoreboard_sections(sections, show_all_enemy_rows, show_all_
                 local dot_detail = _Stats and _Stats.is_dot_detail(row.id)
                 local other_detail = _Stats and _Stats.is_other_detail(row.id)
                 local enemy_row_visible = show_all_enemy_rows or not enemy_detail
-                local dot_row_visible = show_all_dot_rows or not (dot_detail or other_detail)
+                local hit_detail_parent = _Stats and _Stats.hit_detail_parent(row.id)
+                local dot_row_visible = show_all_dot_rows or not (dot_detail or other_detail or hit_detail_parent)
                 local boss_row_visible = show_boss_details or not row.boss_detail
                 local survival_detail = row.parent == "downs_and_deaths" or row.parent == "times_disabled"
                 local survival_row_visible = show_survival_details or not survival_detail
@@ -1986,6 +1981,8 @@ function mod.filter_scoreboard_sections(sections, show_all_enemy_rows, show_all_
                     visibility_stat_id = "dot_damage"
                 elseif other_detail then
                     visibility_stat_id = "other_damage"
+                elseif hit_detail_parent then
+                    visibility_stat_id = hit_detail_parent
                 elseif row.boss_detail then
                     visibility_stat_id = "damage_to_bosses"
                 elseif survival_detail then
@@ -2121,6 +2118,11 @@ function mod.get_live_scoreboard_rows(out)
                 local entry = data and data[aid]
                 local elapsed = mod.get_scoreboard_duration()
                 value = elapsed > 0 and (entry and entry.score or 0) / elapsed or 0
+            elseif stat.per_minute_stat_id then
+                local data = _Stats.data_for(stat.per_minute_stat_id)
+                local entry = data and data[aid]
+                local elapsed = mod.get_scoreboard_duration()
+                value = elapsed > 0 and (entry and entry.score or 0) / (elapsed / 60) or 0
             elseif stat.numerator_stat_id and stat.denominator_stat_id then
                 local numerator_data = _Stats.data_for(stat.numerator_stat_id)
                 local denominator_data = _Stats.data_for(stat.denominator_stat_id)

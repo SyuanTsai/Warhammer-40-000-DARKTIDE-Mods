@@ -484,23 +484,41 @@ function LoadoutRender.build(host, scenegraph_id, players, selected_player, show
 
         -- Signature talents
         local signature_y = 650
+        local choice_signature = mod._loadout and mod._loadout.choice_signature(snapshot) or {}
         section_header(24, 614, 1072, loc("signature"))
         for i, category in ipairs(SIGNATURES) do
             local x = 24 + (i - 1) * 272
             local hotspot_id = "signature_hotspot_" .. i
             card(x, signature_y, 256, 169, accent)
             text(Utf8.upper(loc(category)), x + 14, signature_y + 10, 228, 24, 12, accent)
-            local names, descriptions, icons = {}, {}, {}
-            for _, id in ipairs(snapshot.signature and snapshot.signature[category] or {}) do
+            local names, descriptions, icons, icon_settings = {}, {}, {}, {}
+            local ids = snapshot.signature and snapshot.signature[category] or {}
+            if #ids == 0 then
+                ids = choice_signature[category] or ids
+            end
+            local category_settings = TalentSettings.settings_by_node_type[SIGNATURE_NODE_TYPES[category]]
+            for _, id in ipairs(ids) do
                 local talent = talent_by_id[id]
                 names[#names + 1] = talent and talent.name or id
                 descriptions[#descriptions + 1] = talent and talent.description or loc("no_description")
                 local icon = talent and mod._loadout and mod._loadout.talent_icon(snapshot.archetype, id, talent.icon)
-                if icon then icons[#icons + 1] = icon end
+                if icon then
+                    icons[#icons + 1] = icon
+                    -- An Act of Faith keeps its own frame in either slot, as in the game's lobby.
+                    -- A texture no loaded package holds raises inside the draw, so check first.
+                    local choice_settings = talent.type == "ability_choice"
+                        and TalentSettings.settings_by_node_type.ability_choice
+                    if choice_settings and not (Application.can_get_resource("texture", choice_settings.frame)
+                        and Application.can_get_resource("texture", choice_settings.icon_mask)
+                        and Application.can_get_resource("texture", choice_settings.gradient_map)) then
+                        choice_settings = false
+                    end
+                    icon_settings[#icons] = choice_settings or category_settings
+                end
             end
             local icon_count = math.min(#icons, 3)
-            local node_settings = TalentSettings.settings_by_node_type[SIGNATURE_NODE_TYPES[category]]
             for j = 1, icon_count do
+                local node_settings = icon_settings[j]
                 passes[#passes + 1] = {
                     pass_type = "texture", value = "content/ui/materials/frames/talents/talent_icon_container",
                     style = {

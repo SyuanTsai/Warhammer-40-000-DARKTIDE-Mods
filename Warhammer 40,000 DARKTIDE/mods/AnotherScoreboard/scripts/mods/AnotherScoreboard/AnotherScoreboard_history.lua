@@ -1,4 +1,5 @@
 local mod = get_mod("AnotherScoreboard")
+local engine_text = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_engine_text")
 local _io = Mods.lua.io
 local _os = Mods.lua.os
 
@@ -412,14 +413,9 @@ local function localized_circumstance_name(circumstance_name)
     local template = CircumstanceTemplates[circumstance_name]
     local display_name = template and template.ui and template.ui.display_name
 
-    if display_name then
-        local ok, localized = pcall(Localize, display_name)
-        if ok and localized and localized ~= "" then
-            return colored_modifier_name(localized, display_name)
-        end
-    end
+    local localized = engine_text(display_name)
 
-    return circumstance_name
+    return localized and colored_modifier_name(localized, display_name) or circumstance_name
 end
 
 local function split_modifier_lines(names)
@@ -746,8 +742,7 @@ function History.difficulty_display(metadata)
     local danger_levels = DangerSettings.danger_levels or DangerSettings
     for _, danger in ipairs(danger_levels) do
         if danger.challenge == challenge and danger.resistance == resistance then
-            local ok, localized = pcall(Localize, danger.display_name)
-            return ok and localized or danger.name
+            return engine_text(danger.display_name) or danger.name
         end
     end
 
@@ -789,14 +784,7 @@ function History.mission_display(metadata)
     local mission_id = metadata.mission_name or metadata.map_id or mod:localize("history_unknown_mission")
     local mission = mission_template(metadata)
 
-    if mission and mission.mission_name then
-        local ok, localized = pcall(Localize, mission.mission_name)
-        if ok and localized and localized ~= "" then
-            return localized
-        end
-    end
-
-    return mission_id
+    return mission and engine_text(mission.mission_name) or mission_id
 end
 
 local function generated_entry_title(entry)

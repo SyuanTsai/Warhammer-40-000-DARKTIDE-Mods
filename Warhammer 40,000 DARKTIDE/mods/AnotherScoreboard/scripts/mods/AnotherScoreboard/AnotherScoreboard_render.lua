@@ -14,6 +14,7 @@ local UIWidget = mod:original_require("scripts/managers/ui/ui_widget")
 local UISettings = mod:original_require("scripts/settings/ui/ui_settings")
 local UIWorkspace = mod:original_require("scripts/settings/ui/ui_workspace_settings")
 local Themes = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_themes")
+local engine_text = mod:io_dofile("AnotherScoreboard/scripts/mods/AnotherScoreboard/AnotherScoreboard_engine_text")
 
 local BASE_Z          = 100
 local PANEL_W         = 800
@@ -113,14 +114,7 @@ local function _row_label(row, player_data)
         return row.boss_marks_index and string_format("%d: %s", row.boss_marks_index, text) or text
     end
 
-    if row.engine_localization_key then
-        local ok, localized = pcall(Localize, row.engine_localization_key)
-        if ok and localized and localized ~= "" then
-            text = localized
-        end
-    end
-
-    text = text or row.label_text
+    text = engine_text(row.engine_localization_key) or row.label_text
 
     if not text and row.label then
         text = mod:localize(row.label)

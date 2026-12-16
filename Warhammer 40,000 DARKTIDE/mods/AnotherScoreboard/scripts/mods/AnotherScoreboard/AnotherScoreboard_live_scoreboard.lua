@@ -136,6 +136,8 @@ local function format_value(value, format)
         return string_format("%d%%", math_floor(value + 0.5))
     elseif format == "count" then
         return string_format("%d", math_floor(value + 0.5))
+    elseif format == "decimal" then
+        return string_format("%.1f", value)
     end
 
     return mod.format_amount(value)
