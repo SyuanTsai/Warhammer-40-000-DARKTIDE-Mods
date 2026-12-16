@@ -932,10 +932,21 @@
 
 ### [Auto Mark](https://www.nexusmods.com/warhammer40kdarktide/mods/736)
     自動標記 (非狗哨)
-- MOD 網站最後更新日期：Last updated 08 December 2026, 05:57AM
-- MOD 版本：2.6.0
-- MOD 檔案名稱：AutoMark 736 2.6.0 2026-12-07T21-57Z 6nFZanEnu
-- 手動維護最後下載日期：2026-12-10
+- MOD 網站最後更新日期：Last updated 15 December 2026, 12:16AM
+- MOD 版本：2.7.0
+- MOD 檔案名稱：AutoMark 736 2.7.0 2026-12-14T16-16Z UszQnsxXh.zip
+- 手動維護最後下載日期：2026-12-16
+- Nexus MOD ID: 736
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/736
+- Nexus page version: 2.7.0
+- Nexus last updated: 2026-12-14T16:16:17.0000000+00:00
+- Main file ID: 10857
+- Main file version: 2.7.0
+- Main file uploaded at UTC: 2026-12-14T16:16:17.0000000+00:00
+- Archive filename: AutoMark 736 2.7.0 2026-12-14T16-16Z UszQnsxXh.zip
+- Archive size bytes: 50300
+- Archive SHA-256: 1cecb4eece75c8a823591b034f6013a403ec36dfcb2dee727d32f09a8efa2cc7
+- Acquisition method: manual-queue
 
 ### [ErrorTracker](https://www.nexusmods.com/warhammer40kdarktide/mods/824)
     錯誤追蹤

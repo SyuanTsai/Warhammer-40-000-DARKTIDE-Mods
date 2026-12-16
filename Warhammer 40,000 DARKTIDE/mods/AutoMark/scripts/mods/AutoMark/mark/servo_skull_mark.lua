@@ -1,70 +1,41 @@
 ---@class AutoMarkMod:DMFMod
-local mod                               = get_mod("AutoMark")
-local context                           = mod.context
-local mark_context                      = mod.mark_context
-local TAG_NAMES                         = mod.TAG_NAMES
-local mod_settings                      = mod.settings
-local noospheric_command_breed_settings = mod.noospheric_command_breed_settings
-local DISABLING_TYPES                   = mod.DISABLING_TYPES
+local mod                         = get_mod("AutoMark")
+local context                     = mod.context
+local mark_context                = mod.mark_context
+local TAG_NAMES                   = mod.TAG_NAMES
+local mod_settings                = mod.settings
+local servo_skull_breed_settings  = mod.servo_skull_breed_settings
+local DISABLING_TYPES             = mod.DISABLING_TYPES
 
 -- Imports
-local SpecialRulesSettings              = require("scripts/settings/ability/special_rules_settings")
-local CompanionServoSkullSettings       = require("scripts/settings/companion/companion_servo_skull_settings")
-local Hud                               = require("scripts/utilities/ui/hud")
-local Health                            = require("scripts/utilities/health")
-local special_rules                     = SpecialRulesSettings.special_rules
-local servo_skull_states                = CompanionServoSkullSettings.STATES
+local SpecialRulesSettings        = require("scripts/settings/ability/special_rules_settings")
+local CompanionServoSkullSettings = require("scripts/settings/companion/companion_servo_skull_settings")
+local Hud                         = require("scripts/utilities/ui/hud")
+local Health                      = require("scripts/utilities/health")
+local special_rules               = SpecialRulesSettings.special_rules
+local servo_skull_states          = CompanionServoSkullSettings.STATES
 
 -- Global Cache
-local RESOLUTION_LOOKUP                 = RESOLUTION_LOOKUP
-local Managers                          = Managers
-local callback                          = callback
-local get_game_object_field             = GameSession.game_object_field
-local ScriptUnit_extension              = ScriptUnit.extension
+local RESOLUTION_LOOKUP           = RESOLUTION_LOOKUP
+local Managers                    = Managers
+local callback                    = callback
+local get_game_object_field       = GameSession.game_object_field
+local ScriptUnit_extension        = ScriptUnit.extension
 
-local HACK_TAG_NAME                     = "hacking_over_here_companion"
-local CANCEL_INTERVAL                   = 0.5
+local HACK_TAG_NAME               = "hacking_over_here_companion"
+local CANCEL_INTERVAL             = 0.5
 
 local function servo_skull_mark_callback()
-    local smart_tag_system = context.smart_tag_system
-    if not smart_tag_system then
+    local target_unit = mod:find_target_unit()
+    if not target_unit then
         return
     end
 
-    local target_unit = mod:find_target_unit()
-    if not target_unit then
+    if mod:is_poxburster(target_unit) then
         return
     end
 
     local tag_name = TAG_NAMES.SERVO_SKULL_TAG
-    mod:set_manual_mark(tag_name, target_unit)
-end
-
-local function enemy_mark_callback()
-    local smart_tag_system = context.smart_tag_system
-    if not smart_tag_system then
-        return
-    end
-
-    local target_unit = mod:find_target_unit()
-    if not target_unit then
-        return
-    end
-
-    local target_tag_ids = smart_tag_system:unit_tag_ids(target_unit)
-    if not target_tag_ids then
-        return
-    end
-
-    for i = 1, #target_tag_ids do
-        local target_tag_id = target_tag_ids[i]
-        local target_tag = smart_tag_system:tag_by_id(target_tag_id)
-        if target_tag and target_tag._template.name ~= TAG_NAMES.ENEMY_TAG then
-            return
-        end
-    end
-
-    local tag_name = TAG_NAMES.ENEMY_TAG
     mod:set_manual_mark(tag_name, target_unit)
 end
 
@@ -78,7 +49,7 @@ mod.servo_skull_mark = function()
         local cb = callback(servo_skull_mark_callback)
         Managers.state.game_mode:register_physics_safe_callback(cb)
     elseif companion_command_tap == "single" then
-        local cb = callback(enemy_mark_callback)
+        local cb = callback(mod.enemy_mark_callback)
         Managers.state.game_mode:register_physics_safe_callback(cb)
     end
 end
@@ -121,10 +92,9 @@ local function hack_mark_callback()
     for i = #target_tag_ids, 1, -1 do
         local target_tag_id = target_tag_ids[i]
         local target_tag = smart_tag_system:tag_by_id(target_tag_id)
-        local tagger_player = target_tag and target_tag._tagger_player
-        local tagger_player_unit = tagger_player and tagger_player.player_unit
-        if tagger_player_unit then
-            smart_tag_system:cancel_tag(target_tag._id, tagger_player_unit, true)
+        local tagger_unit = target_tag and target_tag._tagger_unit
+        if tagger_unit then
+            smart_tag_system:cancel_tag(target_tag._id, tagger_unit, true)
         end
     end
 
@@ -161,7 +131,7 @@ function mod:is_noospheric_command_boost_breed_valid(target_unit)
     end
 
     local breed_name = breed_data.name
-    local breed_settings = noospheric_command_breed_settings[breed_name]
+    local breed_settings = servo_skull_breed_settings[breed_name]
     if breed_settings and breed_settings.override then
         return breed_settings.toggle
     end
@@ -269,10 +239,9 @@ function mod:auto_hack(dt, t, fixed_frame)
     for i = #target_tag_ids, 1, -1 do
         local target_tag_id = target_tag_ids[i]
         local target_tag = smart_tag_system:tag_by_id(target_tag_id)
-        local tagger_player = target_tag and target_tag._tagger_player
-        local tagger_player_unit = tagger_player and tagger_player.player_unit
-        if tagger_player_unit then
-            smart_tag_system:cancel_tag(target_tag._id, tagger_player_unit, true)
+        local tagger_unit = target_tag and target_tag._tagger_unit
+        if tagger_unit then
+            smart_tag_system:cancel_tag(target_tag._id, tagger_unit, true)
         end
     end
 
@@ -309,7 +278,7 @@ function mod:auto_cancel_servo_skull_mark(dt, t, fixed_frame)
     local unit_data_extension = ScriptUnit_extension(marked_unit, "unit_data_system")
     local breed_data = unit_data_extension and unit_data_extension._breed
     local breed_name = breed_data and breed_data.name
-    local breed_settings = noospheric_command_breed_settings[breed_name]
+    local breed_settings = servo_skull_breed_settings[breed_name]
     local time_threshold, health_threshold
     if breed_settings and breed_settings.override then
         health_threshold = breed_settings.health_threshold or 0

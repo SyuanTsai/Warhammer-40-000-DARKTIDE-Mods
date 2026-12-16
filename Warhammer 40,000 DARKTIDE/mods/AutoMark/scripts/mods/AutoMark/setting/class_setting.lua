@@ -36,39 +36,48 @@ end
 local VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS = table_clone(DEFAULT_CLASS_SETTINGS)
 VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS.toggle_class = false
 VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS.interval = 0
-local veteran_focus_target_breed_priorities = VETERAN_FOCUS_TARGET_DEFAULT_CLASS_SETTINGS.breed_priorities
-veteran_focus_target_breed_priorities["chaos_mutator_daemonhost_passive"] = 0
-veteran_focus_target_breed_priorities["chaos_daemonhost_torment_passive"] = 0
 
 -- Adamant Companion Default Settings
 local ADAMANT_COMPANION_DEFAULT_CLASS_SETTINGS = table_clone(DEFAULT_CLASS_SETTINGS)
 ADAMANT_COMPANION_DEFAULT_CLASS_SETTINGS.toggle_class = false
 ADAMANT_COMPANION_DEFAULT_CLASS_SETTINGS.interval = 0
-local adamant_companion_breed_priorities = ADAMANT_COMPANION_DEFAULT_CLASS_SETTINGS.breed_priorities
-adamant_companion_breed_priorities["chaos_daemonhost_passive"] = 0
-adamant_companion_breed_priorities["chaos_mutator_daemonhost_passive"] = 0
-adamant_companion_breed_priorities["chaos_daemonhost_torment_passive"] = 0
-adamant_companion_breed_priorities["chaos_ogryn_houndmaster"] = 0
-adamant_companion_breed_priorities["chaos_poxwalker_bomber"] = 0
+do
+    local adamant_companion_breed_priorities = ADAMANT_COMPANION_DEFAULT_CLASS_SETTINGS.breed_priorities
+    for breed_name, _ in pairs(adamant_companion_breed_priorities) do
+        if string.find(breed_name, "_passive$") then
+            adamant_companion_breed_priorities[breed_name] = 0
+        end
+    end
+    adamant_companion_breed_priorities["chaos_ogryn_houndmaster"] = 0
+    adamant_companion_breed_priorities["chaos_poxwalker_bomber"] = 0
+end
 
 -- Cryptic Servo Skull Default Settings
 local CRYPTIC_SERVO_SKULL_DEFAULT_CLASS_SETTINGS = table_clone(DEFAULT_CLASS_SETTINGS)
 CRYPTIC_SERVO_SKULL_DEFAULT_CLASS_SETTINGS.toggle_class = false
 CRYPTIC_SERVO_SKULL_DEFAULT_CLASS_SETTINGS.interval = 0
-local cryptic_servo_skull_breed_priorities = CRYPTIC_SERVO_SKULL_DEFAULT_CLASS_SETTINGS.breed_priorities
-cryptic_servo_skull_breed_priorities["chaos_daemonhost_passive"] = 0
-cryptic_servo_skull_breed_priorities["chaos_mutator_daemonhost_passive"] = 0
-cryptic_servo_skull_breed_priorities["chaos_daemonhost_torment_passive"] = 0
-cryptic_servo_skull_breed_priorities["chaos_poxwalker_bomber"] = 0
+do
+    local cryptic_servo_skull_breed_priorities = CRYPTIC_SERVO_SKULL_DEFAULT_CLASS_SETTINGS.breed_priorities
+    for breed_name, _ in pairs(cryptic_servo_skull_breed_priorities) do
+        if string.find(breed_name, "_passive$") then
+            cryptic_servo_skull_breed_priorities[breed_name] = 0
+        end
+    end
+    cryptic_servo_skull_breed_priorities["chaos_poxwalker_bomber"] = 0
+end
 
 -- Dauntless Taunt Default Settings
 local DAUNTLESS_TAUNT_DEFAULT_CLASS_SETTINGS = table_clone(DEFAULT_CLASS_SETTINGS)
 DAUNTLESS_TAUNT_DEFAULT_CLASS_SETTINGS.toggle_class = false
 DAUNTLESS_TAUNT_DEFAULT_CLASS_SETTINGS.interval = 0
-local dauntless_taunt_breed_priorities = DAUNTLESS_TAUNT_DEFAULT_CLASS_SETTINGS.breed_priorities
-dauntless_taunt_breed_priorities["chaos_daemonhost_passive"] = 0
-dauntless_taunt_breed_priorities["chaos_mutator_daemonhost_passive"] = 0
-dauntless_taunt_breed_priorities["chaos_daemonhost_torment_passive"] = 0
+do
+    local dauntless_taunt_breed_priorities = DAUNTLESS_TAUNT_DEFAULT_CLASS_SETTINGS.breed_priorities
+    for breed_name, _ in pairs(dauntless_taunt_breed_priorities) do
+        if string.find(breed_name, "_passive$") then
+            dauntless_taunt_breed_priorities[breed_name] = 0
+        end
+    end
+end
 
 local function get_default_class_settings(class_name)
     if class_name == ADAMANT_COMPANION then
@@ -108,6 +117,24 @@ local function init_table(dest, source)
     return dest
 end
 
+local function force_priority_zero()
+    local cyber_mastiff_settings = auto_mark_settings[ADAMANT_COMPANION]
+    local cyber_mastiff_breed_priorities = cyber_mastiff_settings.breed_priorities
+    cyber_mastiff_breed_priorities["chaos_poxwalker_bomber"] = 0
+
+    local servo_skull_settings = auto_mark_settings[CRYPTIC_SERVO_SKULL]
+    local servo_skull_breed_priorities = servo_skull_settings.breed_priorities
+    servo_skull_breed_priorities["chaos_poxwalker_bomber"] = 0
+
+    local accusing_oratory_settings = auto_mark_settings[DAUNTLESS_TAUNT]
+    local accusing_oratory_breed_priorities = accusing_oratory_settings.breed_priorities
+    for breed_name, _ in pairs(accusing_oratory_breed_priorities) do
+        if string.find(breed_name, "_passive$") then
+            accusing_oratory_breed_priorities[breed_name] = 0
+        end
+    end
+end
+
 -- Init Auto Mark Settings
 function mod:init_auto_mark_settings()
     for class_name, _ in pairs(VALID_CLASSES) do
@@ -118,12 +145,7 @@ function mod:init_auto_mark_settings()
         init_table(class_settings, get_default_class_settings(class_name))
     end
 
-    local cyber_mastiff_settings = auto_mark_settings[ADAMANT_COMPANION]
-    local cyber_mastiff_breed_priorities = cyber_mastiff_settings.breed_priorities
-    cyber_mastiff_breed_priorities["chaos_poxwalker_bomber"] = 0
-    local servo_skull_settings = auto_mark_settings[CRYPTIC_SERVO_SKULL]
-    local servo_skull_breed_priorities = servo_skull_settings.breed_priorities
-    servo_skull_breed_priorities["chaos_poxwalker_bomber"] = 0
+    force_priority_zero()
 
     for class_name, _ in pairs(auto_mark_settings) do
         if not VALID_CLASSES[class_name] then
@@ -159,6 +181,7 @@ function mod:apply_to_all_classes(class_name)
             auto_mark_settings[other_class_name] = table_clone(auto_mark_settings[class_name])
         end
     end
+    force_priority_zero()
     mod:set("auto_mark_settings", auto_mark_settings, false)
 end
 
@@ -169,6 +192,7 @@ function mod:apply_to_normal_tag(class_name)
             auto_mark_settings[other_class_name] = table_clone(auto_mark_settings[class_name])
         end
     end
+    force_priority_zero()
     mod:set("auto_mark_settings", auto_mark_settings, false)
 end
 

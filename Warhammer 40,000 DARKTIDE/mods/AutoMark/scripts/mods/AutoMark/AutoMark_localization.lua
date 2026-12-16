@@ -52,6 +52,16 @@ local localization = {
         ["zh-cn"] = "模组开关通知",
         ["zh-tw"] = "模組開關通知",
     },
+    disable_double_tag = {
+        en = "Disable Double Tag",
+        ["zh-cn"] = "禁用双重标记",
+        ["zh-tw"] = "停用雙重標記",
+    },
+    disable_double_tag_description = {
+        en = "Disable the vanilla game's double tag function. Marking the same enemy twice in a row no longer triggers your class's special mark. Use this together with each class's dedicated special mark keybind below.",
+        ["zh-cn"] = "禁用原版游戏的双重标记：连续标记同一名敌人两次时，不再触发职业的特殊标记。用于配合下方各职业的特殊标记专用按键使用。",
+        ["zh-tw"] = "停用遊戲原版的雙重標記：連續標記同一名敵人兩次時，不再觸發職業的特殊標記。用於搭配下方各職業的特殊標記專用按鍵使用。",
+    },
     debug_mode = {
         en = "Debug Mode",
         ["zh-cn"] = "调试模式",
@@ -364,22 +374,16 @@ local localization = {
         ["zh-cn"] = "电容保留",
         ["zh-tw"] = "電容量保留",
     },
-    capacitance_retention_description = {
-        en = "While the Noospheric Command talent is active, all Servo-Skull Auto-Mark features (including Noospheric Command Boost) are disabled when remaining capacitance drops below the configured threshold.\n\n" ..
-            "This threshold supports negative values (including -0):\n" ..
-            "Non-negative values are checked directly against remaining capacitance.\n" ..
-            "For negative values, the actual threshold equals maximum ability charges plus the configured value.\n\n" ..
-            "Remaining capacitance is calculated as ability charge count plus current capacitance percentage.",
-        ["zh-cn"] = "当装备星语指令天赋时，若剩余电容低于所选阈值，将禁用所有伺服颅骨自动标记功能，包括星语指令增强。\n\n" ..
-            "本阈值支持设置为负值（含-0）：\n" ..
-            "阈值为非负数时，直接以剩余电容数值判定。\n" ..
-            "阈值为负数时，实际阈值等于技能最大充能次数加上设定值。\n\n" ..
-            "剩余电容等于技能充能次数加上当前电容百分比。",
-        ["zh-tw"] = "當啟用心智網指令時，若剩餘電容量低於所選門檻，將停用所有伺服顱骨自動標記功能，包含心智網指令強化。\n\n" ..
-            "本門檻支援設定為負值（含-0）：\n" ..
-            "門檻為非負數時，直接以剩餘電容量數值判定。\n" ..
-            "門檻為負數時，實際門檻等於技能最大充能次數加上設定值。\n\n" ..
-            "剩餘電容量等於技能充能次數加上當前電容量百分比。",
+    capacitance_retention_tooltip = {
+        en = "While the Noospheric Command talent is active, the Servo-Skull will not mark enemies when your remaining capacitance is below the threshold, and Noospheric Command Boost is blocked as well.\n\n" ..
+            "Thresholds can be set separately for elites, specials and bosses. When the override is enabled for a single enemy, that enemy uses its own threshold instead, but only while the master toggle is enabled. Turning the master toggle off disables the override as well.\n\n" ..
+            "This threshold supports negative values (including -0): non-negative values are compared directly against the remaining capacitance, and for negative values the actual threshold equals the full charge percentage plus the configured value. For example, a Skitarius has 3 charges by default, so maximum capacitance equals 300%%; setting the threshold to -100%% makes the actual threshold 200%%.",
+        ["zh-cn"] = "装备星语指令天赋时，若剩余电容低于阈值，伺服颅骨将不会标记敌人，星语指令增强同样会被阻止。\n\n" ..
+            "精英、特殊、首领可分别设置阈值。为单个敌人启用覆盖后，该敌人使用自己的阈值判定，但需总开关处于开启状态；总开关关闭时，覆盖设置同样不会生效。\n\n" ..
+            "本阈值支持设置为负值（含-0）：非负值直接与剩余电容比较；负值时实际阈值等于满充能百分比加上设定值。例如护教军默认有 3 次充能，则最大电容相当于 300%%，阈值设置为 -100%% 时，实际阈值等于 200%%。",
+        ["zh-tw"] = "裝備心智網指令天賦時，若剩餘電容量低於閾值，伺服顱骨將不會標記敵人，心智網指令強化同樣會被阻止。\n\n" ..
+            "精英、特殊、首領可分別設定閾值。為單一敵人啟用覆蓋後，該敵人使用自己的閾值判定，但需總開關處於啟用狀態；總開關關閉時，覆蓋設定同樣不會生效。\n\n" ..
+            "本閾值支援設定為負值（含-0）：非負值直接與剩餘電容量比較；負值時實際閾值等於滿充能百分比加上設定值。例如護教軍預設有 3 次充能，則最大電容量相當於 300%%，閾值設定為 -100%% 時，實際閾值等於 200%%。",
     },
     capacitance_retention_elite_threshold_description = {
         en = "Set Capacitance Retention Threshold for elites.",
@@ -868,6 +872,61 @@ local localization = {
         ["zh-cn"] = "见习修女 控诉布道",
         ["zh-tw"] = "見習修女 定罪演說",
     },
+    dauntless_settings = {
+        en = "Sister Novitiate Settings",
+        ["zh-cn"] = "见习修女设置",
+        ["zh-tw"] = "見習修女設定",
+    },
+    accusing_oratory_mark_keybind = {
+        en = "Accusing Oratory Mark Keybind",
+        ["zh-cn"] = "控诉布道标记按键",
+        ["zh-tw"] = "定罪演說標記按鍵",
+    },
+    accusing_oratory_mark_keybind_description = {
+        en = "Dedicated key for Accusing Oratory Mark. As Sister Novitiate, you can now use both normal enemy mark and Accusing Oratory mark at the same time.\n\n" ..
+            "When " .. highlight("Companion Target Tag") ..
+            " is set to " .. highlight("Press Once") ..
+            ", this function becomes a normal enemy mark.",
+        ["zh-cn"] = "控诉布道标记专用按键，现在你可以作为见习修女，同时使用普通敌人标记和控诉布道标记了。\n\n" ..
+            "当" .. highlight("伙伴目标标记") ..
+            "设置为" .. highlight("按一次") ..
+            "时，此功能变为普通敌人标记。",
+        ["zh-tw"] = "定罪演說標記專用按鍵，身為見習修女，你現在可同時使用一般敵人標記與定罪演說標記。\n\n" ..
+            "當" .. highlight("同伴目標標記方式") ..
+            "設為" .. highlight("按一次") ..
+            "時，此功能會變為一般敵人標記。",
+    },
+    accusing_oratory_mark_ignore_unaggroed_description = {
+        en = "When enabled, Accusing Oratory Auto-Mark will not mark enemies that are not alerted.",
+        ["zh-cn"] = "当启用时，控诉布道自动标记将不会标记未警觉的敌人。",
+        ["zh-tw"] = "當啟用時，定罪演說自動標記將不會標記未觸發警戒的敵人。",
+    },
+    accusing_oratory_mark_rescue_only = {
+        en = "Halt the Atrocity",
+        ["zh-cn"] = "喝止暴行",
+        ["zh-tw"] = "喝止暴行",
+    },
+    accusing_oratory_mark_rescue_only_description = {
+        en = "When enabled, Accusing Oratory Mark only auto-marks enemies that are currently pouncing, charging or grabbing a teammate, such as Pox Hounds, Mutants and Chaos Spawns. When disabled, all enemies matching the priority settings can be marked.",
+        ["zh-cn"] = "当启用时，控诉布道只会自动标记正在扑倒、冲撞、抓取队友的敌人，如瘟疫猎犬、变种人、混沌卵。关闭后，将按优先级标记所有符合条件的敌人。",
+        ["zh-tw"] = "當啟用時，定罪演說只會自動標記正在撲倒、衝撞、抓取隊友的敵人，如瘟疫獵犬、變種人、混沌魔物。關閉後，將依優先設定自動標記所有符合條件的敵人。",
+    },
+    accusing_oratory_mark_faith_threshold = {
+        en = "Faith Threshold",
+        ["zh-cn"] = "信仰阈值",
+        ["zh-tw"] = "信仰閾值",
+    },
+    accusing_oratory_mark_faith_threshold_tooltip = {
+        en = "When remaining Faith is below the threshold, Accusing Oratory will not mark enemies.\n\n" ..
+            "This threshold supports negative values (including -0): non-negative values are compared directly against the remaining Faith, and for negative values the actual threshold equals the maximum Faith plus the configured value.\n\n" ..
+            "Each enemy can use its own threshold. Once the override is enabled for an enemy, that value replaces the global threshold.",
+        ["zh-cn"] = "当剩余信仰值低于阈值时，控诉布道将不会标记敌人。\n\n" ..
+            "本阈值支持设置为负值（含-0）：非负值直接与剩余信仰值比较；负值时实际阈值等于最大信仰值加上设定值。\n\n" ..
+            "每个敌人可单独设置阈值。为该敌人启用覆盖后，将使用其自身阈值，不再使用全局阈值。",
+        ["zh-tw"] = "當剩餘信仰值低於閾值時，定罪演說將不會標記敵人。\n\n" ..
+            "本閾值支援設定為負值（含-0）：非負值直接與剩餘信仰值比較；負值時實際閾值等於最大信仰值加上設定值。\n\n" ..
+            "每個敵人可單獨設定閾值。為該敵人啟用覆蓋後，將使用其自身閾值，不再使用全域閾值。",
+    },
 }
 
 local function is_localization_valid(text)
@@ -881,7 +940,7 @@ local function add_breed_localization(breed_name, breed_data, is_passive)
             localization[breed_name .. "_passive"] = {
                 en = text .. " (Dormant)",
                 ["zh-cn"] = text .. "(休眠)",
-                ["zh-tw"] = text .. "（休眠）",
+                ["zh-tw"] = text .. "(休眠)",
             }
         elseif breed_name == "chaos_mutator_ritualist" then
             localization[breed_name] = {
@@ -893,7 +952,7 @@ local function add_breed_localization(breed_name, breed_data, is_passive)
             localization[breed_name] = {
                 en = text .. " (Mutator)",
                 ["zh-cn"] = text .. "(变异体)",
-                ["zh-tw"] = text .. "（變異體）",
+                ["zh-tw"] = text .. "(變異體)",
             }
         else
             localization[breed_name] = { en = text }

@@ -1,41 +1,39 @@
 ---@class AutoMarkMod:DMFMod
-local mod                                  = get_mod("AutoMark")
-local context                              = mod.context
-local mark_context                         = mod.mark_context
-local TAG_NAMES                            = mod.TAG_NAMES
-local mod_settings                         = mod.settings
-local companion_cancel_mark_breed_settings = mod.companion_cancel_mark_breed_settings
+local mod                          = get_mod("AutoMark")
+local context                      = mod.context
+local mark_context                 = mod.mark_context
+local TAG_NAMES                    = mod.TAG_NAMES
+local mod_settings                 = mod.settings
+local cyber_mastiff_breed_settings = mod.cyber_mastiff_breed_settings
 
 -- Imports
-local TalentSettings                       = require("scripts/settings/talent/talent_settings")
-local NetworkLookup                        = require("scripts/network_lookup/network_lookup")
-local cryptic_talent_settings              = TalentSettings.cryptic
-local noospheric_command_duration          = cryptic_talent_settings.servo_skull_shooting_tagging.duration
+local TalentSettings               = require("scripts/settings/talent/talent_settings")
+local NetworkLookup                = require("scripts/network_lookup/network_lookup")
+local cryptic_talent_settings      = TalentSettings.cryptic
+local noospheric_command_duration  = cryptic_talent_settings.servo_skull_shooting_tagging.duration
 
 -- Global Cache
-local CLASS                                = CLASS
-local ScriptUnit                           = ScriptUnit
-local Managers                             = Managers
+local CLASS                        = CLASS
+local ScriptUnit                   = ScriptUnit
+local Managers                     = Managers
 
 -- Delay for Server Latency, Interval for Auto Mark
-local AUTO_MARK_DELAY                      = 0.5
-local AUTO_MARK_INTERVAL                   = 0.2
-local ENEMY_TAG_DELAY                      = 3
-local PRIORITY_SWITCH_COOLDOWN             = 0.3
-local FOCUS_TARGET_DELAY                   = 1.5
+local AUTO_MARK_INTERVAL           = 0.1
+local ENEMY_TAG_DELAY              = 3
+local PRIORITY_SWITCH_COOLDOWN     = 0.2
+local FOCUS_TARGET_DELAY           = 1.5
 
 -- set delay and interval for auto mark
 local function on_set_tag(tag_context)
     -- mark_context.auto_mark_interval = AUTO_MARK_INTERVAL
-    tag_context.delay = AUTO_MARK_DELAY
+    tag_context.delay = context.latest_ping + 0.05
     tag_context.delay_times = tag_context.delay_times + 1
 end
 
 -- record manual marked unit
 function mod:on_manual_mark(tag_context, target_unit)
     mod:print_debug("manual mark unit:", target_unit)
-    tag_context.manual_unit = target_unit
-    tag_context.manual_unit_expired_time = mod:get_latest_fixed_time() + 1
+    tag_context.manual_units[target_unit] = mod:get_latest_fixed_time() + context.latest_ping + 0.05
 end
 
 -- cancel mark by tag id
@@ -55,28 +53,20 @@ function mod:cancel_mark(tag_id)
 end
 
 local function cancel_player_tags_on_enemy(tag_name, player_unit, target_unit, smart_tag_system)
-    if tag_name ~= TAG_NAMES.COMPANION_TAG and tag_name ~= TAG_NAMES.VETERAN_TAG and tag_name ~= TAG_NAMES.SERVO_SKULL_TAG and tag_name ~= TAG_NAMES.SISTER_TAG then
-        return
-    end
-
     local target_tag_ids = smart_tag_system:unit_tag_ids(target_unit)
     if not target_tag_ids or #target_tag_ids <= 0 then
         return
     end
 
-    local player_enemy_tag = mark_context[TAG_NAMES.ENEMY_TAG].tag
-    local player_enemy_tag_id = player_enemy_tag and player_enemy_tag._id
-    local player_special_tag = mark_context[tag_name].tag
-    local player_special_tag_id = player_special_tag and player_special_tag._id
-    if not player_enemy_tag_id and not player_special_tag_id then
-        return
-    end
-
     for i = #target_tag_ids, 1, -1 do
         local target_tag_id = target_tag_ids[i]
-        if target_tag_id == player_enemy_tag_id or target_tag_id == player_special_tag_id then
-            mod:print_debug("Cancel Player Mark On Enemy", target_tag_id, target_unit)
-            smart_tag_system:cancel_tag(target_tag_id, player_unit, true)
+        local target_tag = smart_tag_system:tag_by_id(target_tag_id)
+        if target_tag and target_tag._tagger_unit == player_unit then
+            local template_name = target_tag._template.name
+            if template_name == TAG_NAMES.ENEMY_TAG or template_name == tag_name then
+                mod:print_debug("Cancel Player Mark On Enemy", template_name, target_unit)
+                smart_tag_system:cancel_tag(target_tag_id, player_unit, true)
+            end
         end
     end
 end
@@ -103,9 +93,6 @@ function mod:set_auto_mark(tag_name, target_unit)
     end
 
     cancel_player_tags_on_enemy(tag_name, player_unit, target_unit, smart_tag_system)
-
-    mod:print_debug("Auto Mark", tag_name, target_unit)
-    on_set_tag(tag_context)
     local template_name_id = NetworkLookup.smart_tag_templates[tag_name]
     if smart_tag_system._is_server then
         local ext = smart_tag_system._unit_extension_data[target_unit];
@@ -113,13 +100,45 @@ function mod:set_auto_mark(tag_name, target_unit)
             return
         end
 
+        on_set_tag(tag_context)
+        mod:print_debug("Auto Mark", tag_name, target_unit)
         local tag_id = smart_tag_system:_generate_tag_id()
         local tag = smart_tag_system:_create_tag_locally(tag_id, tag_name, player_unit, target_unit)
         smart_tag_system:_server_check_tag_group_limit(player_unit, tag:group())
         Managers.state.game_session:send_rpc_clients("rpc_set_smart_tag", tag_id, template_name_id, player_unit_id, target_unit_id)
     else
+        on_set_tag(tag_context)
+        mod:print_debug("Auto Mark", tag_name, target_unit)
         Managers.state.game_session:send_rpc_server("rpc_request_set_smart_tag", template_name_id, player_unit_id, target_unit_id)
     end
+end
+
+function mod:enemy_mark_callback()
+    local smart_tag_system = context.smart_tag_system
+    if not smart_tag_system then
+        return
+    end
+
+    local target_unit = mod:find_target_unit()
+    if not target_unit then
+        return
+    end
+
+    local target_tag_ids = smart_tag_system:unit_tag_ids(target_unit)
+    if not target_tag_ids then
+        return
+    end
+
+    for i = 1, #target_tag_ids do
+        local target_tag_id = target_tag_ids[i]
+        local target_tag = smart_tag_system:tag_by_id(target_tag_id)
+        if target_tag and target_tag._template.name ~= TAG_NAMES.ENEMY_TAG then
+            return
+        end
+    end
+
+    local tag_name = TAG_NAMES.ENEMY_TAG
+    mod:set_manual_mark(tag_name, target_unit)
 end
 
 function mod:set_manual_mark(tag_name, target_unit)
@@ -131,7 +150,6 @@ function mod:set_manual_mark(tag_name, target_unit)
     end
 
     cancel_player_tags_on_enemy(tag_name, player_unit, target_unit, smart_tag_system)
-
     smart_tag_system:set_tag(tag_name, player_unit, target_unit)
 end
 
@@ -147,6 +165,7 @@ mod:hook(CLASS.SmartTagSystem, "set_tag",
                 on_set_tag(tag_context)
             end
         end
+
         return func(self, template_name, tagger_unit, target_unit, ...)
     end)
 
@@ -174,7 +193,6 @@ mod:hook_safe(CLASS.SmartTag, "init",
             return
         end
 
-        mod:print_debug("init smart tag", tag_name)
         mark_context.auto_mark_interval = AUTO_MARK_INTERVAL
         -- refresh delay and set cooldown
         tag_context.tag = self
@@ -188,15 +206,15 @@ mod:hook_safe(CLASS.SmartTag, "init",
             tag_context.delay_times = 0
         end
         -- check if the tag is manual
-        tag_context.is_manual = tag_context.manual_unit == target_unit
-        tag_context.manual_unit = nil
+        tag_context.is_manual = not not tag_context.manual_units[target_unit]
+        mod:print_debug("init smart tag", tag_name, "is manual:", tag_context.is_manual)
 
         if tag_name == TAG_NAMES.COMPANION_TAG then
             tag_context.pounce_start_time = nil
             local target_data_extension = ScriptUnit.extension(target_unit, "unit_data_system")
             local target_breed_data = target_data_extension and target_data_extension._breed
             local breed_name = target_breed_data and target_breed_data.name
-            local breed_settings = companion_cancel_mark_breed_settings[breed_name]
+            local breed_settings = cyber_mastiff_breed_settings[breed_name]
             if breed_settings and breed_settings.override then
                 tag_context.is_cancelable = true
             else
@@ -208,7 +226,6 @@ mod:hook_safe(CLASS.SmartTag, "init",
                     tag_context.is_cancelable = mod_settings.companion_cancel_mark_non_human
                 end
             end
-            delay_normal_tag()
         elseif tag_name == TAG_NAMES.SERVO_SKULL_TAG then
             tag_context.shoot_start_time = nil
             if context.has_noospheric_command then
@@ -216,7 +233,6 @@ mod:hook_safe(CLASS.SmartTag, "init",
             else
                 tag_context.noospheric_command_next_time = math.huge
             end
-            delay_normal_tag()
         elseif tag_name == TAG_NAMES.VETERAN_TAG then
             if tag_context.switch_melee_unit == target_unit then
                 tag_context.is_switch_melee = true
@@ -230,7 +246,9 @@ mod:hook_safe(CLASS.SmartTag, "init",
             end
             tag_context.switch_melee_unit = nil
             tag_context.switch_range_unit = nil
-        elseif tag_name == TAG_NAMES.ENEMY_TAG then
+        end
+
+        if tag_name == TAG_NAMES.ENEMY_TAG then
             if context.class_name == "veteran" and context.has_focus_target then
                 local veteran_tag_context = mark_context[TAG_NAMES.VETERAN_TAG]
                 veteran_tag_context.tag = self
@@ -239,6 +257,8 @@ mod:hook_safe(CLASS.SmartTag, "init",
                 veteran_tag_context.priority_switch_cooldown = PRIORITY_SWITCH_COOLDOWN
                 veteran_tag_context.is_manual = tag_context.is_manual
             end
+        else
+            delay_normal_tag()
         end
     end)
 
@@ -263,19 +283,19 @@ mod:hook(CLASS.SmartTag, "destroy",
             if tag_name == TAG_NAMES.COMPANION_TAG then
                 tag_context.pounce_start_time = nil
                 tag_context.is_cancelable = false
-                delay_normal_tag()
             elseif tag_name == TAG_NAMES.SERVO_SKULL_TAG then
                 tag_context.shoot_start_time = nil
                 tag_context.noospheric_command_next_time = math.huge
-                delay_normal_tag()
             elseif tag_name == TAG_NAMES.VETERAN_TAG then
                 if tag_context.is_switch_melee and tag_context.cooldown < FOCUS_TARGET_DELAY then
                     tag_context.cooldown = FOCUS_TARGET_DELAY
                 end
                 tag_context.is_switch_melee = false
                 tag_context.is_switch_range = false
-            elseif tag_name == TAG_NAMES.ENEMY_TAG then
-                if context.class_name == "veteran" and context.has_focus_target then
+            end
+
+            if tag_name == TAG_NAMES.ENEMY_TAG then
+                if context.class_name == "veteran" then
                     local veteran_tag_context = mark_context[TAG_NAMES.VETERAN_TAG]
                     if veteran_tag_context.tag == self then
                         veteran_tag_context.tag = nil
@@ -287,6 +307,8 @@ mod:hook(CLASS.SmartTag, "destroy",
                         end
                     end
                 end
+            else
+                delay_normal_tag()
             end
         end
 
@@ -320,5 +342,12 @@ mod:hook_safe(CLASS.AttackReportManager, "add_attack_result",
                 tag_context.shoot_start_time = mod:get_latest_fixed_time()
                 mod:print_debug("shoot start time:", tag_context.shoot_start_time)
             end
+        end
+    end)
+
+mod:hook_safe(CLASS.HudElementSmartTagging, "_on_tag_start",
+    function(self, t)
+        if mod_settings.disable_double_tag then
+            self._tag_context.is_double_tap = false
         end
     end)

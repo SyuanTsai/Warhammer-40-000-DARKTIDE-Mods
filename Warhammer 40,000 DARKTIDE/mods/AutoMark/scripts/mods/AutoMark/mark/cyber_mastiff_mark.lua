@@ -1,70 +1,40 @@
 ---@class AutoMarkMod:DMFMod
-local mod                                  = get_mod("AutoMark")
-local context                              = mod.context
-local mod_settings                         = mod.settings
-local mark_context                         = mod.mark_context
-local TAG_NAMES                            = mod.TAG_NAMES
-local companion_cancel_mark_breed_settings = mod.companion_cancel_mark_breed_settings
-local DISABLING_TYPES                      = mod.DISABLING_TYPES
+local mod                          = get_mod("AutoMark")
+local context                      = mod.context
+local mod_settings                 = mod.settings
+local mark_context                 = mod.mark_context
+local TAG_NAMES                    = mod.TAG_NAMES
+local cyber_mastiff_breed_settings = mod.cyber_mastiff_breed_settings
+local DISABLING_TYPES              = mod.DISABLING_TYPES
 
 -- Imports
-local Health                               = require("scripts/utilities/health")
+local Health                       = require("scripts/utilities/health")
 
 -- Global Cache
-local CLASS                                = CLASS
-local HEALTH_ALIVE                         = HEALTH_ALIVE
-local Managers                             = Managers
-local callback                             = callback
-local Unit_world_position                  = Unit.world_position
-local Vector3_distance_squared             = Vector3.distance_squared
-local ScriptUnit_extension                 = ScriptUnit.extension
+local CLASS                        = CLASS
+local HEALTH_ALIVE                 = HEALTH_ALIVE
+local Managers                     = Managers
+local callback                     = callback
+local Unit_world_position          = Unit.world_position
+local Vector3_distance_squared     = Vector3.distance_squared
+local ScriptUnit_extension         = ScriptUnit.extension
 
 -- Outline Name For Execution Order Detection
-local EXECUTION_ORDER_OUTLINE_NAME         = "adamant_mark_target"
-local CANCEL_INTERVAL                      = 0.5
+local EXECUTION_ORDER_OUTLINE_NAME = "adamant_mark_target"
+local CANCEL_INTERVAL              = 0.5
 
 -- Callback Function for Companion Mark
 local function companion_mark_callback()
-    local smart_tag_system = context.smart_tag_system
-    if not smart_tag_system then
+    local target_unit = mod:find_target_unit()
+    if not target_unit then
         return
     end
 
-    local target_unit = mod:find_target_unit()
-    if not target_unit then
+    if mod:is_poxburster(target_unit) then
         return
     end
 
     local tag_name = TAG_NAMES.COMPANION_TAG
-    mod:set_manual_mark(tag_name, target_unit)
-end
-
--- Callback Function for Enemy Mark
-local function enemy_mark_callback()
-    local smart_tag_system = context.smart_tag_system
-    if not smart_tag_system then
-        return
-    end
-
-    local target_unit = mod:find_target_unit()
-    if not target_unit then
-        return
-    end
-
-    local target_tag_ids = smart_tag_system:unit_tag_ids(target_unit)
-    if not target_tag_ids then
-        return
-    end
-
-    for i = 1, #target_tag_ids do
-        local target_tag_id = target_tag_ids[i]
-        local target_tag = smart_tag_system:tag_by_id(target_tag_id)
-        if target_tag and target_tag._template.name ~= TAG_NAMES.ENEMY_TAG then
-            return
-        end
-    end
-
-    local tag_name = TAG_NAMES.ENEMY_TAG
     mod:set_manual_mark(tag_name, target_unit)
 end
 
@@ -79,7 +49,7 @@ mod.companion_mark = function()
         local cb = callback(companion_mark_callback)
         Managers.state.game_mode:register_physics_safe_callback(cb)
     elseif companion_command_tap == "single" then
-        local cb = callback(enemy_mark_callback)
+        local cb = callback(mod.enemy_mark_callback)
         Managers.state.game_mode:register_physics_safe_callback(cb)
     end
 end
@@ -163,7 +133,7 @@ function mod:auto_cancel_companion_mark(dt, t)
     local unit_data_extension = ScriptUnit_extension(marked_unit, "unit_data_system")
     local breed_data = unit_data_extension and unit_data_extension._breed
     local breed_name = breed_data and breed_data.name
-    local breed_settings = companion_cancel_mark_breed_settings[breed_name]
+    local breed_settings = cyber_mastiff_breed_settings[breed_name]
     local health_threshold, time_threshold, distance_threshold
     if breed_settings and breed_settings.override then
         health_threshold = breed_settings.health_threshold or 0
@@ -211,9 +181,8 @@ function mod:auto_cancel_companion_mark(dt, t)
             goto exit
         end
 
-        local POSITION_LOOKUP = POSITION_LOOKUP
-        local companion_position = POSITION_LOOKUP[companion_unit] or Unit_world_position(companion_unit, 1)
-        local player_position = POSITION_LOOKUP[player_unit] or Unit_world_position(player_unit, 1)
+        local companion_position = Unit_world_position(companion_unit, 1)
+        local player_position = Unit_world_position(player_unit, 1)
         if not companion_position or not player_position then
             goto exit
         end
