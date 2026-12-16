@@ -3,3 +3,4 @@
 "AI Prompt/*.md" text eol=lf
 .hash/*.hash text eol=lf
 .hash/*.pending.hash text eol=lf
+.github/actions/setup-luajit/*.sh text eol=lf

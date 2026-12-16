@@ -29,10 +29,10 @@ runs:
         LUAJIT_COMMIT: ${{ steps.config.outputs.commit }}
         LUAJIT_REPOSITORY: ${{ steps.config.outputs.repository }}
         LUAJIT_SOURCE: ${{ runner.temp }}/luajit-${{ runner.os }}-${{ steps.config.outputs.commit }}
+        VERIFY_HEAD: ${{ github.action_path }}/verify-head.sh
       run: |
         git clone --filter=blob:none "$LUAJIT_REPOSITORY" "$LUAJIT_SOURCE"
-        git -C "$LUAJIT_SOURCE" checkout --detach "$LUAJIT_COMMIT"
-        test "$(git -C "$LUAJIT_SOURCE" rev-parse HEAD)" = "$LUAJIT_COMMIT"
+        bash "$VERIFY_HEAD"
         make -C "$LUAJIT_SOURCE" -j
     - name: Verify pinned LuaJIT
       shell: bash
