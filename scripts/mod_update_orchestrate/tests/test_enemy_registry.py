@@ -848,7 +848,10 @@ class AnotherScoreboardSkillReplayTests(unittest.TestCase):
                            "nexus-1203", self.temp / "cache")
         (self.repo / "localization-run").mkdir()
         with self.assertRaises(LocalizationBlocked) as blocked:
-            loc.generate({"AnotherScoreboard.mod": b"return {}\n", LOC: self.new_loc})
+            # Without the registry in NEW the backfill never runs (SYP-942 scope), so NEW carries the loop line
+            # itself; the block must still name the missing registry source.
+            loc.generate({"AnotherScoreboard.mod": b"return {}\n",
+                          LOC: self.new_loc.replace(LOOP_ZH_CN, LOOP_ZH_CN + LOOP_ZH_TW)})
         self.assertIn("enemy_registry_source_unavailable", [reason.code for reason in blocked.exception.block.reasons])
         self.assertFalse(loc.enemy_registry_staged)
 
