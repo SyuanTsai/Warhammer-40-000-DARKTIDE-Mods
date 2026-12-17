@@ -500,7 +500,8 @@ local function _add_player_header_passes(passes, players, ids, layout, ox, heade
             passes[#passes + 1] = _rect(col_x, header_y, BASE_Z + 6, col_w, bar_h, name_color)
         end
 
-        local name_len = layout.w < VIEW_W and 14 or 18
+        -- Darktide's own name limit; the font below shrinks a long name to the column.
+        local name_len = 18
         if icon then
             passes[#passes + 1] = _txt("player_icon_" .. pi, icon, col_x, content_y + (simple and 0 or _scaled(2)),
                 BASE_Z + 8, col_w, icon_h, "itc_novarese_bold",

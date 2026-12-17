@@ -38,6 +38,10 @@ local COLUMN_GAP = 14
 local FOOTER_GAP = 8
 local FOOTER_H = 52
 local MAX_PLAYERS = 4
+-- Darktide's own name limit. A row fits FIT_NAME_LENGTH of the widest characters at ROW_FONT, so a
+-- longer name gets a font that much smaller instead of being cut.
+local MAX_NAME_LENGTH = 18
+local FIT_NAME_LENGTH = 14
 
 local C = Themes.by_id[Themes.default].colors.boss
 local PLAYER_COLORS = Themes.player_colors
@@ -225,7 +229,7 @@ local function _player_display(aid, fallback_index)
     return aid, PLAYER_COLORS[fallback_index] or C.text, nil
 end
 
-local function _set_popup_content(widget, data, settings)
+local function _set_popup_content(widget, data, settings, scale)
     widget.content.title = data.display_name or data.breed_name or "Boss"
     widget.content.marks = data.marks and table.concat(mod.boss_marks_names(data.marks), ", ") or ""
 
@@ -240,10 +244,14 @@ local function _set_popup_content(widget, data, settings)
             -- Markup first, as the scoreboard header does: a bot's name carries a coloured "[BOT]", and cutting
             -- through the markup dropped the tag.
             name = name:gsub("{#[^}]*}", "")
-            if utf8_string_length(name) > 14 then
-                name = utf8_sub_string(name, 1, 14)
+            if utf8_string_length(name) > MAX_NAME_LENGTH then
+                name = utf8_sub_string(name, 1, MAX_NAME_LENGTH)
             end
         end
+
+        local name_length = utf8_string_length(name)
+        widget.style["player_" .. i].font_size = ROW_FONT * math_max(scale, 0.1)
+            * (name_length > FIT_NAME_LENGTH and FIT_NAME_LENGTH / name_length or 1)
 
         widget.content["player_icon_" .. i] = archetype_icon or ""
         widget.content["player_" .. i] = name
@@ -374,6 +382,7 @@ end
 
 HudElementBossPopup.show = function(self, data, x_offset, y_offset, scale)
     self._popup_data = data
+    self._popup_scale = scale
 
     local settings = mod.get_cached_settings()
     local player_count = data and data.players and #data.players or 0
@@ -385,7 +394,7 @@ HudElementBossPopup.show = function(self, data, x_offset, y_offset, scale)
     self._widget.offset[2] = -(y_offset or 0)
     self._widget.style.background.color[1] = settings.boss_popup_bg_opacity or 0
 
-    _set_popup_content(self._widget, data or {}, settings)
+    _set_popup_content(self._widget, data or {}, settings, scale)
     self._widget.visible = true
     self._widget.dirty = true
 end
@@ -406,7 +415,7 @@ end
 HudElementBossPopup.update = function(self, dt, t, ui_renderer, render_settings, input_service)
     local settings = mod.get_cached_settings()
     if _apply_theme(self, settings.scoreboard_theme) and self._popup_data then
-        _set_popup_content(self._widget, self._popup_data, settings)
+        _set_popup_content(self._widget, self._popup_data, settings, self._popup_scale or 1)
     end
 
     HudElementBossPopup.super.update(self, dt, t, ui_renderer, render_settings, input_service)

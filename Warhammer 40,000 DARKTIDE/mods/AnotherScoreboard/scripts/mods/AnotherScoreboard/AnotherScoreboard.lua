@@ -687,6 +687,10 @@ local function _player_from_unit(unit)
     if not unit then return nil end
     local cached = _unit_to_player[unit]
     if cached then return cached end
+    -- The game passes the Player itself as a debuff's owner_unit in places (Purifying Flame,
+    -- dauntless_buff_templates: `local player_unit = template_context.player`). The host sees it
+    -- on the debuff and as the attacker of its ticks; a client gets neither (Sourceless).
+    if type(unit) == "table" and type(unit.account_id) == "function" then return unit end
 
     local player_unit_spawn = Managers.state and Managers.state.player_unit_spawn
     local owner = player_unit_spawn and player_unit_spawn:owner(unit)
@@ -2971,10 +2975,16 @@ local function _hook_minion_buff_extension(MinionBuffExtension)
         local was_active = group and _debuff_group_active(self, group)
             or template_name and self:has_buff_using_buff_template(template_name)
         local sourceless = _Sourceless.is_sourceless(template_name)
-        local had_instance = sourceless and self:has_buff_using_buff_template(template_name)
+        local owned_dot = _Sourceless.is_owned_dot(template_name)
+        local had_instance = (sourceless or owned_dot) and self:has_buff_using_buff_template(template_name)
         local index = func(self, template, t, from_server_correction, ...)
         local player = owner_unit and _player_from_unit(owner_unit)
         local aid = player and _account_id(player)
+
+        if owned_dot and index and not had_instance then
+            -- Its ticks lose their attacker when the owner unit is destroyed before the debuff ends.
+            _Sourceless.on_dot_created(self._unit, template_name, aid)
+        end
 
         if not group and (aid or sourceless) then
             group = _debuff_group_for_template(template, true)
@@ -3016,7 +3026,7 @@ function(func, self, damage_profile, attacked_unit, attacking_unit,
     end
     local attacked_data = attacked_unit and ScriptUnit.has_extension(attacked_unit, "unit_data_system")
     local attacked_breed = attacked_data and attacked_data:breed()
-    -- Ticks of a debuff the game added without an owner have no attacker.
+    -- Ticks of a debuff the game added without an owner, or whose owner unit is gone, have no attacker.
     local sourceless_aid = not attacking_unit and attacked_unit and damage_profile
         and _Sourceless.dot_owner(attacked_unit, damage_profile.name)
     if sourceless_aid then
@@ -3034,6 +3044,14 @@ function(func, self, damage_profile, attacked_unit, attacking_unit,
         _Stats.apply_enemy_damage(attacked_unit, damage, attack_result, mod._enemy_health, attacked_breed)
     end
     local attacked_player = Breed.is_player(attacked_breed) and _player_from_unit(attacked_unit) or nil
+    if attacked_player and attacking_unit and not player then
+        -- A talent can put a debuff with no owner on the enemy that hits its player.
+        local archetype_name = _player_archetype_name(attacked_player)
+        if _Sourceless.tracks_victim(archetype_name) then
+            _Sourceless.on_victim(attacking_unit, _account_id(attacked_player), archetype_name, attacked_player,
+                _gameplay_time())
+        end
+    end
     if attacked_player and _Stats then
         _Stats.handle_player_attacked(player and aid, _account_id(attacked_player), damage,
             attack_result, attack_type, damage_profile)

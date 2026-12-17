@@ -720,10 +720,10 @@
 
 ### [Another Scoreboard](https://www.nexusmods.com/warhammer40kdarktide/mods/1203)
     新型記分板
-- MOD 網站最後更新日期：Last updated 15 December 2026, 03:26AM
-- MOD 版本：2.8.0
-- MOD 檔案名稱：AnotherScoreboard 1203 2.8.0 2026-12-14T19-26Z 29Sw89OQj.zip
-- 手動維護最後下載日期：2026-12-16
+- MOD 網站最後更新日期：Last updated 16 December 2026, 05:00PM
+- MOD 版本：2.8.1
+- MOD 檔案名稱：AnotherScoreboard 1203 2.8.1 2026-12-16T09-00Z amZIYmeuF
+- 手動維護最後下載日期：2026-12-17
 - Nexus MOD ID: 1203
 - Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1203
 - Nexus page version: 2.8.0
