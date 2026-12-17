@@ -554,9 +554,9 @@ return {
     loc_track_damage_view_tactical_end = { en = Localize("loc_achievement_mission_scripture_recovery_name") .. " + " .. Localize("loc_keyboard_input_tab") .. " + " .. Localize("loc_hud_presence_end_of_round") },
 
     loading_overlay_mode = { en = Localize("loc_ingame_tactical_overlay") .. ": " .. Localize("loc_wait_reason_other_player") },
-    loc_loading_overlay_always = { en = Localize("loc_player_stats_element_interaction_show") },
+    loc_loading_overlay_always = { en = Localize("loc_player_stats_element_interaction_show"), ["zh-tw"] = "顯示" },
     loc_loading_overlay_hotkey = { en = Localize("loc_keyboard_input_tab") .. " (" .. Localize("loc_setting_controller_layout_default") .. ")" },
-    loc_loading_overlay_off = { en = Localize("loc_setting_checkbox_off") },
+    loc_loading_overlay_off = { en = Localize("loc_setting_checkbox_off"), ["zh-tw"] = "關閉" },
     loc_loading_mission = { en = TextUtils.localize_to_upper("loc_eor_card_base_xp") },
     loc_loading_difficulty = { en = TextUtils.localize_to_upper("loc_group_finder_category_option_difficulty") .. ":" },
     loc_loading_circumstances = { en = TextUtils.localize_to_upper("loc_eor_card_circumstance_xp") },
