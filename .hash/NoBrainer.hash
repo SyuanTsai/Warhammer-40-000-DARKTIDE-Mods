@@ -1,0 +1,17 @@
+nexus_id=896
+nexus_url=https://www.nexusmods.com/warhammer40kdarktide/mods/896
+nexus_page_version=3.1.4
+main_file_id=not-applicable
+main_file_uploaded_at_utc=not-applicable
+version=4.3.0
+filename=NoBrainer.zip
+size_bytes=49344
+sha256=f9a56a0fdf9c5e7eb1f61cc8d04202bb16693c107d7b90c4e6fd1174dc8baaf2
+acquisition_method=github-release
+source_url=https://github.com/Vansinnet/NoBrainer/releases/tag/v4.3.0
+source_release_asset_id=729096376
+source_release_published_at_utc=2026-11-09T21:45:02Z
+source_commit_oid=4f6866aee1d0da3c44bea3f2d5cbbfd6ce69faeb
+repo_directory=NoBrainer
+maintenance_date=2026-12-17
+algorithm=SHA-256
