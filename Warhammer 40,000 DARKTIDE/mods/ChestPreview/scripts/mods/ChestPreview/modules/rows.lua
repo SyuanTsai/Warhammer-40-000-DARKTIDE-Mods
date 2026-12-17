@@ -10,8 +10,12 @@ return function(tracker)
     for k, name in ipairs(rows.ITEMS) do INDEX[name], POW[k] = k, 8 ^ (k - 1) end
     local PATHS, CUT, DECIDED, LIKELY, MAYBE, VOTE, FILLER = 80, 1e-4, 0.95, 0.80, 0.15, 0.5, 14
     local VARIANTS = { { 0.8, 0.0 }, { 1.25, 0.0 }, { 1.0, 0.1 }, { 1.0, -0.1 } }
+    -- A client gets each player's damage and corruption as whole hit points and the server adds them unrounded, so the
+    -- server's health and corruption sums may each be one hit point per player off (of 150, the smallest health): the
+    -- four corners (tools/live_predict.py health_variants).
+    local HEALTH_SLACK, CORNERS = 1 / 150, { { -1, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 } }
     local floor, exp, min, max = math.floor, math.exp, math.min, math.max
-    local scratch, variant, keys, weight, others, cvs, have, extra, parts = {}, {}, {}, {}, {}, {}, {}, {}, {}
+    local scratch, variant, keys, weight, others, cvs, have, extra, parts, placed_n = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 
     local function cnt(key, k) return floor(key / POW[k]) % 8 end
     -- Opens chest li on a scratch copy of path with `placed` ({ [slot] = name }) in its slots: the items as a key and
@@ -27,6 +31,17 @@ return function(tracker)
             end
         end
         return key, m
+    end
+    -- Whether the chest gives `key` on this path whatever the server's health and corruption sums are within what a
+    -- client cannot see: then its rolls are sure however near a boundary they fall (live_predict.steady).
+    local function steady(T, path, li, team, placed, key)
+        local d = team[1] * HEALTH_SLACK
+        variant[1], variant[2], variant[3], variant[6], variant[7] = team[1], team[2], team[3], team[6], team[7]
+        for c = 1, 4 do
+            variant[4], variant[5] = max(team[4] + CORNERS[c][1] * d, 0.0), max(team[5] + CORNERS[c][2] * d, 0.0)
+            if open_on(T, path, li, variant, placed) ~= key then return false end
+        end
+        return true
     end
     -- Votes keep their first-seen order: the first of equal answers wins, as in the tools.
     local function vote(key, w)
@@ -60,6 +75,7 @@ return function(tracker)
             local own = cv and cv[1].share > VOTE and cv[1].res or T.reserved_for(path, li)
             local key, m = open_on(T, path, li, team, own)
             local sure = tracker.reliability(T, m)
+            if sure < 0.99 and steady(T, path, li, team, own, key) then sure = 1.0 end
             vote(key, w * sure)
             total = total + w
             -- Near a boundary the rest of the weight goes to what a slightly better or worse team would get.
@@ -80,9 +96,20 @@ return function(tracker)
         local answer, top = 0, -1
         for _, key in ipairs(keys) do if weight[key] > top then answer, top = key, weight[key] end end
         local confidence, undecided = top / total, doubt / total > 0.05
-        local likely = T.likely[best.cand][li] or (T.gapped[best.cand] and not T.tail_settled)
+        -- unconfirmed: a game build the data file was not learned on, not yet confirmed by this player's landings (learn.lua).
+        local likely = T.unconfirmed or T.likely[best.cand][li] or (T.gapped[best.cand] and not T.tail_settled)
+            or T.unsettled[li]
+        -- After a late join the stream is found from the player's own openings but the pool is not (which items the
+        -- unseen openings gave): a rolled item is then likely at best, a placed one keeps its own certainty. Measured on
+        -- late joins made up from 31 played recordings: every wrong green row had the stream right and the pool one
+        -- item off (analysis/late_join_2026-12-16/).
+        local rolls = tracker.rolls(T, best, li) > 0
+        local late = T.late and rolls
         out.items, out.ni = out.items or {}, 0
-        for k = 1, N do have[k], extra[k] = 0, 0 end
+        for k = 1, N do have[k], extra[k], placed_n[k] = 0, 0, 0 end
+        if late then
+            for _, name in pairs(T.reserved_for(best, li)) do placed_n[INDEX[name]] = placed_n[INDEX[name]] + 1 end
+        end
         -- Item by item: the share of the weight with at least c of item k.
         for k = 1, N do
             local most = 0
@@ -92,7 +119,8 @@ return function(tracker)
                 for _, key in ipairs(keys) do if cnt(key, k) >= c then share = share + weight[key] end end
                 share = share / total
                 if share < MAYBE then break end
-                add(out, k, share, undecided and 3 or share >= DECIDED and (likely and 2 or 1) or share >= LIKELY and 2 or 3, share >= 0.5)
+                add(out, k, share, undecided and 3 or share >= DECIDED and ((likely or late and c > placed_n[k]) and 2 or 1)
+                    or share >= LIKELY and 2 or 3, share >= 0.5)
             end
         end
         -- Dim: what the chest's undecided tie classes still hold, and what their other placements would add.
@@ -114,9 +142,8 @@ return function(tracker)
             end
             for k = 1, N do for _ = 1, extra[k] - max(0, have[k] - cnt(answer, k)) do add(out, k, nil, 3, false) end end
         end
-        local rolls = tracker.rolls(T, best, li) > 0
         local code = (undecided or confidence < LIKELY or T.lost and rolls) and 0.0
-            or (confidence >= DECIDED and not likely) and 0.99 or 0.1
+            or (confidence >= DECIDED and not likely and not late) and 0.99 or 0.1
         out.li, out.code, out.answer, out.rolls, out.gen = li, code, answer, rolls, gen
         -- The row, uncut (display.lua shows four): solid items first, then dim ones, each in ITEMS order; the filler for
         -- "nothing" or "more may come".

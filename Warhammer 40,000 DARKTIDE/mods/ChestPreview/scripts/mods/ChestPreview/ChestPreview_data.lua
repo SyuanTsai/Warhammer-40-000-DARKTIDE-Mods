@@ -15,7 +15,6 @@ return {
     options = { widgets = {
         option("max_distance", "numeric", 60, { 10, 200 }),
         option("marker_scale", "numeric", 65, { 50, 200 }),
-        option("see_through_walls", "checkbox", false),
         { setting_id = "items", type = "group", sub_widgets = {
             checkbox("show_ammo"), checkbox("show_ammo_crates"), checkbox("show_grenades"), checkbox("show_medical"),
             checkbox("show_stimms"), checkbox("show_corruption"), checkbox("show_plasteel"), checkbox("show_diamantine"),

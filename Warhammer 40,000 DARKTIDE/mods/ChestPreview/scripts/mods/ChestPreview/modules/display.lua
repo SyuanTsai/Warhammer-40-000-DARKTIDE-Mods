@@ -37,16 +37,14 @@ local FADE_S = 0.2
 local template = { name = TEMPLATE_NAME, unit_node = "ui_interaction_marker", max_distance = 60,
     check_line_of_sight = true, size = { ICON_SIZE, ICON_SIZE } }
 
--- Without see-through-walls a row shows only while its marker's raycast finds the chest clear: the element raycasts a
--- drawn marker whose copy of the template checks line of sight, sets raycast_result from the hit and calls this after
--- deciding draw (hud_element_world_markers.lua:289, :441-458, :467-470, :721, :791). The row fades through the widget's
--- own alpha_multiplier (ui_widget.lua:341), which stays between frames, so a frame that draws it anyway shows nothing.
-template.update_function = function(_, _, widget, marker, self, dt)
-    local alpha = 1
-    if self.check_line_of_sight then
-        local step = (dt or 0) / FADE_S
-        alpha = math.max(0, math.min(1, (widget.alpha_multiplier or 0) + (marker.raycast_result == false and step or -step)))
-    end
+-- A row shows only while its marker's raycast finds the chest clear, never through walls (the user's decision,
+-- 2026-12-16: the option to see rows through walls is gone): the element raycasts a drawn marker whose copy of the
+-- template checks line of sight, sets raycast_result from the hit and calls this after deciding draw
+-- (hud_element_world_markers.lua:289, :441-458, :467-470, :721, :791). The row fades through the widget's own
+-- alpha_multiplier (ui_widget.lua:341), which stays between frames, so a frame that draws it anyway shows nothing.
+template.update_function = function(_, _, widget, marker, _, dt)
+    local step = (dt or 0) / FADE_S
+    local alpha = math.max(0, math.min(1, (widget.alpha_multiplier or 0) + (marker.raycast_result == false and step or -step)))
     widget.alpha_multiplier = alpha
     if alpha == 0 then marker.draw = false end
 end
@@ -113,10 +111,9 @@ return function()
         end
         local row = rows[li]
         -- The element draws a clone of the template (hud_element_world_markers.lua:77-78) and reads its max_distance
-        -- and check_line_of_sight every frame (:282, :289).
+        -- every frame (:282).
         if marker then
             marker.template.max_distance = template.max_distance
-            marker.template.check_line_of_sight = template.check_line_of_sight
             apply(marker.widget, row, row.rolls and row.gen < gen, ready)
         end
     end
@@ -159,10 +156,10 @@ return function()
         if not sync() and redraw and element then show_all(element._markers_by_id) end
     end
 
-    -- Mod options: hidden icon indices ({ [index] = true }), size factor, view distance, see through walls; the rows on
-    -- screen are drawn again (none while disabled or before a mission's first row).
-    function Display.configure(new_hidden, new_scale, distance, walls)
-        hidden, scale, template.max_distance, template.check_line_of_sight = new_hidden, new_scale, distance, not walls
+    -- Mod options: hidden icon indices ({ [index] = true }), size factor, view distance; the rows on screen are drawn
+    -- again (none while disabled or before a mission's first row).
+    function Display.configure(new_hidden, new_scale, distance)
+        hidden, scale, template.max_distance = new_hidden, new_scale, distance
         if element and element == current_element() then show_all(element._markers_by_id) end
     end
 

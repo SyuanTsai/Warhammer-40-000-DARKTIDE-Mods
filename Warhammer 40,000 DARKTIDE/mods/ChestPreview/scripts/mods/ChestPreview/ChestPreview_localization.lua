@@ -8,11 +8,6 @@ return {
     max_distance_tooltip = { ["zh-tw"] = "數值越大，越遠的寶箱也會顯示物品圖示。", en = "How far away chests show their icons. Larger values show chests further away." },
     marker_scale = { ["zh-tw"] = "圖示大小（%%）", en = "Icon size (%%)" },
     marker_scale_tooltip = { ["zh-tw"] = "圖示及其下方標記的大小。", en = "Size of the icons and the marks under them." },
-    see_through_walls = { ["zh-tw"] = "穿牆顯示圖示", en = "See icons through walls" },
-    see_through_walls_tooltip = {
-        ["zh-tw"] = "顯示牆後寶箱的物品圖示。關閉時，只有視線未受遮擋的寶箱才會顯示圖示。",
-        en = "Show icons for chests behind walls. When off, a chest's icons show only while the chest is in line of sight.",
-    },
     items = { ["zh-tw"] = "物品", en = "Items" },
     show_ammo = { ["zh-tw"] = "彈藥", en = "Ammo" },
     show_ammo_tooltip = { ["zh-tw"] = "彈藥罐與彈藥庫。", en = "Small and large ammo pickups." },

@@ -39,6 +39,39 @@ function level.pickup_system()
     return em and em:has_system("pickup_system") and em:system("pickup_system") or nil
 end
 
+-- The game build as the game's own version check names it (backend/version_check.lua:13-21): game_version and the
+-- content revision, "1.14.0-b842021/143716". nil when the settings are not there (offline tests).
+function level.build()
+    local settings = rawget(_G, "APPLICATION_SETTINGS")
+    local version = type(settings) == "table" and rawget(settings, "game_version")
+    if not version then return nil end
+    return tostring(version) .. "/" .. tostring(rawget(settings, "content_revision") or rawget(_G, "LOCAL_CONTENT_REVISION") or "")
+end
+
+-- The level's units as UnitSpawnerManager numbers them (_level_unit_array up to _next_level_unit_index,
+-- unit_spawner_manager.lua:78-83, 392-410): { total, main (the main level's own, the first run), runs = { { first
+-- level index, slot less index } } } from each unit's handle (0x80001 + 4 * slot, its %p), as tools/probe_dump2.lua
+-- writes the N line; nil when the array is not there or does not start with the main level spawned after the nested
+-- ones (tools/tie_start.counts).
+function level.unit_counts(us, ctx)
+    local array, top = us._level_unit_array, (tonumber(us._next_level_unit_index) or 1) - 1
+    if type(array) ~= "table" then return nil end
+    local runs, last, f = {}, nil, string.format
+    for i = 1, top do
+        local unit = array[i]
+        if unit ~= nil then
+            local offset = (tonumber(f("%p", unit)) - 0x80001) / 4 - i
+            if offset ~= last then
+                last = offset
+                runs[#runs + 1] = { i, offset }
+            end
+        end
+        if i % 2048 == 0 then ctx.budget() end
+    end
+    if not (runs[2] and runs[1][1] == 1 and runs[1][2] > runs[2][2]) then return nil end
+    return { total = top, main = runs[2][1] - 1, runs = runs }
+end
+
 function level.is_server()
     local session = Managers.state.game_session
     return session ~= nil and session:is_server()
@@ -84,6 +117,7 @@ function level.capture(ps, ctx)
         cap.sp[#cap.sp + 1] = sp
         if #cap.sp % 32 == 0 then ctx.budget() end
     end
+    cap.build, cap.units = level.build(), level.unit_counts(us, ctx)
     -- A pocketable a player swapped or dropped lies on the floor like a placed one (Pocketable.equip_pocketable,
     -- pocketable.lua:105-115, spawns it where the taken one lay), so it would refuse the true replay. Pocketables of a
     -- slot count only while nobody holds one and the team is as it lands (a late join or a played mission is not).
@@ -141,16 +175,65 @@ function level.team(out)
     return out
 end
 
+local function pair_sets(walk)
+    local out = {}
+    for set, text in pairs(walk) do
+        out[set] = {}
+        for pair in text:gmatch("%S+") do out[set][pair] = true end
+    end
+    return out
+end
+
+-- The spawners the server spreads its pickups over and this client does not have (a level's absent[theme], from the
+-- tools' absent.py: The Orthus Offensive's chests of guaranteed forge material near its end, which a client does not
+-- always have while the server populates them every time), each as "li|pct|chest|x,y,z|dt:item+item;...".
+-- Those the capture lacks are added to cap.sp, once, so the replay places their items and the tie orders count their
+-- keys; they are not in cap.chests, so no row is drawn for them.
+local function add_absent(cap, lines)
+    if #lines == 0 then return end
+    local have = {}
+    for _, s in ipairs(cap.sp) do have[s.li] = true end
+    for _, line in ipairs(lines) do
+        local li, pk, chest, x, y, z, comps = line:match("^(%d+)|([^|]*)|([01])|([^,|]*),([^,|]*),([^,|]*)|(.*)$")
+        li = tonumber(li)
+        if li and not have[li] then
+            local sp = { li = li, pct = tonumber(pk), pk = pk, chest = chest == "1", x = tonumber(x), y = tonumber(y),
+                z = tonumber(z), comps = {}, absent = true }
+            for c in comps:gmatch("[^;]+") do
+                local dt, items = c:match("^([^:]*):(.*)$")
+                local comp = { dt = dt, all = items == "all", set = {}, list = {} }
+                for name in (comp.all and "" or items):gmatch("[^+]+") do comp.set[name], comp.list[#comp.list + 1] = true, name end
+                sp.comps[#sp.comps + 1] = comp
+            end
+            cap.sp[#cap.sp + 1] = sp
+        end
+    end
+end
+
 -- I2 from the shipped data: the theme's tie groups, settled edges by key, tails; orders as pair sets.
-function level.tables(cap, data)
+-- learned: the orders this build's own landings taught (learn.orders), tried first; compute: ties.compute. When the
+-- level's units are not those its tie orders were learned with (lv.units[theme] = { total, main, start less the
+-- nested count }), a game build changed the level and its learned orders are another start's: they are computed
+-- again under the same distance above the new nested count, as likely (L.recomputed).
+function level.tables(cap, data, learned, compute)
     local make = data.levels[cap.mission]
     local lv = make and make() or EMPTY
-    local L, orders, p, e = { ties = lv.ties and lv.ties[cap.theme] or {}, edges = {}, tails = lv.tails or {} }, {}, lv.p, lv.edges
-    for i = 1, p and e and #e or 0, 4 do L.edges[p[e[i]] .. ":" .. p[e[i + 1]] .. ":" .. e[i + 2]] = e[i + 3] == 1 end
-    for set, text in pairs(data.orders) do
-        orders[set] = {}
-        for pair in text:gmatch("%S+") do orders[set][pair] = true end
+    add_absent(cap, lv.absent and lv.absent[cap.theme] or EMPTY)
+    local L, p, e = { ties = lv.ties and lv.ties[cap.theme] or {}, edges = {}, tails = lv.tails or {} }, lv.p, lv.edges
+    local u, n = lv.units and lv.units[cap.theme], cap.units
+    if compute and u and n and (u[1] ~= n.total or u[2] ~= n.main) then
+        L.ties, L.recomputed = compute(cap, n.total - n.main + u[3], n.runs), true
     end
+    for i = 1, p and e and #e or 0, 4 do L.edges[p[e[i]] .. ":" .. p[e[i + 1]] .. ":" .. e[i + 2]] = e[i + 3] == 1 end
+    -- The current build's orders in the hash part, earlier builds' walks in the array part: the replay tries them in
+    -- turn when the first leave no candidate (replay.lua, run). Orders this build taught go first.
+    local orders, list = pair_sets(data.orders), {}
+    for i, walk in ipairs(data.older or EMPTY) do list[i] = pair_sets(walk) end
+    if learned then
+        table.insert(list, 1, orders)
+        orders = learned
+    end
+    for i = 1, #list do orders[i] = list[i] end
     return L, orders
 end
 
