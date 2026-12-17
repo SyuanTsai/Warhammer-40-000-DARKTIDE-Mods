@@ -1,7 +1,7 @@
 local mod = get_mod("ChestPreview")
 
 local ROOT = "ChestPreview/scripts/mods/ChestPreview/"
-local VERSION = "1.0.2"
+local VERSION = "1.1.2"
 local BUDGET_MS, TEAM_PERIOD, NEAR = 1.0, 0.25, 3 * 3
 
 -- io_dofile logs a load error and returns false (DMF core/io.lua), which would surface later as "attempt to call".
@@ -11,9 +11,10 @@ end
 
 local PickupSettings = require("scripts/settings/pickup/pickup_settings")
 local level, replay, tracker = load("modules/level"), load("modules/replay"), load("modules/tracker")
+local ties, learn = load("modules/ties"), load("modules/learn")
 local rows, display = load("modules/rows")(tracker), load("modules/display")()
 local data = mod:io_dofile(ROOT .. "ChestPreview_tables")
-if not data or data.v ~= 1 then
+if not data or data.v ~= 2 then
     mod:error("ChestPreview: the prediction tables did not load; chests get no rows")
     data = nil
 end
@@ -27,7 +28,7 @@ local SHOW = { "show_medical", "show_ammo_crates", "show_stimms", "show_stimms",
 local function configure()
     local hidden = {}
     for k, id in ipairs(SHOW) do hidden[k] = mod:get(id) == false end
-    display.configure(hidden, mod:get("marker_scale") / 100, mod:get("max_distance"), mod:get("see_through_walls"))
+    display.configure(hidden, mod:get("marker_scale") / 100, mod:get("max_distance"))
 end
 mod.on_setting_changed = configure
 configure()
@@ -70,11 +71,20 @@ local function work()
     if M.server then
         M.T = tracker.server(cap, level.server_snapshot(M.ps, cap, M.snap), data.calib, ctx)
     else
-        local L, orders = level.tables(cap, data)
+        -- A game build the data file was not learned on: this player's own landings teach and confirm it (learn.lua).
+        local state = learn.unknown(data, cap.build) and learn.state(mod:get("learned"), cap.build) or nil
+        local L, orders = level.tables(cap, data, state and learn.orders(state), ties.compute)
+        if L.recomputed then mod:info("ChestPreview: this level's units changed since the tables were learned; its tie orders are computed again") end
         local result = replay.run(cap, L, orders, ctx)
+        if state and learn.after(state, result) then mod:set("learned", learn.pack(state)) end
         if result.capped then M.off = true return end
         if not result.cands[1] then ctx.log("no candidate") M.off = true return end
         M.T = tracker.new(cap, result, L, data.calib, ctx)
+        if state and not learn.confirmed(state) then
+            M.T.unconfirmed = true
+            mod:info("ChestPreview: game build %s is newer than the prediction tables (%s); rows show as likely until %d landings confirm it (%d so far)",
+                cap.build, data.build, learn.NEED, state.confirm)
+        end
     end
     M.dirty = "all"
     while true do

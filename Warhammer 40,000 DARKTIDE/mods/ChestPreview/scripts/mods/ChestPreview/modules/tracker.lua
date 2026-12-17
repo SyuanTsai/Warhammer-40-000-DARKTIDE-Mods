@@ -5,7 +5,10 @@ local tracker = {}
 
 local WIDTH = 50
 local log, exp, sqrt, abs, min, max = math.log, math.exp, math.sqrt, math.abs, math.min, math.max
-local LOG_MAYBE, LOG_AGAINST, LOG_NATURAL, LOG_UNNATURAL = log(0.5), log(0.02), log(0.92), log(0.08)
+local LOG_MAYBE, LOG_AGAINST, EDGE_FLOOR = log(0.5), log(0.02), 0.02
+-- A spawner's server float is the client's or one 32-bit step off (tools/edge_model.py: OFF, STEPS).
+local OFF = 0.15
+local STEPS = { { 0, 1 - OFF }, { -1, OFF / 2 }, { 1, OFF / 2 } }
 local CATS, REM = { "ammo", "grenade", "health", "wounds", "stimms" }, { "ra", "rg", "rh", "rw", "rs" }
 local CATEGORY = { small_clip = 1, large_clip = 1, ammo_cache_pocketable = 1, small_grenade = 2, medical_crate_pocketable = 3,
     syringe_corruption_pocketable = 4, syringe_ability_boost_pocketable = 5, syringe_power_boost_pocketable = 5,
@@ -248,7 +251,7 @@ end
 
 local function base(cap, calib, ctx)
     local T = { ctx = ctx, scale = calib[1], rbase = calib[2], log_rw = log(calib[3]), chests = {}, start = {}, res = {},
-        classes = {}, doubtful = {}, likely = {}, gapped = {}, beam = {}, tail_settled = false }
+        classes = {}, doubtful = {}, likely = {}, unsettled = {}, gapped = {}, beam = {}, tail_settled = false }
     for _, sp in ipairs(cap.sp) do
         if sp.chest then
             local slots = {}
@@ -296,18 +299,116 @@ local function base(cap, calib, ctx)
     return T
 end
 
--- A settled edge key scores log 1 or log 0.02; any other log 0.92 when it is this machine's arithmetic, else log 0.08.
-local function prior(L, cand)
+-- The 32-bit float one above (d = 1) or below (d = -1) v, which is one itself (edge_model.step32).
+local function step32(v, d)
+    if d == 0 then return v end
+    if v == 0 then return d * 2 ^ -149 end
+    local size, unit = abs(v), 1
+    while unit > size do unit = unit / 2 end
+    while unit * 2 <= size do unit = unit * 2 end
+    local gap = unit * 2 ^ -23
+    if size == unit and (d > 0) ~= (v > 0) then gap = gap / 2 end
+    return v + d * gap
+end
+
+-- Whether the spawners at `last` fall inside the last of n sections from `first` (pickup_system.lua:735-769, as
+-- replay.run_category works it out; edge_model.edge).
+local function edge_inside(first, last, n)
+    local size, start, stop = (1 - first - (1 - last)) / n, first, first
+    for _ = 1, n do start, stop = stop, stop + size end
+    return start <= last and last < stop or last == 1
+end
+
+-- The share of the single float steps of an edge's two ends that give the candidate's edge (edge_model.alone: the
+-- same sums in the same order). 1 or 0 for most edges: no step turns them.
+local function edge_chance(e)
+    local total, hit = 0.0, 0.0
+    for i = 1, 3 do
+        local first, ca = step32(e.a, STEPS[i][1]), STEPS[i][2]
+        for j = 1, e.same and 1 or 3 do
+            local weight = ca * (e.same and 1.0 or STEPS[j][2])
+            total = total + weight
+            if edge_inside(first, e.same and first or step32(e.b, STEPS[j][1]), e.n) == e.include then hit = hit + weight end
+        end
+    end
+    return hit / total
+end
+
+-- The log chance of a candidate's unsettled edges taken together (edge_model.together: the same sums in the same
+-- order). Edges that share a percentage hang on the same server float, so one step turns them both: they are
+-- grouped by the percentages they share, each group's chance is the weight of the steps of its percentages that give
+-- every one of its edges (no less than 0.02), and the groups multiply. More than 7 percentages: edge by edge.
+local MAX_TOGETHER = 7
+local function together(edges)
+    local vals, of, parent, n = {}, {}, {}, 0
+    local function find(i)
+        while parent[i] ~= i do i = parent[i] end
+        return i
+    end
+    for _, e in ipairs(edges) do
+        if of[e.a] == nil then n = n + 1; of[e.a], vals[n], parent[n] = n, e.a, n end
+        if of[e.b] == nil then n = n + 1; of[e.b], vals[n], parent[n] = n, e.b, n end
+        local ra, rb = find(of[e.a]), find(of[e.b])
+        parent[max(ra, rb)] = min(ra, rb)
+    end
     local total = 0.0
+    for root = 1, n do
+        if find(root) == root then
+            local members, mine = {}, {}
+            for i = 1, n do if find(i) == root then members[#members + 1] = i end end
+            for _, e in ipairs(edges) do if find(of[e.a]) == root then mine[#mine + 1] = e end end
+            if #members > MAX_TOGETHER then
+                for _, e in ipairs(mine) do total = total + log(max(edge_chance(e), EDGE_FLOOR)) end
+            else
+                local moved, choice, at, all, hit = {}, {}, {}, 0.0, 0.0
+                for k, i in ipairs(members) do
+                    moved[k], choice[k] = { step32(vals[i], STEPS[1][1]), step32(vals[i], STEPS[2][1]), step32(vals[i], STEPS[3][1]) }, 1
+                end
+                local m = #members
+                while true do
+                    local weight = 1.0
+                    for k = 1, m do
+                        weight = weight * STEPS[choice[k]][2]
+                        at[members[k]] = moved[k][choice[k]]
+                    end
+                    all = all + weight
+                    local ok = true
+                    for _, e in ipairs(mine) do
+                        if edge_inside(at[of[e.a]], at[of[e.b]], e.n) ~= e.include then ok = false; break end
+                    end
+                    if ok then hit = hit + weight end
+                    -- The next choice, the last percentage turning fastest (itertools.product).
+                    local k = m
+                    while k >= 1 and choice[k] == 3 do choice[k], k = 1, k - 1 end
+                    if k < 1 then break end
+                    choice[k] = choice[k] + 1
+                end
+                total = total + log(max(hit / all, EDGE_FLOOR))
+            end
+        end
+    end
+    return total
+end
+
+-- A candidate's edges (edge_model.log_prior): a settled key the data file lists scores log 1 or log 0.02; an edge no
+-- float step can turn log 1, or log 0.02 against it; the rest are taken together. The data file lists only the settled
+-- edges a float step could turn: the others come out the same here.
+local function prior(L, cand)
+    local total, loose = 0.0, {}
     for _, e in ipairs(cand.edges) do
         local settled = L.edges[e.key]
         if settled ~= nil then
             total = total + (settled == e.include and 0.0 or LOG_AGAINST)
         else
-            total = total + (e.include == e.natural and LOG_NATURAL or LOG_UNNATURAL)
+            local chance = edge_chance(e)
+            if chance == 0.0 then
+                total = total + LOG_AGAINST
+            elseif chance ~= 1.0 then
+                loose[#loose + 1] = e
+            end
         end
     end
-    return total
+    return total + together(loose)
 end
 
 -- Tie classes of one candidate (track2.load): members at one pk with one dtype, 2 or more, a chest among them.
@@ -355,10 +456,110 @@ local function classes_of(cap, result, L, cand, members, order)
     return list, shift
 end
 
+-- The chests the floor does not settle (T.unsettled): one of the floor's own candidates, found with the learned table
+-- orders set aside (result.free), fills the chest otherwise than every candidate the learned orders left. Such a
+-- chest is right only if this server walked its tables as the learned orders say; about one in a hundred does not,
+-- and the end chests of one came out wrong under green rows (2026-12-15), so its row is likely at best. Each
+-- opening drops the candidates of both kinds that reserved something the chest did not give, so one opened chest
+-- can settle the rest (tools/track2.py, Tracker._unsettle).
+local function fit_of(res)
+    local key, names = {}, {}
+    for li, slots in pairs(res) do
+        local parts, list = {}, {}
+        for i, name in pairs(slots) do parts[#parts + 1], list[#list + 1] = i .. ":" .. name, name end
+        table.sort(parts)
+        key[li], names[li] = table.concat(parts, ","), list
+    end
+    return { key = key, names = names }
+end
+
+local function unsettle(T)
+    local out = {}
+    for li in pairs(T.fit_free and T.chests or EMPTY) do
+        local known = {}
+        for _, k in ipairs(T.fit_known) do known[k.key[li] or ""] = true end
+        for _, f in ipairs(T.fit_free) do
+            if not known[f.key[li] or ""] then out[li] = true break end
+        end
+    end
+    T.unsettled = out
+end
+
+local function narrow(T, li, items)
+    if not T.fit_free then return end
+    local function fits(c)
+        local have = {}
+        for _, name in ipairs(items) do have[name] = (have[name] or 0) + 1 end
+        for _, name in ipairs(c.names[li] or EMPTY) do
+            if not have[name] then return false end
+            have[name] = have[name] > 1 and have[name] - 1 or nil
+        end
+        return true
+    end
+    for _, list in ipairs({ T.fit_known, T.fit_free }) do
+        for i = #list, 1, -1 do if not fits(list[i]) then table.remove(list, i) end end
+    end
+    unsettle(T)
+end
+
+-- A late join (chests open at the capture): the server sends nothing of what those openings rolled, so each path is
+-- replaced by one path per way they can have left the stream and the pool. Every rolled slot of an open chest took
+-- one draw and one free spot, an ammo or stimm outcome one more draw, and each item one of its kind from the pool; a
+-- given special's last place is taken as the furthest open chest. A path's score gets the chance of such a run of
+-- rolls (LATE_P, how often a rolled slot gave each thing over the archive), and the player's own openings then tell
+-- the paths apart as they do candidates and tails (DESIGN.md, 2026-12-16; analysis/late_join_2026-12-16/). The beam is
+-- LATE_WIDTH wide for such a mission.
+local LATE_WIDTH = 300
+local LATE_P = { none = log(0.62), small = log(0.09), large = log(0.10), cache = log(0.02), rg = log(0.05), rh = log(0.03),
+    rw = log(0.04), rs = log(0.05) }
+local LOG_FACT = { [0] = 0 }
+for i = 1, 400 do LOG_FACT[i] = LOG_FACT[i - 1] + log(i) end
+
+local function late_paths(T, cap, paths)
+    local opened, frontier, out, ctx = {}, 0, {}, T.ctx
+    for li in pairs(cap.open) do
+        if T.chests[li] then opened[#opened + 1], frontier = li, max(frontier, T.chests[li].pct) end
+    end
+    table.sort(opened)
+    for _, p in ipairs(paths) do
+        local R, seeds = 0, { [0] = p.seed }
+        for _, li in ipairs(opened) do R = R + tracker.rolls(T, p, li) end
+        for d = 1, 2 * R do seeds[d] = ctx.next_random(seeds[d - 1]) end
+        for small = 0, min(p.small, R) do
+            for large = 0, min(p.large, R - small) do
+                for cache = 0, min(p.cache, R - small - large) do
+                    local ammo = small + large + cache
+                    for g = 0, min(p.rg, R - ammo) do
+                        for h = 0, min(p.rh, R - ammo - g) do
+                            for w = 0, min(p.rw, R - ammo - g - h) do
+                                for s = 0, min(p.rs, R - ammo - g - h - w) do
+                                    local given, q = ammo + g + h + w + s, clone(p)
+                                    q.seed, q.free = seeds[R + ammo + s], p.free - R
+                                    q.ra, q.rg, q.rh, q.rw, q.rs = p.ra - ammo, p.rg - g, p.rh - h, p.rw - w, p.rs - s
+                                    q.small, q.large, q.cache = p.small - small, p.large - large, p.cache - cache
+                                    q.sc, q.sg, q.sh = cache > 0 and frontier or false, g > 0 and frontier or false, h > 0 and frontier or false
+                                    q.sw, q.ss = w > 0 and frontier or false, s > 0 and frontier or false
+                                    q.score = p.score + LOG_FACT[R] - LOG_FACT[R - given] + (R - given) * LATE_P.none
+                                        + small * LATE_P.small - LOG_FACT[small] + large * LATE_P.large - LOG_FACT[large]
+                                        + cache * LATE_P.cache - LOG_FACT[cache] + g * LATE_P.rg - LOG_FACT[g]
+                                        + h * LATE_P.rh - LOG_FACT[h] + w * LATE_P.rw - LOG_FACT[w] + s * LATE_P.rs - LOG_FACT[s]
+                                    out[#out + 1] = q
+                                end
+                            end
+                        end
+                    end
+                end
+                ctx.budget()
+            end
+        end
+    end
+    return out
+end
+
 function tracker.new(cap, result, L, calib, ctx)
     local T, pool, members, order, counts = base(cap, calib, ctx), cap.pool.rubberband_pool, {}, {}, {}
     local paths, tails = {}, L.tails[cap.tail_key]
-    T.lost = next(cap.open) ~= nil
+    T.late, T.width = next(cap.open) ~= nil, WIDTH
     for _, cat in ipairs(CATS) do counts[cat] = count(pool and pool[cat] or EMPTY) end
     for _, sp in ipairs(cap.sp) do
         for _, comp in ipairs(sp.comps) do
@@ -367,6 +568,13 @@ function tracker.new(cap, result, L, calib, ctx)
             local m = members[ck]
             if m[#m] ~= sp then m[#m + 1] = sp end
         end
+    end
+    -- Before settle rewrites the reserved slots: what each candidate reserved, and what the floor's own did.
+    if result.free then
+        T.fit_known, T.fit_free = {}, {}
+        for c, cand in ipairs(result.cands) do T.fit_known[c] = fit_of(cand.res) end
+        for i, res in ipairs(result.free) do T.fit_free[i] = fit_of(res) end
+        unsettle(T)
     end
     for c, cand in ipairs(result.cands) do
         T.res[c] = cand.res
@@ -387,7 +595,11 @@ function tracker.new(cap, result, L, calib, ctx)
         end
         ctx.budget()
     end
+    if T.late then
+        paths, T.width = late_paths(T, cap, paths), LATE_WIDTH
+    end
     sort_beam(paths)
+    for i = #paths, T.late and T.width + 1 or #paths + 1, -1 do paths[i] = nil end
     T.beam = paths
     return T
 end
@@ -398,6 +610,7 @@ function tracker.observe(T, li, items, team)
     local chest = T.chests[li]
     if not chest or T.server then return end
     table.sort(items)
+    narrow(T, li, items)
     if not T.lost then
         local next_beam, placed, options = {}, {}, {}
         for _, s in ipairs(T.beam) do
@@ -433,7 +646,7 @@ function tracker.observe(T, li, items, team)
             local new = true
             for _, k in ipairs(kept) do new = new and not same(k, b) end
             if new then kept[#kept + 1] = b end
-            if #kept >= WIDTH then break end
+            if #kept >= (T.width or WIDTH) then break end
         end
         if kept[1] then
             T.beam = kept

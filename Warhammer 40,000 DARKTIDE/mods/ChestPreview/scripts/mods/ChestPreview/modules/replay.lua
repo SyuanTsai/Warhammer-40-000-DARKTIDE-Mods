@@ -126,9 +126,10 @@ end
 
 local M = {}
 
--- cap: I1, L: I2 level tables, orders: { [key set] = { ["a<b"] = true } }. Returns I3; capped = true past SIM_CAP.
+-- cap: I1, L: I2 level tables, orders: { [key set] = { ["a<b"] = true } } with the same of each earlier build's walk
+-- in its array part. Returns I3; capped = true past SIM_CAP.
 function M.run(cap, L, orders, ctx)
-    local sims, capped, use_known, known_applied, memo = 0, false, true, 0, {}
+    local sims, capped, use_known, known_applied, memo, active, walk = 0, false, true, 0, {}, orders, 0
     local spawners, rank, at, count_at, ties_used, obs_at, obs = copy(cap.sp), {}, {}, {}, {}, {}, {}
     -- A learned tie order sorts a percentage only when the spawners there are exactly its members.
     for _, s in ipairs(spawners) do
@@ -176,7 +177,7 @@ function M.run(cap, L, orders, ctx)
     end
     -- A learned pair "other<key" refuses key while other is still to come (tools/live_replay.lua:52-66).
     local function refused(ks, key, list, from, used)
-        local known = use_known and orders[ks]
+        local known = use_known and active[ks]
         for j = from, known and #list or 0 do
             local other = list[j]
             if other ~= key and not (used and used[other]) and known[other .. "<" .. key] then
@@ -232,7 +233,7 @@ function M.run(cap, L, orders, ctx)
     end
     -- Every result of one type from one seed: a pure function, so memoised for this replay.
     local function search_type(dtype, seed_in)
-        local mk = dtype .. "|" .. seed_in .. "|" .. (use_known and 1 or 0)
+        local mk = dtype .. "|" .. seed_in .. "|" .. (use_known and walk or -1)
         if memo[mk] then return memo[mk] end
         local t, results, used, chests = T[dtype], {}, {}, 0
         local usable, ratio = copy(t.usable), cap.ratios[dtype] or 0
@@ -251,7 +252,7 @@ function M.run(cap, L, orders, ctx)
             if depth == #t.cats then
                 local free = 0
                 for _, e in ipairs(u0) do free = free + (e.chest and 1 or 0) end
-                results[#results + 1] = { seed = seed, node = node, free = free, matched = matched }
+                results[#results + 1] = { seed = seed, node = node, free = free, matched = matched, dtype = dtype }
                 return
             end
             for _, cat in ipairs(t.cats) do
@@ -269,7 +270,7 @@ function M.run(cap, L, orders, ctx)
                             ctx.budget()
                             if ok then
                                 used[cat] = true
-                                rec(s, u, { prev = node, pl = pl, edge = e == 1, natural = natural, first = first, last = last, n = n }, matched + m, depth + 1)
+                                rec(s, u, { prev = node, pl = pl, edge = e == 1, natural = natural, first = first, last = last, n = n, cat = cat, order = order, dtype = dtype }, matched + m, depth + 1)
                                 used[cat] = nil
                             end
                             if capped then return end
@@ -314,47 +315,106 @@ function M.run(cap, L, orders, ctx)
     -- Pass 1 with the learned orders; pass 2 without them only if they refused something; pass 3 lets one type start
     -- up to GAP_MAX draws late (draws the server spends that no client can see).
     run_beam(false)
+    local walk_found = #beam > 0 and 0 or nil ---@type integer|string|nil
+    local tested = #beam > 0 and known_applied > 0
     if #beam == 0 and known_applied > 0 and not capped then
-        use_known = false
-        run_beam(false)
+        -- Not this server's walk: each earlier build's orders in turn (a build can bring a walk back, as the update
+        -- of 2026-12-15 did), then every order (tools/live_replay.lua).
+        for i = 1, #orders do
+            active, walk = orders[i], i
+            run_beam(false)
+            if #beam > 0 then walk_found, tested = i, true end
+            if #beam > 0 or capped then break end
+        end
+        if #beam == 0 and not capped then
+            use_known = false
+            run_beam(false)
+            walk_found = #beam > 0 and "free" or nil
+        end
     end
     if #beam == 0 and not capped then run_beam(true) end
-    local result = { sims = sims, ties_used = ties_used, obs = obs, cands = {}, capped = capped or nil }
+    -- walk: which set of learned orders the candidates came under (0 the first, i the array's i-th, "free" none);
+    -- tested: that set refused something on the way, so the landing speaks for it (learn.lua).
+    local result = { sims = sims, ties_used = ties_used, obs = obs, cands = {}, capped = capped or nil, walk = walk_found, tested = tested or nil }
     if capped then ctx.log("simulation cap") return result end
-    table.sort(beam, function(a, b) return a.matched > b.matched end)
     -- One candidate per seed, free spots and placements: the one with the fewest edges against the arithmetic.
-    local kept, index_of = {}, {}
-    for _, b in ipairs(beam) do
-        if b.matched == beam[1].matched then
-            local parts = {}
-            b.place, b.cats, b.unnatural = copy(gplace), {}, 0
-            for _, r in ipairs(b.segs) do
-                local chain, node = {}, r.node
-                while node do chain[#chain + 1], node = node, node.prev end
-                for i = #chain, 1, -1 do
-                    node = chain[i]
-                    b.cats[#b.cats + 1] = node
-                    b.unnatural = b.unnatural + ((node.natural ~= nil and node.natural ~= node.edge) and 1 or 0)
-                    for _, p in ipairs(node.pl) do b.place[#b.place + 1] = p end
+    local function keep()
+        table.sort(beam, function(a, b) return a.matched > b.matched end)
+        local kept, index_of = {}, {}
+        for _, b in ipairs(beam) do
+            if b.matched == beam[1].matched then
+                local parts = {}
+                b.place, b.cats, b.unnatural = copy(gplace), {}, 0
+                for _, r in ipairs(b.segs) do
+                    local chain, node = {}, r.node
+                    while node do chain[#chain + 1], node = node, node.prev end
+                    for i = #chain, 1, -1 do
+                        node = chain[i]
+                        b.cats[#b.cats + 1] = node
+                        b.unnatural = b.unnatural + ((node.natural ~= nil and node.natural ~= node.edge) and 1 or 0)
+                        for _, p in ipairs(node.pl) do b.place[#b.place + 1] = p end
+                    end
+                end
+                for i, p in ipairs(b.place) do parts[i] = p.s.li .. ":" .. p.comp .. ":" .. p.name end
+                table.sort(parts)
+                local key = b.seed .. "|" .. b.free .. "|" .. table.concat(parts, ",")
+                local index = index_of[key]
+                if not index then
+                    kept[#kept + 1] = b
+                    index_of[key] = #kept
+                elseif b.unnatural < kept[index].unnatural then
+                    kept[index] = b
                 end
             end
-            for i, p in ipairs(b.place) do parts[i] = p.s.li .. ":" .. p.comp .. ":" .. p.name end
-            table.sort(parts)
-            local key = b.seed .. "|" .. b.free .. "|" .. table.concat(parts, ",")
-            local index = index_of[key]
-            if not index then
-                kept[#kept + 1] = b
-                index_of[key] = #kept
-            elseif b.unnatural < kept[index].unnatural then
-                kept[index] = b
+        end
+        return kept
+    end
+    local kept = keep()
+    -- After a free search: the key-order pairs every kept candidate walked, per key set, as learn_orders.py takes them
+    -- from a mission's true candidates (learn.lua keeps them across landings).
+    if walk_found == "free" then
+        local shown
+        for _, b in ipairs(kept) do
+            local mine, types, cats = {}, {}, {}
+            for _, r in ipairs(b.segs) do types[#types + 1] = r.dtype end
+            for _, node in ipairs(b.cats) do
+                local dt = node.dtype
+                cats[dt] = cats[dt] or {}
+                cats[dt][#cats[dt] + 1] = node.cat
+                local names = {}
+                for i = 1, #node.order do names[i] = node.order[i] end
+                mine[ks_names[dt][node.cat]] = names
             end
+            mine[ks_types] = types
+            for dt, list in pairs(cats) do mine[ks_cat[dt]] = list end
+            local pairs_of = {}
+            for ks, list in pairs(mine) do
+                local set = {}
+                for i = 1, #list do for j = i + 1, #list do set[list[i] .. "<" .. list[j]] = true end end
+                pairs_of[ks] = set
+            end
+            if not shown then
+                shown = pairs_of
+            else
+                for ks, set in pairs(shown) do
+                    for pair in pairs(set) do if not (pairs_of[ks] and pairs_of[ks][pair]) then set[pair] = nil end end
+                end
+            end
+        end
+        result.shown = {}
+        for ks, set in pairs(shown or {}) do
+            local list = {}
+            for pair in pairs(set) do list[#list + 1] = pair end
+            table.sort(list)
+            result.shown[ks] = #list > 0 and list or nil
         end
     end
     for i, b in ipairs(kept) do
         local c = { seed = b.seed, free = b.free, gap = b.gap, unnatural = b.unnatural, res = {}, edges = {}, placed = {}, placed_at = {}, in_chests = {} }
         for _, node in ipairs(b.cats) do
             if node.natural ~= nil and node.first then
-                c.edges[#c.edges + 1] = { key = node.first.pk .. ":" .. node.last.pk .. ":" .. node.n, include = node.edge, natural = node.natural }
+                c.edges[#c.edges + 1] = { key = node.first.pk .. ":" .. node.last.pk .. ":" .. node.n, include = node.edge, natural = node.natural,
+                    a = node.first.pct, b = node.last.pct, n = node.n, same = node.first.pk == node.last.pk }
             end
         end
         for _, p in ipairs(b.place) do
@@ -368,6 +428,28 @@ function M.run(cap, L, orders, ctx)
             end
         end
         result.cands[i] = c
+    end
+    -- What the floor alone allows: every order of the tables that fits it, the learned orders set aside, as each
+    -- candidate's reserved chest slots (result.free; nil when the candidates came from such a search already, when no
+    -- learned pair refused anything, or when the search hit the cap). A chest that one of these fills otherwise
+    -- than every candidate does rests on the learned orders alone, which about one server in a hundred does not
+    -- walk (tracker.lua, unsettle).
+    if walk_found ~= "free" and known_applied > 0 and kept[1] then
+        local gapped = kept[1].gap > 0
+        use_known, sims = false, 0
+        run_beam(false)
+        if #beam == 0 and not capped and gapped then run_beam(true) end
+        if not capped and #beam > 0 then
+            result.free = {}
+            for i, b in ipairs(keep()) do
+                local res = {}
+                for _, p in ipairs(b.place) do
+                    if p.chest then sub(res, p.s.li)[p.comp] = p.name end
+                end
+                result.free[i] = res
+            end
+        end
+        capped = false
     end
     return result
 end
