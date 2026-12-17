@@ -898,6 +898,26 @@
 - MOD 檔案名稱：Creature Spawner 25 26.07.25 2026-07-25T20-04Z IP0ifPXuX.zip
 - 手動維護最後下載日期：2026-08-16
 
+### [Controlled Chaos](https://www.nexusmods.com/warhammer40kdarktide/mods/953)
+    可控混沌。在靈能室加入浩劫 1～40 級，並可為符合條件的敵人套用浩劫強化。
+- MOD 網站最後更新日期：2026-12-12 17:27:06（臺灣時間）
+- MOD 版本：1.4
+- MOD 檔案名稱：controlled_chaos.zip 953 1.4 2026-12-12T09-27Z FQPKZQv6e.zip
+- 手動維護最後下載日期：2026-12-17
+- Nexus MOD ID: 953
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/953
+- Nexus page version: 1.4
+- Nexus last updated: 2026-12-12T09:27:06.0000000+00:00
+- Main file ID: 10694
+- Main file version: 1.4
+- Main file uploaded at UTC: 2026-12-12T09:27:06.0000000+00:00
+- Archive filename: controlled_chaos.zip 953 1.4 2026-12-12T09-27Z FQPKZQv6e.zip
+- Archive size bytes: 18882
+- Archive SHA-256: 33dcf2a2201fe45a56dfb72ab4cfc6164327aa2f0bee5114690b39db343e3d84
+- Acquisition method: manual-queue
+- 原作者：Hypnolepsy
+- 授權紀錄：[新增 Issue #595](https://github.com/SyuanTsai/Warhammer-40-000-DARKTIDE-Mods/issues/595)
+
 ### [Radar](https://www.nexusmods.com/warhammer40kdarktide/mods/790)
     遠征模式的小地圖
 - MOD 網站最後更新日期：Last updated 11 December 2026, 03:10AM
