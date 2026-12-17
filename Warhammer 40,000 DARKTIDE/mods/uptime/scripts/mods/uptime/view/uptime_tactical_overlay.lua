@@ -965,7 +965,7 @@ mod:hook(CLASS.EndView, "_setup_spawn_slots", function(func, self, players, ...)
 end)
 
 -- ============================================================================
--- Mission intro / Valkyrie cinematic: hold-to-show team loadout briefing.
+-- Mission intro / Valkyrie cinematic: configurable team loadout briefing.
 -- This is deliberately independent of the tactical damage-scoreboard setting.
 -- MissionIntroView replaces BaseView.draw and does not draw its normal widgets,
 -- so the overlay needs its own UI pass after the cinematic's draw call.
@@ -1075,7 +1075,7 @@ local function create_intro_player_definition()
 
     -- On the history scoreboard, hovering a weapon reveals its display name
     -- and trait/blessing names. Present those same fields persistently here:
-    -- the cinematic is controlled by a held keybind rather than mouse hover.
+    -- the cinematic is non-interactive rather than controlled by mouse hover.
     for i = 1, MAX_WEAPON_ICONS do
         local weapon_id = "weapon_icon_" .. i
         local name_id = "weapon_name_" .. i
@@ -1319,8 +1319,22 @@ end
 mod:hook(MissionIntroView, "draw", function(func, self, dt, t, input_service, layer, ...)
     local result = func(self, dt, t, input_service, layer, ...)
 
-    if not mod.uptime_loading_overlay_held or self._loading or not self._ui_renderer
+    local mode = mod.loading_overlay_mode
+    if mode == "off" or self._loading or not self._ui_renderer
         or not self._ui_scenegraph or not self._ui_scenegraph.canvas then
+        return result
+    end
+
+    if mode == "hotkey" then
+        -- The view receives menu input, not gameplay input. Read the native
+        -- Ingame action directly so rebindings and controller input work.
+        local input_manager = Managers.input
+        local ingame_input_service = input_manager and input_manager:get_input_service("Ingame")
+        if not ingame_input_service or ingame_input_service:is_null_service()
+            or not ingame_input_service:get("tactical_overlay_hold") then
+            return result
+        end
+    elseif mode ~= "always" then
         return result
     end
 
@@ -1354,9 +1368,9 @@ mod:hook(MissionIntroView, "draw", function(func, self, dt, t, input_service, la
 end)
 
 mod:hook_safe(MissionIntroView, "on_exit", function(self)
-    mod.uptime_loading_overlay_held = false
     self._uptime_intro_panel = nil
     self._uptime_intro_roster_signature = nil
+    self._uptime_intro_next_refresh = nil
 end)
 
 return true
