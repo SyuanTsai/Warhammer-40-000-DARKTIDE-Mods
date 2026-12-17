@@ -976,11 +976,11 @@
 - 手動維護最後下載日期：2026-07-06
 
 ### [NoBrainer](https://www.nexusmods.com/warhammer40kdarktide/mods/896)
-    最新的小遊戲助手
-- MOD 網站最後更新日期：Last updated 29 August 2026, 3:13 am
-- MOD 版本：3.1.4
-- MOD 檔案名稱：NoBrainer 896 3.1.4 2026-08-28T19-13Z 3OsdoOUuY
-- 手動維護最後下載日期：2026-09-02
+    小遊戲助手（繁中名稱：免動腦）
+- 作者正式發布頁：[GitHub Release](https://github.com/Vansinnet/NoBrainer/releases/tag/v4.3.0)
+- MOD 版本：4.3.0
+- MOD 檔案名稱：NoBrainer.zip
+- 手動維護最後下載日期：2026-12-17
 
 
 ### [Simple Assets](https://www.nexusmods.com/warhammer40kdarktide/mods/1008)
