@@ -35,13 +35,14 @@ return {
                 type = "group",
                 sub_widgets = {
                     {
-                        setting_id = "loading_overlay_hotkey",
-                        type = "keybind",
-                        default_value = { "tab" },
-                        keybind_trigger = "held",
-                        keybind_type = "function_call",
-                        function_name = "uptime_loading_overlay_keybind",
-                        keybind_global = true,
+                        setting_id = "loading_overlay_mode",
+                        type = "dropdown",
+                        default_value = "hotkey",
+                        options = {
+                            { text = "loc_loading_overlay_always", value = "always" },
+                            { text = "loc_loading_overlay_hotkey", value = "hotkey" },
+                            { text = "loc_loading_overlay_off",    value = "off" },
+                        },
                     },
                     {
                         setting_id = "show_uptime_mode",

@@ -12,7 +12,7 @@
 --]]
 
 local mod = get_mod("uptime"); if not mod then return end
-mod.version = "Uptime2 v2.20"
+mod.version = "Uptime2 v2.21"
 
 local MissionTemplates = mod:original_require("scripts/settings/mission/mission_templates")
 
@@ -45,6 +45,7 @@ local SETTINGS_TO_CACHE = {
     "show_average_stacks_combat",
     "track_damage",
     "end_view_scoreboard_position",
+    "loading_overlay_mode",
 }
 
 local function repair_track_damage_setting(track_damage_mode)
@@ -80,6 +81,13 @@ local function cache_setting(setting_id)
         mod.track_damage_mode = repair_track_damage_setting(mod:get("track_damage"))
     elseif setting_id == "end_view_scoreboard_position" then
         mod.end_view_scoreboard_position = mod:get("end_view_scoreboard_position") or "down"
+    elseif setting_id == "loading_overlay_mode" then
+        local mode = mod:get("loading_overlay_mode")
+        if mode ~= "hotkey" and mode ~= "always" and mode ~= "off" then
+            mode = "hotkey"
+            mod:set("loading_overlay_mode", mode, true)
+        end
+        mod.loading_overlay_mode = mode
     end
 end
 
@@ -111,13 +119,6 @@ function mod.end_view_scoreboard_enabled()
 end
 
 mod.cache_uptime_settings()
-
--- DMF's `held` keybind calls this on both press and release.
--- The cinematic renderer owns visibility; no gameplay HUD state is changed.
-mod.uptime_loading_overlay_held = false
-function mod.uptime_loading_overlay_keybind(pressed)
-    mod.uptime_loading_overlay_held = pressed == true
-end
 
 -- ===== Load Required Files =====
 -- Core functionality
