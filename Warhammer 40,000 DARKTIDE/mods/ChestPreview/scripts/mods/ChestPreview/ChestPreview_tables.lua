@@ -146,11 +146,11 @@ levels["cm_raid"] = function()
     local p = {
         "0.025155827403068542","0.029121449217200279","0.031899541616439819","0.033885296434164047","0.042717643082141876","0.045129008591175079",
         "0.068161353468894958","0.07250569760799408","0.086761124432086945","0.09172520786523819","0.093012623488903046","0.14659564197063446",
-        "0.17424918711185455","0.18344122171401978","0.18639539182186127","0.20474395155906677","0.21489225327968597","0.22924256324768066",
-        "0.22999872267246246","0.25114327669143677","0.2512170672416687","0.28133797645568848","0.30326741933822632","0.37870073318481445",
-        "0.42220902442932129","0.56339389085769653","0.59376603364944458","0.59871423244476318","0.68177467584609985","0.70547443628311157",
-        "0.70571708679199219","0.71350705623626709","0.72946739196777344","0.7318800687789917","0.73463302850723267","0.73944580554962158",
-        "0.76167654991149902","0.76922786235809326","0.78889763355255127","0.98954850435256958",
+        "0.17424918711185455","0.18344122171401978","0.18639539182186127","0.20474395155906677","0.21465221047401428","0.21489225327968597",
+        "0.22588092088699341","0.22924256324768066","0.22999872267246246","0.25114327669143677","0.2512170672416687","0.28133797645568848",
+        "0.30326741933822632","0.37870073318481445","0.42220902442932129","0.56339389085769653","0.59376603364944458","0.59871423244476318",
+        "0.68177467584609985","0.70547443628311157","0.70571708679199219","0.71350705623626709","0.72946739196777344","0.7318800687789917",
+        "0.73463302850723267","0.73944580554962158","0.76167654991149902","0.76922786235809326","0.78889763355255127","0.98954850435256958",
     }
     local ties = { default = {}, toxic_gas = {}, ventilation_purge = {} }
     local t
@@ -159,44 +159,45 @@ levels["cm_raid"] = function()
     t[p[9]] = {115,116,325,100,57}
     t[p[11]] = {336,326,179,240,c={secondary=2}}
     t[p[12]] = {352,122}
-    t[p[23]] = {140,347}
-    t[p[24]] = {76,348}
-    t[p[25]] = {224,223,c={mid_event=2}}
-    t[p[27]] = {343,150}
-    t[p[28]] = {232,189}
-    t[p[31]] = {151,462,78}
-    t[p[32]] = {146,162,87}
+    t[p[25]] = {140,347}
+    t[p[26]] = {76,348}
+    t[p[27]] = {224,223,c={mid_event=2}}
+    t[p[29]] = {343,150}
+    t[p[30]] = {232,189}
+    t[p[33]] = {151,462,78}
+    t[p[34]] = {146,162,87}
     t = ties.toxic_gas
     t[p[7]] = {323,225,324,205,113,54,c={primary=2}}
     t[p[9]] = {100,116,115,325,57}
     t[p[11]] = {326,336,179,240,c={secondary=2}}
     t[p[12]] = {122,352}
-    t[p[23]] = {140,347}
-    t[p[24]] = {76,348}
-    t[p[25]] = {223,224,c={mid_event=2}}
-    t[p[27]] = {150,343}
-    t[p[28]] = {189,232}
-    t[p[31]] = {78,462,151}
-    t[p[32]] = {146,162,87}
+    t[p[25]] = {140,347}
+    t[p[26]] = {76,348}
+    t[p[27]] = {223,224,c={mid_event=2}}
+    t[p[29]] = {150,343}
+    t[p[30]] = {189,232}
+    t[p[33]] = {78,462,151}
+    t[p[34]] = {146,162,87}
     t = ties.ventilation_purge
     t[p[7]] = {113,205,225,54,323,324,c={primary=2}}
     t[p[9]] = {100,57,116,115,325}
     t[p[11]] = {240,179,326,336,c={secondary=2}}
-    t[p[25]] = {224,223,c={mid_event=2}}
-    t[p[32]] = {87,146,162}
+    t[p[27]] = {224,223,c={mid_event=2}}
+    t[p[34]] = {87,146,162}
     return {
         p = p,
         ties = ties,
         edges = {
-            1,33,3,0,1,36,3,0,1,36,12,0,1,36,17,0,1,36,20,0,1,38,3,0,1,38,12,0,1,38,14,1,
-            1,38,17,0,1,38,20,1,1,38,50,0,2,34,10,1,2,35,11,0,2,35,15,0,2,37,3,0,2,37,7,0,
-            2,37,9,0,2,37,10,0,2,37,11,1,2,37,14,1,2,37,15,0,3,38,20,0,4,36,17,0,5,34,10,0,
-            5,37,3,0,5,37,17,1,6,17,12,0,7,19,3,1,7,30,12,0,8,13,3,0,8,13,12,0,10,18,3,0,
-            14,30,3,1,15,21,12,1,16,29,3,0,20,23,3,0,22,31,12,0,25,26,7,1,39,40,3,0,39,40,7,0,
+            1,35,3,0,1,38,3,0,1,38,12,0,1,38,17,0,1,38,20,0,1,40,3,0,1,40,12,0,1,40,14,1,
+            1,40,17,0,1,40,20,1,1,40,50,0,2,36,10,1,2,37,11,0,2,37,15,0,2,39,3,0,2,39,7,0,
+            2,39,9,0,2,39,10,0,2,39,11,1,2,39,14,1,2,39,15,0,3,35,3,0,3,40,20,0,4,38,17,0,
+            5,36,10,0,5,39,3,0,5,39,17,1,6,18,12,0,7,21,3,1,7,32,12,0,8,13,3,0,8,13,12,0,
+            10,20,3,0,14,32,3,1,15,23,12,1,16,31,3,0,17,19,3,0,22,25,3,0,24,33,12,0,27,28,7,1,
+            41,42,3,0,41,42,7,0,
         },
         tails = {
         },
-        units = { default = {34426,539,12}, toxic_gas = {35876,539,21} },
+        units = { default = {34417,539,21}, toxic_gas = {35876,539,21} },
     }
 end
 
@@ -766,70 +767,70 @@ end
 levels["hm_cartel"] = function()
     local p = {
         "0.013717081397771835","0.027932638302445412","0.028003789484500885","0.035273313522338867","0.047048758715391159","0.066554509103298187",
-        "0.08257487416267395","0.093328244984149933","0.10081204026937485","0.10580586642026901","0.13662640750408173","0.13871587812900543",
-        "0.14275887608528137","0.15455202758312225","0.2083958238363266","0.24198000133037567","0.27808782458305359","0.28891253471374512",
-        "0.2966768741607666","0.33180779218673706","0.37879219651222229","0.39616218209266663","0.40188515186309814","0.40892064571380615",
-        "0.40941384434700012","0.44824698567390442","0.50651389360427856","0.59798282384872437","0.65194952487945557","0.77329939603805542",
-        "0.80941694974899292","0.8293871283531189","0.90544348955154419",
+        "0.08257487416267395","0.093328244984149933","0.10081204026937485","0.10580586642026901","0.10806860774755478","0.13662640750408173",
+        "0.13871587812900543","0.14275887608528137","0.15455202758312225","0.17728637158870697","0.2083958238363266","0.24198000133037567",
+        "0.27808782458305359","0.28891253471374512","0.2966768741607666","0.33180779218673706","0.37879219651222229","0.39616218209266663",
+        "0.40188515186309814","0.40892064571380615","0.40941384434700012","0.44824698567390442","0.50651389360427856","0.59798282384872437",
+        "0.65194952487945557","0.77329939603805542","0.80941694974899292","0.8293871283531189","0.90544348955154419",
     }
     local ties = { darkness = {}, default = {}, toxic_gas = {}, ventilation_purge = {} }
     local t
     t = ties.darkness
     t[p[1]] = {352,162,323,c={secondary=2}}
     t[p[6]] = {158,334,335}
-    t[p[15]] = {350,288,351}
-    t[p[16]] = {359,164}
-    t[p[17]] = {324,295}
-    t[p[21]] = {170,309,379,c={secondary=2}}
-    t[p[22]] = {312,382,217,386}
-    t[p[24]] = {611,388}
-    t[p[25]] = {389,316,314,394,c={secondary=2}}
-    t[p[28]] = {205,196,534}
-    t[p[29]] = {535,181,221}
+    t[p[17]] = {350,288,351}
+    t[p[18]] = {359,164}
+    t[p[19]] = {324,295}
+    t[p[23]] = {170,309,379,c={secondary=2}}
+    t[p[24]] = {312,382,217,386}
+    t[p[26]] = {611,388}
+    t[p[27]] = {389,316,314,394,c={secondary=2}}
+    t[p[30]] = {205,196,534}
+    t[p[31]] = {535,181,221}
     t = ties.default
     t[p[1]] = {323,162,352,c={secondary=2}}
     t[p[6]] = {158,335,334}
-    t[p[15]] = {351,288,350}
-    t[p[16]] = {359,164}
-    t[p[17]] = {324,295}
-    t[p[21]] = {309,379,170,c={secondary=2}}
-    t[p[22]] = {386,217,382,312}
-    t[p[24]] = {388,611}
-    t[p[25]] = {389,316,314,394,c={secondary=2}}
-    t[p[28]] = {534,196,205}
-    t[p[29]] = {221,535,181}
+    t[p[17]] = {351,288,350}
+    t[p[18]] = {359,164}
+    t[p[19]] = {324,295}
+    t[p[23]] = {309,379,170,c={secondary=2}}
+    t[p[24]] = {386,217,382,312}
+    t[p[26]] = {388,611}
+    t[p[27]] = {389,316,314,394,c={secondary=2}}
+    t[p[30]] = {534,196,205}
+    t[p[31]] = {221,535,181}
     t = ties.toxic_gas
     t[p[1]] = {323,162,352,c={secondary=2}}
     t[p[6]] = {335,158,334}
-    t[p[15]] = {350,351,288}
-    t[p[16]] = {359,164}
-    t[p[17]] = {324,295}
-    t[p[21]] = {309,379,170,c={secondary=2}}
-    t[p[22]] = {382,217,386,312}
-    t[p[24]] = {388,611}
-    t[p[25]] = {314,316,394,389,c={secondary=2}}
-    t[p[28]] = {196,205,534}
-    t[p[29]] = {221,535,181}
+    t[p[17]] = {350,351,288}
+    t[p[18]] = {359,164}
+    t[p[19]] = {324,295}
+    t[p[23]] = {309,379,170,c={secondary=2}}
+    t[p[24]] = {382,217,386,312}
+    t[p[26]] = {388,611}
+    t[p[27]] = {314,316,394,389,c={secondary=2}}
+    t[p[30]] = {196,205,534}
+    t[p[31]] = {221,535,181}
     t = ties.ventilation_purge
     t[p[1]] = {323,162,352,c={secondary=2}}
     t[p[6]] = {335,334,158}
-    t[p[15]] = {350,351,288}
-    t[p[16]] = {359,164}
-    t[p[17]] = {295,324}
-    t[p[21]] = {170,309,379,c={secondary=2}}
-    t[p[22]] = {217,386,312,382}
-    t[p[24]] = {611,388}
-    t[p[25]] = {394,316,314,389,c={secondary=2}}
-    t[p[28]] = {534,196,205}
-    t[p[29]] = {181,221,535}
+    t[p[17]] = {350,351,288}
+    t[p[18]] = {359,164}
+    t[p[19]] = {295,324}
+    t[p[23]] = {170,309,379,c={secondary=2}}
+    t[p[24]] = {217,386,312,382}
+    t[p[26]] = {611,388}
+    t[p[27]] = {394,316,314,389,c={secondary=2}}
+    t[p[30]] = {534,196,205}
+    t[p[31]] = {181,221,535}
     return {
         p = p,
         ties = ties,
         edges = {
-            1,30,12,0,1,30,14,1,1,30,17,0,1,30,20,0,1,30,50,0,2,30,3,0,3,32,6,0,3,32,7,0,
-            3,32,9,0,3,32,11,1,3,32,14,0,3,32,15,1,4,9,3,0,4,32,7,1,4,32,11,0,5,26,10,1,
-            7,10,3,0,8,23,10,0,11,19,11,0,12,14,3,0,12,18,11,0,13,20,3,0,13,20,10,0,27,29,3,0,
-            27,29,7,1,31,33,3,1,31,33,7,1,
+            1,32,12,0,1,32,14,1,1,32,17,0,1,32,20,0,1,32,50,0,2,32,3,0,3,34,6,0,3,34,7,0,
+            3,34,9,0,3,34,11,1,3,34,14,0,3,34,15,1,4,9,3,0,4,34,7,1,4,34,11,0,5,28,10,1,
+            7,10,3,0,8,25,10,0,11,16,3,0,12,21,11,0,13,15,3,0,13,20,11,0,14,22,3,0,14,22,10,0,
+            29,31,3,0,29,31,7,1,33,35,3,1,33,35,7,1,
         },
         tails = {
         },
@@ -1478,8 +1479,8 @@ levels["op_train"] = function()
         p = p,
         ties = ties,
         edges = {
-            1,4,6,0,1,5,1,1,1,5,2,1,1,5,6,1,1,5,7,1,1,5,15,1,1,5,23,1,2,5,1,1,
-            2,5,2,1,2,5,6,1,3,5,3,1,3,5,4,1,
+            1,4,6,0,1,5,1,1,1,5,2,1,1,5,6,1,1,5,7,1,1,5,23,1,2,5,1,1,2,5,2,1,
+            2,5,6,1,3,5,3,1,3,5,4,1,
         },
         tails = {
         },
@@ -1535,12 +1536,12 @@ end
 return {
     v = 2,
     build = "1.14.0-b842021/143716",
-    built = "2026-12-16",
+    built = "2026-12-17",
     game = "02252e748 Local decompile of game build 27321032 12-15-26",
-    missions = 897,
+    missions = 917,
     calib = { 0.003, 0.005, 0.005 },
     orders = {
-        ["categories|end_event|ammo,grenade,health,stimms,wounds"] = "ammo<stimms ammo<wounds grenade<health grenade<wounds health<wounds",
+        ["categories|end_event|ammo,grenade,health,stimms,wounds"] = "ammo<wounds grenade<ammo grenade<health grenade<wounds health<ammo health<wounds stimms<ammo stimms<grenade stimms<health stimms<wounds",
         ["categories|end_event|ammo,wounds"] = "ammo<wounds",
         ["categories|mid_event|ammo,wounds"] = "ammo<wounds",
         ["categories|primary|ammo,forge_material,grenade,health,stimms,wounds"] = "ammo<grenade stimms<ammo stimms<grenade",
@@ -1560,7 +1561,7 @@ return {
         ["names|secondary/ammo|large_clip,small_clip"] = "large_clip<small_clip",
         ["names|secondary/forge_material|large_metal,large_platinum,small_metal,small_platinum"] = "large_metal<small_metal large_metal<small_platinum large_platinum<large_metal large_platinum<small_metal large_platinum<small_platinum small_platinum<small_metal",
         ["types||end_event,mid_event,primary,rubberband_pool,secondary"] = "end_event<primary mid_event<end_event mid_event<primary secondary<end_event secondary<mid_event secondary<primary",
-        ["types||end_event,primary,rubberband_pool,secondary"] = "end_event<primary end_event<secondary",
+        ["types||end_event,primary,rubberband_pool,secondary"] = "end_event<primary secondary<end_event secondary<primary",
         ["types||primary,rubberband_pool,secondary"] = "secondary<primary",
     },
     older = {
@@ -1596,7 +1597,7 @@ return {
             ["categories|primary|ammo,forge_material,grenade,stimms,wounds"] = "ammo<wounds forge_material<ammo forge_material<stimms forge_material<wounds grenade<ammo grenade<forge_material grenade<stimms grenade<wounds stimms<ammo stimms<wounds",
             ["categories|secondary|ammo,forge_material,grenade"] = "ammo<forge_material ammo<grenade forge_material<grenade",
             ["categories|secondary|ammo,forge_material,grenade,health,stimms,wounds"] = "ammo<wounds grenade<ammo grenade<stimms grenade<wounds stimms<ammo stimms<wounds",
-            ["categories|secondary|ammo,forge_material,grenade,stimms"] = "forge_material<ammo grenade<ammo stimms<ammo stimms<forge_material stimms<grenade",
+            ["categories|secondary|ammo,forge_material,grenade,stimms"] = "forge_material<ammo grenade<ammo grenade<forge_material stimms<ammo stimms<forge_material stimms<grenade",
             ["categories|secondary|ammo,forge_material,grenade,stimms,wounds"] = "ammo<wounds forge_material<ammo forge_material<stimms forge_material<wounds grenade<ammo grenade<forge_material grenade<stimms grenade<wounds stimms<ammo stimms<wounds",
             ["names|end_event/ammo|ammo_cache_pocketable,large_clip,small_clip"] = "large_clip<ammo_cache_pocketable large_clip<small_clip small_clip<ammo_cache_pocketable",
             ["names|end_event/ammo|large_clip,small_clip"] = "large_clip<small_clip",
@@ -1605,7 +1606,7 @@ return {
             ["names|primary/ammo|ammo_cache_pocketable,large_clip,small_clip"] = "ammo_cache_pocketable<small_clip large_clip<ammo_cache_pocketable large_clip<small_clip",
             ["names|primary/ammo|large_clip,small_clip"] = "large_clip<small_clip",
             ["names|primary/forge_material|large_metal,small_metal"] = "large_metal<small_metal",
-            ["names|secondary/ammo|ammo_cache_pocketable,large_clip,small_clip"] = "large_clip<small_clip",
+            ["names|secondary/ammo|ammo_cache_pocketable,large_clip,small_clip"] = "large_clip<ammo_cache_pocketable large_clip<small_clip small_clip<ammo_cache_pocketable",
             ["names|secondary/ammo|large_clip,small_clip"] = "large_clip<small_clip",
             ["names|secondary/forge_material|large_metal,large_platinum,small_metal,small_platinum"] = "large_metal<small_metal large_metal<small_platinum large_platinum<large_metal large_platinum<small_metal large_platinum<small_platinum small_platinum<small_metal",
             ["types||end_event,mid_event,primary,rubberband_pool,secondary"] = "end_event<mid_event end_event<primary end_event<secondary primary<mid_event secondary<mid_event secondary<primary",
