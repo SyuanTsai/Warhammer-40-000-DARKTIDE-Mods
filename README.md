@@ -60,7 +60,7 @@
 - 渣滓：點了 Stimm Lab 天賦時，多一行綠色的自帶針次數。只計算自帶針打自己或隊友的動作；興奮劑力場扣除的充能及撿到的興奮劑不計。
 - 其他職業及未點 Stimm Lab 的渣滓維持原本格式。
 
-![AUPM 預期畫面示意，修女一招一行、渣滓多一行自帶針，其他職業維持原本兩行格式](https://github.com/user-attachments/assets/0e1bffbc-8f2d-4282-af3e-51e238ce3a85)
+![AUPM 預期畫面示意，修女一招一行、渣滓多一行自帶針，其他職業維持原本兩行格式](https://github.com/user-attachments/assets/12b16307-f459-4369-ab4f-f66604d01c7f)
 
 
 ## DPM 私人修正（非官方）
