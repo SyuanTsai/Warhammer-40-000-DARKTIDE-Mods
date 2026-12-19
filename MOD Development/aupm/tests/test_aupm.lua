@@ -2,6 +2,7 @@
 local mod_path = "Warhammer 40,000 DARKTIDE/mods/AUPM/scripts/mods/AUPM/AUPM.lua"
 local localization_path = "Warhammer 40,000 DARKTIDE/mods/AUPM/scripts/mods/AUPM/AUPM_localization.lua"
 local localization = dofile(localization_path)
+local test_language = "zh-tw"
 local personal_path = "scripts/ui/hud/elements/personal_player_panel/hud_element_personal_player_panel_definitions"
 local team_path = "scripts/ui/hud/elements/team_player_panel/hud_element_team_player_panel_definitions"
 
@@ -53,7 +54,7 @@ local function fixture(options)
 	end
 	function mod:localize(id)
 		local entry = localization[id]
-		return entry and entry["zh-tw"] or ("<" .. id .. ">")
+		return entry and (entry[test_language] or entry.en) or ("<" .. id .. ">")
 	end
 	_G.ScriptUnit = nil
 	function mod:hook_safe(target, method, callback)
@@ -655,7 +656,7 @@ local tests = {
 			widget.style.value.visible = true
 			update_panel(context, widget, context.player, 0.016, nil, "Team")
 			assert_equal(calls, 5)
-			assert_equal(widget.content.text, "技能次数")
+			assert_equal(widget.content.text, "技能次數")
 			assert_true(widget.content.value ~= "")
 			widget.style.value.visible = false
 			widget.dirty = nil
@@ -1329,6 +1330,63 @@ local phase3_tests = {
 	},
 }
 
+-- Given the game client language, run the test body and restore the default Traditional Chinese client.
+local function with_language(language, body)
+	test_language = language
+	local success, message = pcall(body)
+	test_language = "zh-tw"
+	assert(success, message)
+end
+
+local phase4_tests = {
+	{
+		-- Scenario: the mod's localization file is read for English clients.
+		-- Purpose: every English entry is written in English, not the original author's Chinese.
+		"UnitT100_EnglishEntriesContainNoChineseText",
+		function()
+			for id, entry in pairs(localization) do
+				assert_true(type(entry.en) == "string" and entry.en ~= "", id .. " needs an English entry")
+				assert_true(entry.en:find("[\128-\255]") == nil, id .. " English entry must be English")
+			end
+		end,
+	},
+	{
+		-- Scenario: Traditional and Simplified Chinese clients load the mod after the English rewrite.
+		-- Purpose: both Chinese clients keep their own strings instead of falling back to English.
+		"UnitT110_ChineseClientsKeepTheirOwnEntries",
+		function()
+			for id, entry in pairs(localization) do
+				assert_true(type(entry["zh-tw"]) == "string" and entry["zh-tw"] ~= "", id .. " needs zh-tw")
+				assert_true(type(entry["zh-cn"]) == "string" and entry["zh-cn"] ~= "", id .. " needs zh-cn")
+			end
+			assert_true(localization.aupm_title ~= nil, "aupm_title must exist")
+			assert_equal(localization.aupm_title["zh-tw"], "技能次數")
+			assert_equal(localization.aupm_title["zh-cn"], "技能次数")
+		end,
+	},
+	{
+		-- Scenario: an English client shows a Sister's panel after she casts her combat-slot Act once.
+		-- Purpose: the panel title and the per-Act short names follow the client language.
+		"UnitT120_EnglishClientShowsEnglishTitleAndShortNames",
+		function()
+			with_language("en", function()
+				local context = whip_and_grenade()
+				sample(context, nil, nil, 0.016, 1)
+				cast(context, "slot_combat_ability", 2, 20)
+				assert_equal(context.definitions[team_path].passes[1].value, "Ability Uses")
+				assert_equal(context.definitions[personal_path].passes[1].value, "Ability Uses")
+				assert_equal(
+					context.mod.get_aupm_value("player-id"),
+					"{#color(240,201,79)}Whip 1  0.50/min{#reset()}\nGrenade 0  0.00/min"
+				)
+				local widget = widget_for(context, true)
+				update_panel(context, widget, context.player, 0.016, nil, "Team")
+				assert_equal(widget.content.text, "Ability Uses")
+			end)
+		end,
+	},
+}
+
 local failures = 0
 local function run_tests(test_group, label)
 	for _, test in ipairs(test_group) do
@@ -1345,5 +1403,6 @@ end
 run_tests(tests, "phase 1")
 run_tests(phase2_tests, "phase 2")
 run_tests(phase3_tests, "phase 3")
+run_tests(phase4_tests, "phase 4")
 assert_equal(failures, 0)
-print(string.format("%d AUPM tests passed", #tests + #phase2_tests + #phase3_tests))
+print(string.format("%d AUPM tests passed", #tests + #phase2_tests + #phase3_tests + #phase4_tests))
