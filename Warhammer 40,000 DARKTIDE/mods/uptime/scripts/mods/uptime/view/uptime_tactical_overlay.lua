@@ -485,9 +485,7 @@ local function create_player_card_definition(card_index, scenegraph_id, history_
             style_id = icon_id,
             value = "content/ui/materials/frames/talents/talent_icon_container",
             visibility_function = function(content, style)
-                local material_values = style.material_values
-                local icon = material_values and material_values.icon
-                return type(icon) == "string" and icon ~= ""
+                return mod.packages.talent_resources_ready(style.material_values)
             end,
             style = {
                 size = { TALENT_ICON_SIZE, TALENT_ICON_SIZE },
@@ -521,9 +519,7 @@ local function create_player_card_definition(card_index, scenegraph_id, history_
             -- Alpha zero is not sufficient: drawing an empty material name can
             -- still ask the renderer to load a non-existent material.
             visibility_function = function(content)
-                local icon = content[weapon_id]
-                return type(icon) == "string"
-                    and string.sub(icon, 1, 21) == "content/ui/materials/"
+                return mod.packages.ui_resource_ready(content[weapon_id], "material")
             end,
             style = {
                 size = { WEAPON_WIDTH, WEAPON_HEIGHT },
@@ -659,13 +655,19 @@ local function update_talent_icons(widget, icons)
                 local category = icon_data.category or "Ability"
                 local metadata = CATEGORY_METADATA[category] or CATEGORY_METADATA.Ability
 
-                style.color = Color.white(255, true)
-                material_values.icon = icon_data.icon
-                material_values.gradient_map = icon_data.gradient_map or "content/ui/textures/color_ramps/talent_default"
-                material_values.frame = "content/ui/textures/frames/talents/nodes/" .. metadata.frame
-                material_values.icon_mask = "content/ui/textures/frames/talents/nodes/" .. metadata.mask
+                local gradient_map = icon_data.gradient_map or "content/ui/textures/color_ramps/talent_default"
+                if material_values.icon ~= icon_data.icon or material_values.gradient_map ~= gradient_map
+                    or style._uptime_talent_category ~= category then
+                    material_values.icon = icon_data.icon
+                    material_values.gradient_map = gradient_map
+                    material_values.frame = "content/ui/textures/frames/talents/nodes/" .. metadata.frame
+                    material_values.icon_mask = "content/ui/textures/frames/talents/nodes/" .. metadata.mask
+                    style._uptime_talent_category = category
+                    mod.packages.request_talent_resources(material_values)
+                end
+                style.color[1] = 255
             else
-                style.color = Color.white(0, true)
+                style.color[1] = 0
 
                 if material_values then
                     material_values.icon = ""
@@ -682,8 +684,15 @@ local function update_weapon_icons(widget, weapons)
 
         local valid_icon = type(icon) == "string"
             and string.sub(icon, 1, 21) == "content/ui/materials/"
-        widget.content["weapon_icon_" .. i] = valid_icon and icon or ""
-        set_texture_alpha(widget, "weapon_icon_" .. i, valid_icon and 255 or 0)
+        local id = "weapon_icon_" .. i
+        local new_icon = valid_icon and icon or ""
+        if widget.content[id] ~= new_icon then
+            widget.content[id] = new_icon
+            if valid_icon then
+                mod.packages.request_ui_resource(icon, "material")
+            end
+        end
+        set_texture_alpha(widget, id, valid_icon and 255 or 0)
     end
 end
 
@@ -1055,8 +1064,7 @@ local function create_intro_player_definition()
             style_id = icon_id,
             value = "content/ui/materials/frames/talents/talent_icon_container",
             visibility_function = function(content, style)
-                local icon = style.material_values and style.material_values.icon
-                return type(icon) == "string" and icon ~= ""
+                return mod.packages.talent_resources_ready(style.material_values)
             end,
             style = {
                 size = { INTRO_TALENT_ICON_SIZE, INTRO_TALENT_ICON_SIZE },
@@ -1089,9 +1097,7 @@ local function create_intro_player_definition()
             style_id = weapon_id,
             value = "",
             visibility_function = function(content)
-                local icon = content[weapon_id]
-                return type(icon) == "string"
-                    and string.sub(icon, 1, 21) == "content/ui/materials/"
+                return mod.packages.ui_resource_ready(content[weapon_id], "material")
             end,
             style = {
                 size = { WEAPON_WIDTH, WEAPON_HEIGHT },

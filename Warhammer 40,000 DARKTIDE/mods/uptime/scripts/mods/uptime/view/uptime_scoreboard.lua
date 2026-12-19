@@ -159,6 +159,9 @@ local function create_loadout_talents_row(view, id, icons, width)
                 value_id = icon_style_id,
                 style_id = icon_style_id,
                 value = "content/ui/materials/frames/talents/talent_icon_container",
+                visibility_function = function(content, style)
+                    return mod.packages.talent_resources_ready(style.material_values)
+                end,
                 style = {
                     size = { icon_size, icon_size },
                     offset = icon_offset,
@@ -173,6 +176,7 @@ local function create_loadout_talents_row(view, id, icons, width)
                     }
                 }
             }
+            mod.packages.request_talent_resources(passes[#passes].style.material_values)
         end
     end
 
@@ -235,8 +239,12 @@ local function create_loadout_weapons_row(view, id, weapons, width)
                     value_id = w_icon_style_id,
                     style_id = w_icon_style_id,
                     value = w_data.icon,
+                    visibility_function = function(content)
+                        return mod.packages.ui_resource_ready(content[w_icon_style_id], "material")
+                    end,
                     style = { size = { weapon_width, weapon_height }, offset = w_offset, color = Color.white(255, true) }
                 }
+                mod.packages.request_ui_resource(w_data.icon, "material")
             end
         end
     end

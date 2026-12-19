@@ -12,7 +12,7 @@
 --]]
 
 local mod = get_mod("uptime"); if not mod then return end
-mod.version = "Uptime2 v2.21"
+mod.version = "Uptime2 v2.22"
 
 local MissionTemplates = mod:original_require("scripts/settings/mission/mission_templates")
 
