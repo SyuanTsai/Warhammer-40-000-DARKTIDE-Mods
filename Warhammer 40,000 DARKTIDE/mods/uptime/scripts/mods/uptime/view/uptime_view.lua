@@ -58,6 +58,7 @@ function UptimeView:init(settings, context)
             [row_scene].position[2] - mission_height
     end
     self._mission_scene = self._definitions.scenegraph_definition[mission_secene]
+    self._history_entry_file = context.entry.file
     self.display_values = mod:generate_display_values(context.entry)
     self._widgets, self._widgets_by_name = {}, {}
     self._row_content_widgets = {}
@@ -127,6 +128,7 @@ function UptimeView:on_enter()
     end
 
     UptimeView.super.on_enter(self)
+    mod.active_uptime_log_file = self._history_entry_file
 end
 
 function UptimeView:create_mission_section(mission)
@@ -293,6 +295,7 @@ function UptimeView:_apply_history_view_mode(mode)
 end
 
 function UptimeView:on_exit(...)
+    mod.active_uptime_log_file = nil
     UptimeView.super.on_exit(self, ...)
 end
 

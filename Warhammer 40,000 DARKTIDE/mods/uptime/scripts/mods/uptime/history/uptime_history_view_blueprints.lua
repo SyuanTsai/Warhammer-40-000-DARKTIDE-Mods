@@ -122,6 +122,19 @@ local function history_entry_text(entry)
     return table.concat(lines, "\n")
 end
 
+-- Match the file being displayed, not the transient hover/navigation state.
+local function is_current_log(content)
+    local active_file = mod.active_uptime_log_file
+    if not active_file then
+        return false
+    end
+
+    local entry = content.entry
+    local history_entry = entry and entry.history_entry
+
+    return history_entry ~= nil and history_entry.file == active_file
+end
+
 -- ===== Blueprint Definitions =====
 local blueprints = {
     -- Settings button blueprint (used for history entries)
@@ -145,7 +158,7 @@ local blueprints = {
                 style = list_button_hotspot_default_style
             },
 
-            -- Background when selected
+            -- Background when selected or when this log is being displayed
             {
                 pass_type = "texture",
                 style_id = "background_selected",
@@ -155,10 +168,26 @@ local blueprints = {
                     offset = { 0, 0, 0 }
                 },
                 change_function = function(content, style)
-                    -- Animate alpha based on selection progress
-                    style.color[1] = 255 * content.hotspot.anim_select_progress
+                    local selection_alpha = 255 * content.hotspot.anim_select_progress
+                    style.color[1] = is_current_log(content) and math.max(160, selection_alpha) or selection_alpha
                 end,
-                visibility_function = ButtonPassTemplates.list_button_focused_visibility_function
+                visibility_function = function(content, style)
+                    return is_current_log(content)
+                        or ButtonPassTemplates.list_button_focused_visibility_function(content, style)
+                end
+            },
+
+            -- Persistent marker for the log currently displayed in UptimeView.
+            -- Independent of mouse hover and controller navigation selection.
+            {
+                pass_type = "rect",
+                style_id = "current_log_marker",
+                style = {
+                    color = Color.ui_terminal(255, true),
+                    size = { 4, settings_value_height },
+                    offset = { 0, 0, 4 }
+                },
+                visibility_function = is_current_log
             },
 
             -- Highlight frame when hovered/focused

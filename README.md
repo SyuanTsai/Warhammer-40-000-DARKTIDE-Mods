@@ -1010,10 +1010,10 @@
 
 ### [Uptime 2 - Buff Data and Scoreboard](https://www.nexusmods.com/warhammer40kdarktide/mods/898)
     觀察天賦的運作狀況
-- MOD 網站最後更新日期：Last updated 16 December 2026, 10:32PM
-- MOD 版本：2.21
-- MOD 檔案名稱：Uptime 898 2.21 2026-12-16T14-32Z NBtE5B1k3
-- 手動維護最後下載日期：2026-12-17
+- MOD 網站最後更新日期：Last updated 19 December 2026, 07:46AM
+- MOD 版本：2.22
+- MOD 檔案名稱：Uptime 898 2.22 2026-12-18T23-46Z AVBg7Vz78
+- 手動維護最後下載日期：2026-12-19
 
 ### [Prophet Safe Zone](https://www.nexusmods.com/warhammer40kdarktide/mods/1380)
     對抗腐朽的先知時標示安全環帶與石柱位置，並顯示燃燒和擊退震波的倒數。

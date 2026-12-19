@@ -146,13 +146,18 @@ local function get_weapon_data(profile, slot_name)
     if not item then return nil end
 
     local item_name = item.name
-    local icon = item.hud_icon or item.icon
+    local icon = item.hud_icon
+    local item_icon = item.icon
     local display_name = "Weapon"
 
     if item_name and MasterItems and type(MasterItems.get_item) == "function" then
         local master_item = MasterItems.get_item(item_name)
         if master_item then
-            icon = icon or master_item.hud_icon or master_item.icon
+            -- Prefer HUD materials from the canonical item over inventory icons.
+            if type(icon) ~= "string" or string.sub(icon, 1, 21) ~= "content/ui/materials/" then
+                icon = master_item.hud_icon
+            end
+            item_icon = item_icon or master_item.icon
             display_name = master_item.display_name and Localize(master_item.display_name) or display_name
         end
     end
@@ -176,12 +181,12 @@ local function get_weapon_data(profile, slot_name)
 
     -- Weapon passes use a UI material, not a raw UI texture.
     local weapon_icon = type(icon) == "string"
-        and string.sub(icon, 1, 21) == "content/ui/materials/"
-        and icon or "content/ui/materials/icons/weapons/hud/combat_blade_01"
+        and string.sub(icon, 1, 21) == "content/ui/materials/" and icon
+        or type(item_icon) == "string"
+        and string.sub(item_icon, 1, 21) == "content/ui/materials/" and item_icon
+        or "content/ui/materials/icons/weapons/hud/combat_blade_01"
 
-    if mod.packages and type(mod.packages.load_resource) == "function" then
-        mod.packages.load_resource(weapon_icon)
-    end
+    mod.packages.request_ui_resource(weapon_icon, "material")
 
     return {
         slot = slot_name,
