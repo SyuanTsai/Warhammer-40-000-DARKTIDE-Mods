@@ -561,7 +561,42 @@ function CARD.talents(profile)
 		end
 	end
 
+	CARD.loadout_talents(profile, out, by_type)
+
 	return out
+end
+
+CARD.LOADOUT_SLOTS = { ability = 1, blitz = 2, aura = 3 }
+
+function CARD.loadout_talents(profile, out, by_type)
+	if type(profile.runtime_talents) ~= "table" then
+		return
+	end
+
+	local CharacterSheet = require("scripts/utilities/character_sheet")
+	local loadout = { ability = {}, blitz = {}, aura = {} }
+	local acts_of_faith = profile.archetype.name == "dauntless"
+
+	CharacterSheet.class_loadout(profile, loadout, nil, profile.talents)
+
+	for kind, index in pairs(CARD.LOADOUT_SLOTS) do
+		local entry = loadout[kind]
+		local talent = entry.talent
+
+		if not out[index] and type(talent) == "table" and not talent.is_dummy_ability then
+			local node_type = acts_of_faith and kind ~= "aura" and "ability_choice" or CARD.TALENT_TYPES[index]
+			local look = by_type[node_type] or by_type.default
+
+			out[index] = {
+				talent = talent.name,
+				icon = entry.icon,
+				frame = look.frame,
+				mask = look.icon_mask,
+				gradient = look.gradient_map,
+				name = talent.display_name and Localize(talent.display_name) or tostring(talent.name),
+			}
+		end
+	end
 end
 
 function CARD.weapons(profile)

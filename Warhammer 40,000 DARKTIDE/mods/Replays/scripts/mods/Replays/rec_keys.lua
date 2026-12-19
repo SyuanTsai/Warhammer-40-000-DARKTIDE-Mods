@@ -301,6 +301,9 @@ local function build(pad, ui_renderer)
 
 	for i = 1, #list do
 		local key = list[i]
+
+		key.slot = pad and key.name or Keyboard.button_index(key.device_name)
+
 		local x = left + key.x * unit + KEY_GAP * 0.5
 		local y = PAD + key.y * unit + KEY_GAP * 0.5
 		local w = key.w * unit - KEY_GAP
@@ -397,7 +400,7 @@ end
 
 local function color_key(board, i, hovered)
 	local style = board.widget.style
-	local lit = K.captions[board.list[i].name] ~= nil
+	local lit = K.captions[board.list[i].slot] ~= nil
 
 	paint(style["key_" .. i].color, lit and (hovered and COLOR_LIT_HOVER or COLOR_LIT) or (hovered and COLOR_HOVER or COLOR_KEY))
 
@@ -445,7 +448,7 @@ function K.refresh(board, ui_renderer)
 			elseif not is_pad and not pad then
 				local key_info = dmf.local_keys_to_keywatch_result(keys)
 
-				name = key_info and key_info.main
+				name = key_info and Keyboard.button_index(first)
 				combo = name and InputUtils.localized_string_from_key_info(key_info)
 			end
 
@@ -549,7 +552,7 @@ function K.draw(view, row, input_service, ui_renderer)
 			end
 
 			K.hover = hover
-			local text = hover and K.captions[board.list[hover].name]
+			local text = hover and K.captions[board.list[hover].slot]
 
 			if text then
 				set_caption(board, text, ui_renderer)

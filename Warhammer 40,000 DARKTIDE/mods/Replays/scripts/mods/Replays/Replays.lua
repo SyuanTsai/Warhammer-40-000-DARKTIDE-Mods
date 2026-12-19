@@ -1,6 +1,6 @@
 local mod = get_mod("Replays")
 
-mod.version = "1.0.0"
+mod.version = "1.1.0"
 
 mod.rec = mod.rec or {}
 
@@ -33,6 +33,7 @@ if mod.rec.ready then
 	mod.rec.keys = mod:io_dofile(BASE .. "rec_keys")
 	mod.rec.markers = mod:io_dofile(BASE .. "rec_markers")
 	mod.rec.menu = mod:io_dofile(BASE .. "rec_menu")
+	mod.rec.clip = mod:io_dofile(BASE .. "rec_clip")
 	mod.rec.bar = mod:io_dofile(BASE .. "rec_bar")
 	mod.rec.wheel = mod:io_dofile(BASE .. "rec_wheel")
 	mod:add_require_path(BASE .. "rec_menu_element")
@@ -50,6 +51,7 @@ local UI = mod.rec.ui
 local MENU = mod.rec.menu
 local BAR = mod.rec.bar
 local MARKERS = mod.rec.markers
+local CLIP = mod.rec.clip
 
 local settings = {}
 local pending_autostart = false
@@ -82,6 +84,23 @@ local FIXED_SETTINGS = {
 	auto_delete_below = 300,
 }
 
+local function folder_cap(setting_id)
+	local browser = mod.rec.browser
+
+	if not browser then
+		return 0
+	end
+
+	local typed = mod:get(setting_id)
+	local shown = browser.folder_cap_text(typed)
+
+	if typed ~= shown then
+		mod:set(setting_id, shown, false)
+	end
+
+	return browser.folder_cap_mb(typed)
+end
+
 local function refresh_settings()
 	for key, value in pairs(FIXED_SETTINGS) do
 		settings[key] = value
@@ -94,19 +113,13 @@ local function refresh_settings()
 	settings.playback_menu_mode = mod:get("playback_menu_mode")
 	settings.playback_menu = settings.playback_menu_mode == "legacy"
 	settings.companion_spectating = mod:get("companion_spectating") ~= false
+	settings.free_cam_speed = mod:get("free_cam_speed")
 	settings.zoom_in_keys = mod:get("zoom_in_keybind")
 	settings.zoom_out_keys = mod:get("zoom_out_keybind")
+	settings.clip_length = CLIP and CLIP.length_seconds(mod:get("clip_length"))
 
-	if mod.rec.browser then
-		local typed = mod:get("max_folder_size")
-		local shown = mod.rec.browser.folder_cap_text(typed)
-
-		if typed ~= shown then
-			mod:set("max_folder_size", shown, false)
-		end
-	end
-
-	settings.max_folder_mb = mod.rec.browser and mod.rec.browser.folder_cap_mb(mod:get("max_folder_size")) or 0
+	settings.max_folder_mb = folder_cap("max_folder_size")
+	settings.max_clips_folder_mb = folder_cap("max_clips_folder_size")
 
 	local dir = mod:get("demo_dir")
 
@@ -174,27 +187,78 @@ local function auto_record_filtered()
 	return REC ~= nil and REC.filter_disabled(REC.current_difficulty_filter_key())
 end
 
+local function discard_recording(path, name, seconds)
+	FS.remove(path)
+
+	if FS.exists(path) then
+		return false
+	end
+
+	REC.index_remove(name)
+	notify(mod:localize("notify_discarded", tostring(name), math.floor(seconds / 60), math.floor(seconds % 60)))
+
+	return true
+end
+
+local function announce_saved(name, size, seconds)
+	local mb = size and (size / 1048576) or 0
+
+	notify(mod:localize("notify_saved", tostring(name), seconds, mb))
+
+	mod.trim_replays_folder(name)
+end
+
 local function recording_saved(ok, path, size, seconds)
-	if ok and settings.auto_delete and not started_manually and (seconds or 0) < settings.auto_delete_below then
-		local name = REC.filename or path
+	if not ok then
+		return
+	end
 
-		FS.remove(path)
+	local name = REC.filename or path
+	local clips = CLIP and CLIP.queue_marks(path) or 0
 
-		if not FS.exists(path) then
-			REC.index_remove(REC.filename)
-			notify(mod:localize("notify_discarded", tostring(name), math.floor((seconds or 0) / 60), math.floor((seconds or 0) % 60)))
+	seconds = seconds or 0
 
+	if settings.auto_delete and not started_manually and seconds < settings.auto_delete_below then
+		if clips > 0 then
+			CLIP.when_cut(path, function(all_saved)
+				if not all_saved or not discard_recording(path, name, seconds) then
+					announce_saved(name, size, seconds)
+				end
+			end)
+
+			return
+		end
+
+		if discard_recording(path, name, seconds) then
 			return
 		end
 	end
 
-	if ok then
-		local mb = size and (size / 1048576) or 0
+	announce_saved(name, size, seconds)
+end
 
-		notify(mod:localize("notify_saved", tostring(REC.filename or path), seconds or 0, mb))
+mod.trim_clips_folder = function(newest)
+	local browser = mod.rec.browser
+	local cap = settings.max_clips_folder_mb or 0
+	local dir = CLIP and CLIP.dir(settings.dir)
 
-		mod.trim_replays_folder(REC.filename)
+	if not browser or cap <= 0 or not dir then
+		return 0
 	end
+
+	local keep = {}
+
+	if type(newest) == "string" then
+		keep[newest] = true
+	end
+
+	local removed = browser.enforce_folder_cap(dir, cap, keep)
+
+	if #removed > 0 then
+		notify(mod:localize(#removed == 1 and "notify_clips_trimmed_one" or "notify_clips_trimmed", cap, #removed))
+	end
+
+	return #removed
 end
 
 mod.trim_replays_folder = function(newest)
@@ -268,6 +332,10 @@ local function start_recording(reason)
 	if ok then
 		started_manually = reason == "manual"
 
+		if CLIP then
+			CLIP.marks = {}
+		end
+
 		notify(mod:localize("notify_started", tostring(result)))
 	elseif reason == "manual" then
 		mod:echo(mod:localize("chat_cannot_record", tostring(result)))
@@ -299,6 +367,18 @@ mod.toggle_record = function()
 	end
 end
 
+mod.save_clip = function()
+	if not CLIP or not REC or not REC.active then
+		return
+	end
+
+	local mark = CLIP.mark(REC, settings.dir, settings.clip_length)
+
+	if mark then
+		notify(mod:localize("notify_clip_marked", tostring(mark.name), mark.to - mark.from))
+	end
+end
+
 local function replay_keys_ready()
 	return PLAY ~= nil and PLAY.keys_ready()
 end
@@ -321,27 +401,67 @@ mod.playback_speed_down = function()
 	end
 end
 
-mod.playback_forward_10 = function()
-	if replay_keys_ready() then
-		PLAY.skip(PLAY.key_down("sprinting") == 1 and 60 or 10)
+local skip_hold = { key = nil, seconds = 0, wait = 0 }
+
+local function hold_skip(key, held, seconds)
+	if not held then
+		if skip_hold.key == key then
+			skip_hold.key = nil
+		end
+
+		return
+	end
+
+	if not replay_keys_ready() then
+		return
+	end
+
+	skip_hold.key = key
+	skip_hold.seconds = seconds
+	skip_hold.wait = BAR.REPEAT_DELAY
+
+	PLAY.skip(seconds)
+end
+
+local function repeat_held_skip(dt)
+	if not skip_hold.key then
+		return
+	end
+
+	if not replay_keys_ready() then
+		skip_hold.key = nil
+
+		return
+	end
+
+	skip_hold.wait = skip_hold.wait - (tonumber(dt) or 0)
+
+	if skip_hold.wait <= 0 then
+		skip_hold.wait = skip_hold.wait + BAR.REPEAT_SKIP_EVERY
+
+		PLAY.skip(skip_hold.seconds)
 	end
 end
 
-mod.playback_forward_60 = function()
-	if replay_keys_ready() then
-		PLAY.skip(60)
-	end
+mod.playback_forward_10 = function(held)
+	hold_skip("forward_10", held, PLAY and PLAY.key_down("sprinting") == 1 and 60 or 10)
 end
 
-mod.playback_back_10 = function()
-	if replay_keys_ready() then
-		PLAY.skip(PLAY.key_down("sprinting") == 1 and -60 or -10)
-	end
+mod.playback_forward_60 = function(held)
+	hold_skip("forward_60", held, 60)
 end
 
-mod.playback_back_60 = function()
-	if replay_keys_ready() then
-		PLAY.skip(-60)
+mod.playback_back_10 = function(held)
+	hold_skip("back_10", held, PLAY and PLAY.key_down("sprinting") == 1 and -60 or -10)
+end
+
+mod.playback_back_60 = function(held)
+	hold_skip("back_60", held, -60)
+end
+
+mod.playback_clip = function()
+	if CLIP and replay_keys_ready() then
+		CLIP.toggle()
 	end
 end
 
@@ -653,6 +773,7 @@ end
 
 mod.on_all_mods_loaded = function()
 	refresh_settings()
+	UI.pin_pictures()
 
 	if REC then
 		REC.retire_filter_options()
@@ -790,8 +911,16 @@ if mod.rec.ready then
 	mod:hook(CLASS.UIManager, "chat_using_input", function(func, self, ...)
 		local browser = mod.rec.browser
 
-		if browser and browser.typing then
+		if (browser and browser.typing) or (BAR and BAR.typing()) then
 			return true
+		end
+
+		return func(self, ...)
+	end)
+
+	mod:hook(CLASS.ConstantElementChat, "_start_chatting", function(func, self, ...)
+		if BAR and BAR.holds_keys() then
+			return
 		end
 
 		return func(self, ...)
@@ -888,6 +1017,12 @@ mod.update = function(dt)
 		BAR.bind_auto_keys()
 	end
 
+	repeat_held_skip(dt)
+
+	if CLIP then
+		CLIP.update()
+	end
+
 	if MARKERS and PLAY then
 		if PLAY.state == "idle" or not PLAY.reader or not settings.dir then
 			if MARKERS.state.file then
@@ -895,7 +1030,7 @@ mod.update = function(dt)
 			end
 		else
 			if MARKERS.state.file ~= PLAY.filename then
-				MARKERS.begin(PLAY.reader, PLAY.filename, settings.dir, PLAY.roster_name)
+				MARKERS.begin(PLAY.reader, PLAY.filename, MENU.file_dir(PLAY.path, PLAY.filename) or settings.dir, PLAY.roster_name)
 			end
 
 			MARKERS.step(PLAY.state == "playing" and MARKERS.PLAY_BUDGET or MARKERS.LOAD_BUDGET)

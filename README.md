@@ -740,10 +740,10 @@
 ---
 ### [Replays](https://www.nexusmods.com/warhammer40kdarktide/mods/1365)
     在遊戲內錄製及觀看任務重播。
-- MOD 網站最後更新日期：Last updated 08 December 2026, 07:53AM
-- MOD 版本：1.0.0
-- MOD 檔案名稱：Replays 1365 1.0.0 2026-12-07T23-53Z gqGMtqhqF.zip
-- 手動維護最後下載日期：2026-12-12
+- MOD 網站最後更新日期：Last updated 18 December 2026, 07:31AM
+- MOD 版本：1.1.0
+- MOD 檔案名稱：Replays 1365 1.1.0 2026-12-17T23-31Z QHh61HNTC
+- 手動維護最後下載日期：2026-12-19
 - Nexus MOD ID: 1365
 - Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1365
 - Nexus page version: 1.0.0

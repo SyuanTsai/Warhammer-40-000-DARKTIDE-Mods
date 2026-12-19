@@ -31,6 +31,9 @@ if ffi then
 		int replays_create_directory(const char* lpPathName, void* lpSecurityAttributes) __asm__("CreateDirectoryA");
 		uint32_t replays_file_attributes(const char* lpFileName) __asm__("GetFileAttributesA");
 	]])
+	ffi.cdef([[
+		void* replays_shell_execute(void* hwnd, const char* lpOperation, const char* lpFile, const char* lpParameters, const char* lpDirectory, int nShowCmd) __asm__("ShellExecuteA");
+	]])
 
 	native = ffi
 end
@@ -192,6 +195,22 @@ function FS.list(dir, extension)
 	end
 
 	return out
+end
+
+FS.shell = nil
+
+function FS.open_folder(path)
+	if not native or type(path) ~= "string" or not FS.is_dir(path) then
+		return false
+	end
+
+	if not FS.shell then
+		FS.shell = native.load("shell32")
+	end
+
+	local result = FS.shell.replays_shell_execute(nil, "open", (string.gsub(path, "/", "\\")), nil, nil, 1)
+
+	return result ~= nil and tonumber(native.cast("intptr_t", result)) > 32
 end
 
 function FS.open_write(path)

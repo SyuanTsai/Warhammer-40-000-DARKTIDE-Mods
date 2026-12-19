@@ -687,6 +687,26 @@ function W.boss_grudge(w, eid, name_ids, count)
 	end
 end
 
+function W.wound(w, eid, index, flags, template_id, hx, hy, hz, radius, mask_u, mask_v, brightness, glow, duration, age)
+	local buf = w.buf
+
+	B.u8(buf, OP.WOUND)
+	B.u16(buf, eid)
+	B.u8(buf, index)
+	B.u8(buf, flags)
+	B.u16(buf, template_id or 0)
+	B.f32(buf, hx)
+	B.f32(buf, hy)
+	B.f32(buf, hz)
+	B.f32(buf, radius)
+	B.f32(buf, mask_u)
+	B.f32(buf, mask_v)
+	B.f32(buf, brightness)
+	B.f32(buf, glow)
+	B.f32(buf, duration)
+	B.f32(buf, age)
+end
+
 function W.chat(w, sender_id, text_id, tag_id)
 	local buf = w.buf
 

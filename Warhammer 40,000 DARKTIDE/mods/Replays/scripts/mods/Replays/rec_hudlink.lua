@@ -229,7 +229,7 @@ local toughness_overrides = {
 }
 
 function H.material_icon_ability(ability)
-	if type(ability) ~= "table" then
+	if type(ability) ~= "table" or ability.show_in_ability_hud then
 		return ability
 	end
 
@@ -373,6 +373,10 @@ end
 H.abilities.unblitzed = setmetatable({}, { __mode = "k" })
 
 function H.abilities.blitz_icons_loaded(ability)
+	if ability.show_in_ability_hud then
+		return true
+	end
+
 	local icon, small = ability.hud_icon, ability.hud_icon_small
 
 	if not icon or not small then
@@ -723,11 +727,12 @@ function H.fill_slot_special(slot, held, sound_heat)
 		return false
 	end
 
-	local active, charges, heat, heat_state = nil, nil, nil, nil
+	local active, charges, heat, heat_state, started = nil, nil, nil, nil, nil
 
 	if type(held) == "table" then
 		active = held.active == true
 		charges = held.charges
+		started = tonumber(held.since) and H.gameplay_clock() - ((tonumber(row and row.aim_clock) or held.since) - held.since) or nil
 		heat = held.heat
 		heat_state = held.heat_state or "idle"
 	end
@@ -743,10 +748,12 @@ function H.fill_slot_special(slot, held, sound_heat)
 	special.num_special_charges = charges
 	special.overheat_current_percentage = heat
 	special.overheat_state = heat_state
+	special.special_active_start_t = started
 	ammo.special_active = active
 	ammo.num_special_charges = charges
 	ammo.overheat_current_percentage = heat
 	ammo.overheat_state = heat_state
+	ammo.special_active_start_t = started
 
 	return true
 end
@@ -2955,6 +2962,63 @@ for i = 1, #H.BUFF_QUERIES do
 	H.buff_query_overrides[name] = query
 end
 
+function H.stance_buff_name()
+	local ability = H.abilities.focus and H.abilities.focus.combat_ability
+	local settings = ability and ability.pause_resource_regen_settings
+	local tracked = settings and settings.duration_tracking_buff
+
+	if type(tracked) == "table" then
+		return tracked[1]
+	end
+
+	return tracked
+end
+
+function H.stance_progress(name)
+	if not row or row.eid == nil or name ~= H.stance_buff_name() then
+		return nil
+	end
+
+	local LS = mod.rec.levelstate
+	local period = LS.period
+	local now = row.buff_clock or 0
+	local from, to = LS.stance_at(row.eid, math.floor(now / period))
+
+	if not from or to <= from then
+		return nil
+	end
+
+	local left = 1 - (now - from * period) / ((to - from) * period)
+
+	return math.min(math.max(left, 0), 1)
+end
+
+H.real_current_stacks = H.buff_query("current_stacks")
+H.real_duration_progress = H.buff_query("buff_duration_progress")
+
+function H.stance_stacks(proxy, name, ...)
+	local stacks = H.real_current_stacks(proxy, name, ...)
+
+	if (stacks or 0) > 0 or not H.stance_progress(name) then
+		return stacks
+	end
+
+	return 1
+end
+
+function H.stance_duration_progress(proxy, name, ...)
+	if (H.real_current_stacks(proxy, name) or 0) > 0 then
+		return H.real_duration_progress(proxy, name, ...)
+	end
+
+	return H.stance_progress(name) or H.real_duration_progress(proxy, name, ...)
+end
+
+H.buff_overrides.current_stacks = H.stance_stacks
+H.buff_query_overrides.current_stacks = H.stance_stacks
+H.buff_overrides.buff_duration_progress = H.stance_duration_progress
+H.buff_query_overrides.buff_duration_progress = H.stance_duration_progress
+
 H.proxy_fields[H.buff_overrides] = H.buff_fields
 H.proxy_fields[H.buff_query_overrides] = H.buff_fields
 
@@ -3304,6 +3368,52 @@ function H.install_dodge_count()
 	end)
 end
 
+function H.install_ability_ping()
+	if H.ability_ping_installed then
+		return
+	end
+
+	H.ability_ping_installed = true
+
+	for i = 1, #H.ABILITY_PING_CLASSES do
+		mod.rec.playback.replay_hook(CLASS[H.ABILITY_PING_CLASSES[i]], "_archetype_name", function(func, self, ...)
+			local archetype = active and H.watched_archetype_name(self._player)
+
+			if archetype then
+				return archetype
+			end
+
+			return func(self, ...)
+		end)
+	end
+end
+
+function H.install_auspex_focus()
+	if H.auspex_focus_installed then
+		return
+	end
+
+	H.auspex_focus_installed = true
+
+	mod.rec.playback.replay_hook(require("scripts/utilities/weapon/auspex"), "in_focus", function(func, player_unit, ...)
+		if not active or not player_unit or ScriptUnit.has_extension(player_unit, "character_state_machine_system") then
+			return func(player_unit, ...)
+		end
+
+		local r = row
+
+		for _, bridge in pairs(H.teammate_bridges()) do
+			if bridge.player.player_unit == player_unit then
+				r = bridge.holder.row
+
+				break
+			end
+		end
+
+		return r ~= nil and r.state == "minigame"
+	end)
+end
+
 H.dodge_shifted = setmetatable({}, { __mode = "k" })
 
 function H.dodge_source(unit)
@@ -3418,6 +3528,59 @@ function H.erase_hidden_meters(element, ui_renderer)
 	end
 end
 
+H.crosshair_eye = {}
+
+function H.crosshair_eye_position(unit, index)
+	local eye = H.crosshair_eye
+
+	if unit == eye.unit and index == 1 then
+		return eye.position
+	end
+
+	return eye.real_position(unit, index)
+end
+
+function H.crosshair_eye_rotation(unit, index)
+	local eye = H.crosshair_eye
+
+	if unit == eye.unit and index == 1 then
+		return eye.rotation
+	end
+
+	return eye.real_rotation(unit, index)
+end
+
+function H.crosshair_from_camera(func, dt, t, ui_hud, ui_renderer, current_x, current_y, pivot_position)
+	local extensions = active and ui_hud:player_extensions()
+	local first_person = extensions and extensions.first_person
+	local camera = first_person and ui_hud:player_camera()
+	local unit = camera and first_person:first_person_unit()
+
+	if not unit then
+		return func(dt, t, ui_hud, ui_renderer, current_x, current_y, pivot_position)
+	end
+
+	local eye = H.crosshair_eye
+
+	eye.unit = unit
+	eye.position = Camera.world_position(camera)
+	eye.rotation = Camera.world_rotation(camera)
+	eye.real_position = Unit.world_position
+	eye.real_rotation = Unit.world_rotation
+	Unit.world_position = H.crosshair_eye_position
+	Unit.world_rotation = H.crosshair_eye_rotation
+
+	local x, y = func(dt, t, ui_hud, ui_renderer, current_x, current_y, pivot_position)
+
+	Unit.world_position = eye.real_position
+	Unit.world_rotation = eye.real_rotation
+	eye.unit = nil
+	eye.position = nil
+	eye.rotation = nil
+
+	return x, y
+end
+
 function H.install()
 	if installed then
 		return
@@ -3427,6 +3590,8 @@ function H.install()
 
 	H.install_stamina_size()
 	H.install_dodge_count()
+	H.install_auspex_focus()
+	H.install_ability_ping()
 	H.install_buff_bar()
 
 	mod.rec.playback.replay_hook(CLASS.UIHud, "get_all_player_extensions", function(func, self, player, output, ...)
@@ -3599,6 +3764,34 @@ function H.install()
 		H.identity_swap = nil
 	end)
 
+	mod.rec.playback.replay_hook(CLASS.HudElementPlayerAbilityHandler, "update", function(func, self, ...)
+		local stand_in = active and H.focus_identity(self._parent:player()) or nil
+
+		if not stand_in then
+			return func(self, ...)
+		end
+
+		H.identity_swap = stand_in
+
+		func(self, ...)
+
+		H.identity_swap = nil
+	end)
+
+	mod.rec.playback.replay_hook(CLASS.HudElementPlayerAbilityHandler, "_player_scan", function(func, self, ...)
+		local stand_in = H.identity_swap
+
+		if not stand_in then
+			return func(self, ...)
+		end
+
+		H.identity_swap = nil
+
+		func(self, ...)
+
+		H.identity_swap = stand_in
+	end)
+
 	mod.rec.playback.replay_hook(CLASS.HudElementTeamPanelHandler, "update", function(func, self, ...)
 		H.restore_panel_identity()
 
@@ -3627,6 +3820,8 @@ function H.install()
 
 		return func(self, ...)
 	end)
+
+	mod.rec.playback.replay_hook(require("scripts/ui/utilities/crosshair"), "position", H.crosshair_from_camera)
 
 	mod.rec.playback.replay_hook(CLASS.CameraManager, "has_camera", H.hud_camera_answer)
 	mod.rec.playback.replay_hook(CLASS.CameraManager, "camera", H.hud_camera_answer)
@@ -3743,6 +3938,29 @@ end
 
 local unit_data_proxies = setmetatable({}, { __mode = "k" })
 
+H.focus_unit_data_answers = {
+	archetype = function(info)
+		return H.husk_archetype(info, info.profile)
+	end,
+	archetype_name = function(info)
+		return H.husk_archetype(info, info.profile).name
+	end,
+	breed = function(info)
+		H.breeds = H.breeds or require("scripts/settings/breed/breeds")
+
+		return H.breeds[info.breed or H.husk_archetype(info, info.profile).breed or "human"]
+	end,
+	breed_name = function(info)
+		return info.breed or H.husk_archetype(info, info.profile).breed or "human"
+	end,
+}
+
+function H.focus_unit_data_info()
+	local compat = mod.rec.compat
+
+	return active and row and compat and compat.focus_on and row.info or nil
+end
+
 function H.unit_data_proxy(real)
 	if not real then
 		return nil
@@ -3787,6 +4005,30 @@ function H.unit_data_proxy(real)
 					end
 
 					bound.read_component = fn
+				end
+
+				return fn
+			end
+
+			local focus_answer = H.focus_unit_data_answers[key]
+
+			if focus_answer then
+				local fn = bound[key]
+
+				if not fn then
+					local own = real[key]
+
+					fn = function(_, ...)
+						local info = H.focus_unit_data_info()
+
+						if info then
+							return focus_answer(info)
+						end
+
+						return own(real, ...)
+					end
+
+					bound[key] = fn
 				end
 
 				return fn
@@ -4103,6 +4345,16 @@ function H.focus_identity(real_player)
 	end
 
 	return H.identity.proxy
+end
+
+H.ABILITY_PING_CLASSES = { "HudElementPlayerAbility", "HudElementPlayerSlotItemAbility" }
+
+function H.watched_archetype_name(real_player)
+	if not H.focus_identity(real_player) then
+		return nil
+	end
+
+	return H.husk_archetype(H.identity.info, H.identity.profile).name
 end
 
 function H.recorder_identity_differs(real_player, profile)
@@ -5535,6 +5787,16 @@ function H.install_team_panel()
 		return result
 	end)
 
+	for _, class in ipairs({ CLASS.HudElementTeamPlayerPanel, CLASS.HudElementTeamPlayerPanelHub }) do
+		mod.rec.playback.replay_hook(class, "draw", function(func, self, ...)
+			if active and H.extra_panel_hidden(self) then
+				return
+			end
+
+			return func(self, ...)
+		end)
+	end
+
 	mod.rec.playback.replay_hook(PlayerCompositions, "players", function(func, composition_name, result_table, dont_clear_table, ...)
 		local result = func(composition_name, result_table, dont_clear_table, ...)
 
@@ -5933,6 +6195,25 @@ local marked_health_alive = {}
 local marked_entities = {}
 
 H.minimum_panel_slots = 5
+H.game_panel_slots = 4
+
+function H.extra_panel_hidden(panel)
+	local data = rawget(panel, "_data")
+	local id = data and data.scenegraph_id
+
+	local index = id and tonumber(string.match(id, "^player_(%d+)$"))
+
+	if not index or index < H.game_panel_slots then
+		return false
+	end
+
+	local studio = get_mod("hud_studio")
+	local session = studio and studio:is_enabled() and rawget(studio, "hud_studio_session")
+	local canvas = session and session.canvas and session.canvas()
+	local vanilla = canvas and canvas.vanilla
+
+	return type(vanilla) == "table" and vanilla.player_4 == false
+end
 
 H.spectator_extra_keep = {
 	HudElementWorldMarkers = true,
@@ -6076,13 +6357,21 @@ function H.spectator_keep_set()
 
 	keep = {}
 
+	local mods = {}
 	local list = require("scripts/ui/hud/hud_elements_spectator")
 
 	for i = 1, #list do
-		local name = list[i] and list[i].class_name
+		local definition = list[i]
+		local name = definition and definition.class_name
 
 		if name then
 			keep[name] = true
+
+			local owner = H.element_owner(definition)
+
+			if owner then
+				mods[owner] = true
+			end
 		end
 	end
 
@@ -6091,8 +6380,40 @@ function H.spectator_keep_set()
 	end
 
 	H.spectator_keep = keep
+	H.spectator_mods = mods
 
 	return keep
+end
+
+function H.element_owner(definition)
+	local filename = definition.filename
+
+	return type(filename) == "string" and string.match(filename, "^([^/]+)/scripts/mods/") or nil
+end
+
+function H.mod_element(element)
+	local compat = mod.rec.compat
+
+	return compat ~= nil and compat.mod_element(element)
+end
+
+function H.spectator_mod_keeps(hud, element)
+	if not H.mod_element(element) then
+		return false
+	end
+
+	local definitions = rawget(hud, "_element_definitions")
+	local name = element.__class_name
+
+	for i = 1, #definitions do
+		local definition = definitions[i]
+
+		if definition.class_name == name then
+			return not H.spectator_mods[H.element_owner(definition)]
+		end
+	end
+
+	return true
 end
 
 function H.spectator_pass(hud, wanted)
@@ -6136,7 +6457,7 @@ function H.spectator_pass(hud, wanted)
 		if not name then
 			status = nil
 		elseif wanted then
-			status = (visible[name] and keep[name]) and true or false
+			status = (visible[name] and (keep[name] or H.spectator_mod_keeps(hud, element))) and true or false
 		else
 			status = saved[name] and true or false
 		end

@@ -490,12 +490,72 @@ function P.set_companion_owner_slot(eid, slot)
 	return true
 end
 
+function P.companion_gear(breed_name, companion_type)
+	local breed = companion_type and Breeds and Breeds[breed_name]
+	local inventory = breed and breed.inventory
+	local loadouts = type(inventory) == "table" and inventory.default or nil
+
+	if type(loadouts) ~= "table" then
+		return nil
+	end
+
+	for i = 1, #loadouts do
+		local loadout = loadouts[i]
+
+		if loadout.availability_func and loadout.availability_func(nil, companion_type) then
+			local full = loadout.slots and loadout.slots.slot_full
+
+			return full and full.items and full.items[1] or nil
+		end
+	end
+
+	return nil
+end
+
+function P.set_companion_type(eid, companion_type)
+	local puppet = P.puppets[eid]
+
+	if not puppet or puppet.etype ~= ETYPE.COMPANION or puppet.companion_type == companion_type then
+		return false
+	end
+
+	puppet.companion_type = companion_type
+	puppet.own_gear = P.companion_gear(puppet.breed_name, companion_type)
+
+	if puppet.unit or P.kennels[eid] then
+		P.release_companion(puppet)
+	end
+
+	return true
+end
+
+function P.kennel_profile(keeper, puppet)
+	local profile = keeper.profile
+	local item = puppet.own_gear and profile and profile.loadout and MasterItems and MasterItems.get_item(puppet.own_gear)
+
+	if not item then
+		return profile
+	end
+
+	local loadout = table.shallow_copy(profile.loadout)
+
+	loadout.slot_companion_gear_full = item
+	loadout.slot_companion_body_skin_color = nil
+
+	local copy = table.shallow_copy(profile)
+
+	copy.loadout = loadout
+
+	return copy
+end
+
 function P.companion_keeper(puppet)
 	local best, best_d2 = nil, nil
 	local slot = puppet.owner_slot
+	local apart = puppet.own_gear ~= nil
 
 	for _, owner in pairs(P.puppets) do
-		if not owner.companion_claimed and not owner.kennel_claimed and P.keeps_companion(owner, puppet.breed_name)
+		if (apart or not owner.companion_claimed and not owner.kennel_claimed) and P.keeps_companion(owner, puppet.breed_name)
 			and (slot == nil or P.slot_of(owner) == slot) then
 			local dx = (owner.tx or 0) - (puppet.tx or 0)
 			local dy = (owner.ty or 0) - (puppet.ty or 0)
@@ -520,13 +580,17 @@ function P.build_kennel(puppet, keeper)
 
 	local spawner = UIProfileSpawner:new("replays_companion_" .. tostring(eid), P.world, nil, P.unit_spawner, false)
 
-	spawner:spawn_profile(keeper.profile, Vector3(puppet.tx or 0, puppet.ty or 0, puppet.tz or 0),
+	spawner:spawn_profile(P.kennel_profile(keeper, puppet), Vector3(puppet.tx or 0, puppet.ty or 0, puppet.tz or 0),
 		Quaternion.axis_angle(Vector3.up(), puppet.tyaw or 0), nil, nil, nil, nil, nil, false, false, nil, true,
 		{ attach_to_character = false })
 	spawner:toggle_character(false)
 
 	P.kennels[eid] = spawner
-	keeper.kennel_claimed = eid
+
+	if not puppet.own_gear then
+		keeper.kennel_claimed = eid
+	end
+
 	puppet.owner_eid = keeper.eid
 	puppet.kennel_keeper = keeper.eid
 
@@ -614,7 +678,7 @@ function P.bind_companions()
 			local best, best_owner = nil, nil
 			local keeper = P.companion_keeper(puppet)
 
-			if keeper and keeper.track_only then
+			if keeper and (keeper.track_only or puppet.own_gear) then
 				P.build_kennel(puppet, keeper)
 			elseif keeper and not keeper.companion_claimed and keeper.companion_unit and Unit_alive(keeper.companion_unit) then
 				best, best_owner = keeper.companion_unit, keeper
@@ -690,6 +754,7 @@ function P.spawn_minion(eid, breed_name, x, y, z, yaw)
 	local unit = World.spawn_unit_ex(P.world, breed.base_unit, nil, Vector3(x, y, z), Quaternion.axis_angle(Vector3.up(), yaw))
 
 	P.hide_from_queries(unit)
+	P.note_gib_bind_poses(unit, breed)
 
 	if breed.state_machine then
 		Unit.set_animation_state_machine(unit, breed.state_machine)
@@ -731,8 +796,88 @@ end
 P.prop_cap = 220
 P.waiting_props = {}
 
+P.item_settings = {}
+P.item_package_lists = {}
+P.item_waiters = {}
+
+function P.prop_item(unit_name)
+	lazy_require()
+
+	local items = MasterItems.get_cached()
+	local item = items and items[unit_name]
+
+	return type(item) == "table" and item or nil
+end
+
+function P.item_ready(unit_name, item)
+	local list = P.item_package_lists[unit_name]
+
+	if not list then
+		local found = {}
+
+		require("scripts/foundation/managers/package/utilities/item_package").compile_item_instance_dependencies(item, MasterItems.get_cached(), found)
+
+		list = {}
+
+		for name in pairs(found) do
+			list[#list + 1] = name
+		end
+
+		P.item_package_lists[unit_name] = list
+	end
+
+	local waiter = P.item_waiters[unit_name]
+
+	if not waiter then
+		waiter = function()
+			P.spawn_waiting_props(unit_name)
+		end
+
+		P.item_waiters[unit_name] = waiter
+	end
+
+	local ready, unknown = mod.rec.world.packages_ready(list, waiter)
+
+	return ready, unknown == 0
+end
+
+function P.spawn_item_unit(item, x, y, z, yaw)
+	local settings = P.item_settings
+
+	settings.item_definitions = MasterItems.get_cached()
+	settings.world = P.world
+	settings.unit_spawner = P.unit_spawner
+
+	local unit, children_by_unit = VisualLoadoutCustomization.spawn_item(item, settings, nil, nil, nil, nil, nil, nil)
+	local attached = nil
+
+	if children_by_unit then
+		attached = {}
+
+		for _, children in pairs(children_by_unit) do
+			for i = 1, #children do
+				attached[#attached + 1] = children[i]
+
+				P.hide_from_queries(children[i])
+			end
+		end
+	end
+
+	Unit.set_local_position(unit, 1, Vector3(x, y, z))
+	Unit.set_local_rotation(unit, 1, Quaternion.axis_angle(Vector3.up(), yaw))
+
+	return unit, attached
+end
+
 function P.prop_ready(eid, unit_name, x, y, z, yaw)
-	local ready, requested = mod.rec.world.unit_ready(unit_name, P.spawn_waiting_props)
+	local item = P.prop_item(unit_name)
+	local ready, requested
+
+	if item then
+		ready, requested = P.item_ready(unit_name, item)
+	else
+		ready, requested = mod.rec.world.unit_ready(unit_name, P.spawn_waiting_props)
+	end
 
 	if ready then
 		return true
@@ -819,7 +964,14 @@ function P.spawn_prop(eid, unit_name, x, y, z, yaw)
 		return nil
 	end
 
-	local unit = World.spawn_unit_ex(P.world, unit_name, nil, Vector3(x, y, z), Quaternion.axis_angle(Vector3.up(), yaw))
+	local item = P.prop_item(unit_name)
+	local unit, item_units
+
+	if item then
+		unit, item_units = P.spawn_item_unit(item, x, y, z, yaw)
+	else
+		unit = World.spawn_unit_ex(P.world, unit_name, nil, Vector3(x, y, z), Quaternion.axis_angle(Vector3.up(), yaw))
+	end
 
 	P.hide_from_queries(unit)
 	P.make_kinematic(unit)
@@ -835,6 +987,7 @@ function P.spawn_prop(eid, unit_name, x, y, z, yaw)
 		unit = unit,
 		etype = ETYPE.PROP,
 		breed_name = nil,
+		item_units = item_units,
 		px = x, py = y, pz = z, pyaw = yaw,
 		tx = x, ty = y, tz = z, tyaw = yaw,
 		visible = not always_hidden,
@@ -923,6 +1076,44 @@ function P.character_size(profile, breed_name)
 	return heights.default * scale, scale
 end
 
+P.ABILITY_ITEM_SLOTS = {
+	grenade_ability = "slot_grenade_ability",
+	combat_ability = "slot_combat_ability",
+}
+
+function P.body_profile(profile)
+	local loadout = type(profile) == "table" and profile.loadout
+
+	if type(loadout) ~= "table" or not profile.archetype then
+		return profile
+	end
+
+	lazy_require()
+
+	local sheet = { passives = {}, coherency = {}, special_rules = {}, buff_template_tiers = {} }
+
+	require("scripts/utilities/character_sheet").class_loadout(profile, sheet, false, profile.talents, true)
+
+	local items = MasterItems.get_cached()
+	local body = nil
+
+	for kind, slot_name in pairs(P.ABILITY_ITEM_SLOTS) do
+		local ability = sheet[kind]
+		local item = ability and ability.inventory_item_name and not loadout[slot_name] and items[ability.inventory_item_name]
+
+		if item then
+			if not body then
+				body = table.shallow_copy(profile)
+				body.loadout = table.shallow_copy(loadout)
+			end
+
+			body.loadout[slot_name] = item
+		end
+	end
+
+	return body or profile
+end
+
 function P.spawn_player(eid, profile, x, y, z, yaw, breed_name, track_only)
 	if P.puppets[eid] or not P.world then
 		return nil
@@ -980,7 +1171,7 @@ function P.spawn_player(eid, profile, x, y, z, yaw, breed_name, track_only)
 		scale = Vector3(body_scale, body_scale, body_scale)
 	end
 
-	spawner:spawn_profile(profile, Vector3(x, y, z), Quaternion.axis_angle(Vector3.up(), yaw), scale, nil, nil, nil, nil, false, false, nil, true,
+	spawner:spawn_profile(P.body_profile(profile), Vector3(x, y, z), Quaternion.axis_angle(Vector3.up(), yaw), scale, nil, nil, nil, nil, false, false, nil, true,
 		companion_data)
 
 	puppet.spawner = spawner
@@ -1004,7 +1195,7 @@ function P.give_body(eid)
 		scale = Vector3(body_scale, body_scale, body_scale)
 	end
 
-	spawner:spawn_profile(puppet.profile, Vector3(puppet.px, puppet.py, puppet.pz), Quaternion.axis_angle(Vector3.up(), puppet.pyaw), scale, nil, nil, nil, nil, false, false, nil, true,
+	spawner:spawn_profile(P.body_profile(puppet.profile), Vector3(puppet.px, puppet.py, puppet.pz), Quaternion.axis_angle(Vector3.up(), puppet.pyaw), scale, nil, nil, nil, nil, false, false, nil, true,
 		{ ignore = true })
 
 	puppet.track_only = nil
@@ -1376,6 +1567,22 @@ function P.before_destroy_unit(unit)
 	end
 end
 
+function P.destroy_unit_list(units)
+	if not units then
+		return
+	end
+
+	for i = #units, 1, -1 do
+		local unit = units[i]
+
+		if unit and Unit_alive(unit) then
+			P.unregister_if_registered(unit)
+			World.unlink_unit(P.world, unit)
+			World.destroy_unit(P.world, unit)
+		end
+	end
+end
+
 function P.destroy_units(holder)
 	P.unregister_bone_lod(holder)
 
@@ -1385,21 +1592,11 @@ function P.destroy_units(holder)
 		P.before_destroy_unit(holder.unit)
 	end
 
-	local gib_units = holder.gib_units
+	P.destroy_unit_list(holder.gib_units)
+	holder.gib_units = nil
 
-	if gib_units then
-		for i = #gib_units, 1, -1 do
-			local unit = gib_units[i]
-
-			if unit and Unit_alive(unit) then
-				P.unregister_if_registered(unit)
-				World.unlink_unit(P.world, unit)
-				World.destroy_unit(P.world, unit)
-			end
-		end
-
-		holder.gib_units = nil
-	end
+	P.destroy_unit_list(holder.item_units)
+	holder.item_units = nil
 
 	if holder.slots then
 		for _, entry in pairs(holder.slots) do
@@ -1671,6 +1868,92 @@ local function node_index(unit, name)
 	return Unit.node(unit, name)
 end
 
+P.gib_bind_poses = {}
+
+function P.note_gib_nodes(entry, names)
+	local gib, stump = entry.gib_settings, entry.stump_settings
+
+	if type(gib) == "table" and type(gib.gib_spawn_node) == "string" then
+		names[gib.gib_spawn_node] = true
+	end
+
+	if type(stump) == "table" and type(stump.stump_attach_node) == "string" then
+		names[stump.stump_attach_node] = true
+	end
+end
+
+function P.gib_node_names(template)
+	local names = {}
+
+	for _, by_type in pairs(template) do
+		if type(by_type) == "table" then
+			for _, entry in pairs(by_type) do
+				if type(entry) == "table" then
+					local list = entry.conditional or entry
+
+					if list[1] == nil then
+						P.note_gib_nodes(list, names)
+					else
+						for i = 1, #list do
+							P.note_gib_nodes(list[i], names)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return names
+end
+
+function P.note_gib_bind_poses(unit, breed)
+	local template = breed.gib_template
+
+	if not breed.use_wounds or type(template) ~= "table" or P.gib_bind_poses[breed.name] then
+		return
+	end
+
+	local root = Unit.world_pose(unit, 1)
+	local lookup = {}
+
+	for name in pairs(P.gib_node_names(template)) do
+		local index = node_index(unit, name)
+
+		if index then
+			lookup[index] = Matrix4x4Box(Matrix4x4.multiply(root, Matrix4x4.inverse(Unit.world_pose(unit, index))))
+		end
+	end
+
+	P.gib_bind_poses[breed.name] = lookup
+end
+
+function P.wound_gib_piece(puppet, piece, node, is_stump)
+	local lookup = P.on_gib_piece and P.gib_bind_poses[puppet.breed.name]
+	local pose = lookup and node and lookup[node]
+
+	if pose and piece then
+		P.on_gib_piece(puppet.eid, piece, pose, is_stump)
+	end
+end
+
+function P.slots_of(eid)
+	local puppet = P.puppets[eid]
+
+	if puppet then
+		return puppet.slots
+	end
+
+	local corpses = P.corpses
+
+	for i = #corpses, 1, -1 do
+		if corpses[i].eid == eid then
+			return corpses[i].slots
+		end
+	end
+
+	return nil
+end
+
 local function spawn_gib_unit(puppet, unit_name, node_name, link)
 	local host = puppet.unit
 	local name = P.gib_variant_unit(unit_name, puppet.gib_variations)
@@ -1837,10 +2120,11 @@ function P.gib(eid, hit_zone, gib_type, damage_profile, dx, dy, dz, without_effe
 	local stump_settings = zone_template.stump_settings
 
 	if stump_settings then
-		local stump = spawn_gib_unit(puppet, stump_settings.stump_unit, stump_settings.stump_attach_node, true)
+		local stump, stump_node = spawn_gib_unit(puppet, stump_settings.stump_unit, stump_settings.stump_attach_node, true)
 
 		if stump then
 			P.color_gib_piece(puppet, stump, zone_template.material_overrides)
+			P.wound_gib_piece(puppet, stump, stump_node, true)
 
 			puppet.last_stump = { unit = stump, vfx = stump_settings.vfx }
 		end
@@ -1849,10 +2133,11 @@ function P.gib(eid, hit_zone, gib_type, damage_profile, dx, dy, dz, without_effe
 	local gib_settings = not without_effects and zone_template.gib_settings
 
 	if gib_settings then
-		local gib_unit = spawn_gib_unit(puppet, gib_settings.gib_unit, gib_settings.gib_spawn_node, false)
+		local gib_unit, gib_node = spawn_gib_unit(puppet, gib_settings.gib_unit, gib_settings.gib_spawn_node, false)
 
 		if gib_unit then
 			P.color_gib_piece(puppet, gib_unit, zone_template.material_overrides)
+			P.wound_gib_piece(puppet, gib_unit, gib_node, false)
 
 			puppet.last_gib = { unit = gib_unit, vfx = gib_settings.vfx }
 
@@ -3316,6 +3601,18 @@ function P.release_prop(prop_eid)
 end
 
 local function slot_units(puppet, fn)
+	local item_units = puppet.item_units
+
+	if item_units then
+		for i = 1, #item_units do
+			local unit = item_units[i]
+
+			if Unit_alive(unit) then
+				fn(unit)
+			end
+		end
+	end
+
 	local spawner = puppet.spawner
 	local data = spawner and spawner._character_spawn_data
 	local slots = data and (data.equipment or data.slots or data.item_units)

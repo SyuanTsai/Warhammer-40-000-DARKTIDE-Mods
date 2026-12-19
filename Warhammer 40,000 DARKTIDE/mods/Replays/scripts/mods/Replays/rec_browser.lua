@@ -35,15 +35,33 @@ BR.LAYOUT_DEFAULTS = {
 	},
 	list = {
 		x = 80,
-		y = 140,
+		y = 252,
 		w = 1150,
-		h = 800,
+		h = 688,
 		spacing = 12,
 	},
+	tabs = {
+		y = 64,
+		h = 110,
+		gap = 10,
+		font_size = 28,
+		art = "content/ui/materials/buttons/mb_play_button",
+		art_lit = "content/ui/materials/buttons/mb_play_button_selected",
+		art_w = 752,
+		art_h = 216,
+		art_cut = 120,
+		text_color = { 255, 144, 238, 144 },
+	},
+	folder = {
+		w = 130,
+		h = 22,
+		gap = 12,
+		font_size = 14,
+	},
 	filters = {
-		x = 330,
-		y = 76,
-		w = 172,
+		x = 80,
+		y = 184,
+		w = 140,
 		h = 34,
 		gap = 8,
 		menu_w = 320,
@@ -393,6 +411,16 @@ function BR.poll_layout(dt)
 	return BR.read_layout_text(path and FS.read_all(path) or nil)
 end
 
+function BR.name_color(name)
+	local r, g, b = string.match(tostring(name or ""), "^{#color%((%d+),%s*(%d+),%s*(%d+)")
+
+	if not r then
+		return nil
+	end
+
+	return { 255, math.min(255, tonumber(r)), math.min(255, tonumber(g)), math.min(255, tonumber(b)) }
+end
+
 function BR.colored(text, color)
 	if not BR.is_color(color) then
 		return text
@@ -464,7 +492,7 @@ end
 function BR.write_catalog()
 	local path = BR.appdata_file(BR.CATALOG_FILE)
 
-	if not path then
+	if not path or BR.tab ~= "replays" then
 		return false
 	end
 
@@ -481,8 +509,8 @@ function BR.write_catalog()
 
 	return true
 end
-BR.CACHE_VERSION = 14
-BR.COUNTED_VERSION = 1
+BR.CACHE_VERSION = 16
+BR.COUNTED_VERSION = 2
 BR.STEP_BUDGET = 0.004
 
 BR.state = {
@@ -780,6 +808,12 @@ function BR.compact(summary, file, size)
 
 	local rate = tonumber(meta.sample_rate) or 30
 	local duration = tonumber(closing.duration_s)
+	local clip = type(closing.clip) == "table" and closing.clip or nil
+	local saved_at = clip and tonumber(clip.saved_at)
+
+	if clip and tonumber(clip.to) and tonumber(clip.from) then
+		duration = math.max(0, tonumber(clip.to) - tonumber(clip.from))
+	end
 
 	if not duration and rate > 0 then
 		duration = (tonumber(summary.tick_count) or 0) / rate
@@ -790,6 +824,7 @@ function BR.compact(summary, file, size)
 		size = size,
 		recorded_at = tonumber(meta.recorded_at),
 		recorded_at_str = meta.recorded_at_str,
+		saved_at_str = saved_at and FS.date("%Y-%m-%d %H:%M:%S", saved_at) or nil,
 		mission_name = mission.mission_name,
 		side_mission = mission.side_mission,
 		circumstance_name = mission.circumstance_name,
@@ -808,6 +843,7 @@ function BR.compact(summary, file, size)
 		extras = BR.clean_extras(counted and counted.extras or closing.extras),
 		player_stats = BR.clean_player_stats(counted and counted.player_stats or closing_counts),
 		saved = counted ~= nil or nil,
+		clip = clip ~= nil or nil,
 	}
 end
 
@@ -1331,15 +1367,52 @@ BR.INTERACT_STATS = {
 	revive = "revives",
 	pull_up = "rescues",
 	remove_net = "rescues",
+	rescue = "rescues",
 	health_station = "medicae",
 	ammunition = "ammo",
 }
-BR.NOT_REVIVED = { dead = true, hogtied = true, warp_grabbed = true }
-BR.REVIVE_BY = {
-	ability = { talent = "veteran_combat_ability_revive_nearby_allies", lead = 1.5, earliest = 3, latest = 0 },
-	blitz = { talent = "cryptic_servo_skull_inject_ally", lead = 3.5, earliest = 6, latest = 1.5 },
+BR.SAVED_FROM = { knocked_down = "revives", netted = "rescues", hogtied = "rescues", ledge_hanging = "rescues" }
+BR.NOT_SAVED = {
+	dead = true,
+	hogtied = true,
+	warp_grabbed = true,
+	knocked_down = true,
+	netted = true,
+	ledge_hanging = true,
+	ledge_hanging_falling = true,
+	falling = true,
 }
-BR.REVIVE_MATCH = 1.5
+BR.REVIVE_BY = {
+	ability = { talents = { "veteran_combat_ability_revive_nearby_allies" }, lead = 1.5, earliest = 3, latest = 0, saves = { knocked_down = true } },
+	blitz = {
+		talents = { "cryptic_servo_skull_inject_ally" },
+		lead = 3.5,
+		earliest = 6,
+		latest = 1.5,
+		saves = { knocked_down = true, netted = true, hogtied = true },
+	},
+	syringe = {
+		talents = { "dauntless_ability_syringe" },
+		lead = 1.9,
+		earliest = 4,
+		latest = 0.5,
+		saves = { knocked_down = true, netted = true, hogtied = true, ledge_hanging = true },
+	},
+	prayer = { talents = { "dauntless_ability_prayer_healing" }, lead = 1.9, earliest = 4, latest = 0.5, saves = { knocked_down = true } },
+	hand_save = {
+		talents = { "dauntless_passive_assist_nearby_players_on_assist_player", "dauntless_passive_improved_revives" },
+		lead = 1.9,
+		earliest = 4,
+		latest = 0.5,
+		saves = { knocked_down = true, netted = true, ledge_hanging = true },
+	},
+}
+BR.SAVE_ACTIONS = {
+	dauntless_syringe = { action_use_syringe = "syringe" },
+	dauntless_prayer = { action_pray = "prayer" },
+}
+BR.HAND_SAVES = { revive = true, pull_up = true, remove_net = true }
+BR.REVIVE_MATCH = 0.5
 BR.ABILITY_CD_JUMP = 100
 
 function BR.revive_talents(reader, roster)
@@ -1354,7 +1427,9 @@ function BR.revive_talents(reader, roster)
 			local has = {}
 
 			for use, rule in pairs(BR.REVIVE_BY) do
-				has[use] = string.find(json, "\"" .. rule.talent .. "\":", 1, true) ~= nil
+				for i = 1, #rule.talents do
+					has[use] = has[use] or string.find(json, "\"" .. rule.talents[i] .. "\":", 1, true) ~= nil
+				end
 			end
 
 			out[index] = has
@@ -1370,19 +1445,22 @@ function BR.count_sink(stats, extras, counts, rate)
 	local BIND, LEAVE = C.ROSTER_OP.BIND, C.ROSTER_OP.LEAVE
 	local KILL, DAMAGE, BOSS_START = C.GEV.KILL, C.GEV.DAMAGE, C.GEV.BOSS_START
 	local STARTED, STOPPED = C.INTERACT_OP.STARTED, C.INTERACT_OP.STOPPED
-	local INTERACT_TYPES, INTERACT_STATS = C.INTERACT_TYPES, BR.INTERACT_STATS
-	local NOT_STANDING, NOT_REVIVED = C.NOT_STANDING, BR.NOT_REVIVED
+	local INTERACT_TYPES, INTERACT_STATS, SAVE_ACTIONS = C.INTERACT_TYPES, BR.INTERACT_STATS, BR.SAVE_ACTIONS
+	local NOT_STANDING, SAVED_FROM, NOT_SAVED = C.NOT_STANDING, BR.SAVED_FROM, BR.NOT_SAVED
 	local breed_of, state_of, player_of = {}, {}, {}
 	local hurt, killed_breed, kill_hit, killer = {}, {}, {}, {}
 	local last_by, last_tick, died_at, died_breed, died_list = {}, {}, {}, {}, {}
 	local most_hurt, least_to_kill, boss_health = {}, {}, {}
 	local px, py, pz, healed, heal_next, heal_eyes, eye_of, eye_pending, pool, pool_of = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 	local EYES, STIMM_HEALS, COLOR_VARIABLE = BR.GARDEN_EYES, BR.STIMM_HEALS, BR.EYE_COLOR_VARIABLE
-	local interaction_stat, ability_cd, ability_charges = {}, {}, {}
+	local interaction_stat, interaction_type, ability_cd, ability_charges = {}, {}, {}, {}
 	local blitz_count = {}
-	local revive_ticks, up_ticks, up_players, spend_ticks, spend_players, spend_uses = {}, {}, {}, {}, {}, {}
+	local kill_at = {}
+	local hand_ticks, up_ticks, up_players, up_stats, up_from = { revives = {}, rescues = {} }, {}, {}, {}, {}
+	local spend_ticks, spend_players, spend_uses = {}, {}, {}
 
 	sink.tick = 0
+	sink.from_tick = 0
 
 	local function counts_for(index)
 		local mine = counts[index]
@@ -1407,9 +1485,11 @@ function BR.count_sink(stats, extras, counts, rate)
 		return mine
 	end
 
-	local function revived_by(at, revived, talents)
-		for i = 1, #revive_ticks do
-			if math.abs(revive_ticks[i] - at) <= BR.REVIVE_MATCH * rate then
+	local function revived_by(at, revived, talents, stat, from)
+		local by_hand = hand_ticks[stat]
+
+		for i = 1, #by_hand do
+			if math.abs(by_hand[i] - at) <= BR.REVIVE_MATCH * rate then
 				return nil
 			end
 		end
@@ -1422,7 +1502,7 @@ function BR.count_sink(stats, extras, counts, rate)
 			local has = talents[index]
 			local lead = (at - spend_ticks[i]) / rate
 
-			if has and has[use] and index ~= revived and lead >= rule.latest and lead <= rule.earliest then
+			if has and has[use] and rule.saves[from] and index ~= revived and lead >= rule.latest and lead <= rule.earliest then
 				local off = math.abs(lead - rule.lead)
 
 				if not miss or off < miss then
@@ -1693,6 +1773,7 @@ function BR.count_sink(stats, extras, counts, rate)
 		killed_breed[victim] = breed
 		kill_hit[victim] = hit
 		killer[victim] = index
+		kill_at[victim] = sink.tick
 
 		if not least_to_kill[breed] or after < least_to_kill[breed] then
 			least_to_kill[breed] = after
@@ -1714,12 +1795,19 @@ function BR.count_sink(stats, extras, counts, rate)
 
 		if kind == STARTED then
 			interaction_stat[key] = INTERACT_STATS[INTERACT_TYPES[value]] or false
+			interaction_type[key] = value
 		elseif kind == STOPPED and value == 1 then
 			local stat = interaction_stat[key]
 			local index = player_of[eid]
 
-			if stat == "revives" then
-				revive_ticks[#revive_ticks + 1] = sink.tick
+			local by_hand = stat and hand_ticks[stat]
+
+			if by_hand then
+				by_hand[#by_hand + 1] = sink.tick
+			end
+
+			if index and BR.HAND_SAVES[INTERACT_TYPES[interaction_type[key]]] then
+				spent(index, "hand_save")
 			end
 
 			if stat and index then
@@ -1749,7 +1837,19 @@ function BR.count_sink(stats, extras, counts, rate)
 		blitz_count[eid] = blitz
 	end
 
+	function sink:on_player_action(eid, template, action)
+		local uses = SAVE_ACTIONS[template]
+		local use = uses and uses[action]
+		local index = use and player_of[eid]
+
+		if index then
+			spent(index, use)
+		end
+	end
+
 	function sink:settle(talents)
+		local from = sink.from_tick
+
 		for index, mine in pairs(counts) do
 			if mine.standing_since then
 				mine.standing = mine.standing + sink.tick - mine.standing_since
@@ -1758,19 +1858,20 @@ function BR.count_sink(stats, extras, counts, rate)
 		end
 
 		for i = 1, #up_ticks do
-			local by = revived_by(up_ticks[i], up_players[i], talents or {})
+			local stat = up_stats[i]
+			local by = up_ticks[i] >= from and revived_by(up_ticks[i], up_players[i], talents or {}, stat, up_from[i])
 
 			if by then
 				local mine = counts_for(by)
 
-				mine.revives = mine.revives + 1
+				mine[stat] = mine[stat] + 1
 			end
 		end
 
 		for victim, breed in pairs(killed_breed) do
 			local index = killer[victim]
 
-			if index then
+			if index and kill_at[victim] >= from then
 				local left = math.max(0, health_of(victim, breed) - (hurt[victim] or 0) + (healed[victim] or 0))
 
 				local mine = counts[index]
@@ -1785,7 +1886,7 @@ function BR.count_sink(stats, extras, counts, rate)
 			local victim = died_list[i]
 			local index = last_by[victim]
 
-			if index and not killed_breed[victim] and died_at[victim] - last_tick[victim] <= window then
+			if index and not killed_breed[victim] and died_at[victim] >= from and died_at[victim] - last_tick[victim] <= window then
 				local breed = died_breed[victim]
 				local left = math.max(0, health_of(victim, breed) - (hurt[victim] or 0) + (healed[victim] or 0))
 				local mine = counts_for(index)
@@ -1834,9 +1935,13 @@ function BR.count_sink(stats, extras, counts, rate)
 			set_standing(index, not NOT_STANDING[state])
 		end
 
-		if before == "knocked_down" and not NOT_REVIVED[state] then
+		local saved = SAVED_FROM[before]
+
+		if saved and not NOT_SAVED[state] then
 			up_ticks[#up_ticks + 1] = sink.tick
 			up_players[#up_players + 1] = index or false
+			up_stats[#up_stats + 1] = saved
+			up_from[#up_from + 1] = before
 		end
 
 		local mine = index and counts_for(index)
@@ -1879,6 +1984,9 @@ function BR.close_count_job()
 	end
 
 	job.file = nil
+	job.dir = nil
+	job.from_tick = nil
+	job.snapshot = nil
 	job.background = nil
 	job.reader = nil
 	job.cursor = nil
@@ -1972,6 +2080,9 @@ function BR.begin_count(file)
 	job.sink.health_of = BR.health_rules(reader.meta)
 	job.sink.heal_rules = BR.heal_rules(reader.meta)
 	job.ticks = reader.tick_count or 0
+	job.dir = st.dir
+	job.from_tick = BR.clip_from_tick(reader)
+	job.sink.from_tick = job.from_tick or 0
 
 	return true
 end
@@ -2035,6 +2146,10 @@ function BR.step_count(budget)
 
 		if tick then
 			sink.tick = tick
+
+			if job.from_tick and not job.snapshot and tick >= job.from_tick then
+				job.snapshot = BR.count_snapshot(job.stats, job.counts, tick)
+			end
 		end
 
 		if not tick or not R.dispatch(cursor, w, frame_end, sink) then
@@ -2052,11 +2167,15 @@ function BR.step_count(budget)
 		return false
 	end
 
-	local file, stats = job.file, job.stats
+	local file, stats, dir = job.file, job.stats, job.dir
 	local finalized = job.reader.finalized
 	local roster = job.reader.closing_meta and job.reader.closing_meta.roster
 
 	job.sink:settle(BR.revive_talents(job.reader, roster))
+
+	if job.snapshot then
+		BR.count_subtract(stats, job.counts, job.snapshot)
+	end
 
 	local extras = BR.with_closing_extras(BR.extras_by_name(roster, job.extras or {}), job.reader.closing_meta and job.reader.closing_meta.extras)
 	local meta = job.reader.meta
@@ -2069,11 +2188,15 @@ function BR.step_count(budget)
 		capture < BR.KILL_TALLY_CAPTURE and not unhealed and BR.unreported_by_name(roster, counts) or nil)
 
 	BR.close_count_job()
-	BR.store_stats(file, stats, extras, player_stats)
+
+	if BR.state.dir == dir then
+		BR.store_stats(file, stats, extras, player_stats)
+	end
+
 	BR.drop_after_match(file)
 
 	if finalized then
-		BR.save_counted(file, { stats = stats, extras = extras, player_stats = player_stats })
+		BR.save_counted(file, { stats = stats, extras = extras, player_stats = player_stats }, dir)
 	end
 
 	if BR.state.dir and BR.state.cache and BR.state.cache_dirty then
@@ -2087,9 +2210,10 @@ function BR.step_count(budget)
 	return true, file, stats, extras, player_stats
 end
 
-function BR.save_counted(file, counted)
+function BR.save_counted(file, counted, dir)
 	local st = BR.state
-	local dir = st.dir
+
+	dir = dir or st.dir
 
 	if not dir then
 		return false
@@ -2098,6 +2222,10 @@ function BR.save_counted(file, counted)
 	local path = FS.join(dir, file)
 	local before = FS.size(path)
 
+	if not before then
+		return false
+	end
+
 	counted.version = BR.COUNTED_VERSION
 
 	if not mod.rec.writer.append_counted(path, counted) then
@@ -2105,6 +2233,12 @@ function BR.save_counted(file, counted)
 	end
 
 	local after = FS.size(path)
+
+	mod.rec.markers.resize(dir, file, before, after)
+
+	if st.dir ~= dir then
+		return true
+	end
 
 	for i = 1, #st.items do
 		local item = st.items[i]
@@ -2131,8 +2265,6 @@ function BR.save_counted(file, counted)
 
 		st.cache_dirty = true
 	end
-
-	mod.rec.markers.resize(dir, file, before, after)
 
 	return true
 end
@@ -2189,6 +2321,20 @@ function BR.background_count(dir)
 			job.background = true
 		else
 			table.remove(BR.after_match, 1)
+		end
+
+		return
+	end
+
+	local file = BR.next_backlog(dir)
+
+	if file then
+		BR.use_dir(dir)
+
+		BR.state.cache = BR.state.cache or BR.load_cache(dir)
+
+		if BR.begin_count(file) then
+			job.background = true
 		end
 
 		return
@@ -2372,6 +2518,21 @@ function BR.forget(file)
 	end
 end
 
+function BR.file_stamp(dir, name, size, cache)
+	local cached = cache and cache.files and cache.files[name]
+	local info = type(cached) == "table" and cached.size == size and cached.info or nil
+
+	if type(info) ~= "table" then
+		local summary = BR.reader().summary(FS.join(dir, name))
+
+		info = summary and BR.compact(summary, name, size) or nil
+	end
+
+	local stamp = type(info) == "table" and (info.saved_at_str or info.recorded_at_str)
+
+	return type(stamp) == "string" and stamp or ""
+end
+
 function BR.enforce_folder_cap(dir, cap_mb, keep)
 	local removed = {}
 
@@ -2393,11 +2554,30 @@ function BR.enforce_folder_cap(dir, cap_mb, keep)
 		total = total + f.size
 	end
 
+	local limit = cap_mb * 1048576
+
+	if total <= limit then
+		return removed, total
+	end
+
+	local cache = BR.state.dir == dir and BR.state.cache or BR.load_cache(dir)
+	local stamps = {}
+
+	for i = 1, #files do
+		local f = files[i]
+
+		stamps[f.name] = BR.file_stamp(dir, f.name, f.size, cache)
+	end
+
 	table.sort(files, function(a, b)
+		local sa, sb = stamps[a.name], stamps[b.name]
+
+		if sa ~= sb then
+			return sa < sb
+		end
+
 		return string.lower(tostring(a.name)) < string.lower(tostring(b.name))
 	end)
-
-	local limit = cap_mb * 1048576
 
 	for i = 1, #files do
 		if total <= limit then
@@ -2425,6 +2605,307 @@ function BR.enforce_folder_cap(dir, cap_mb, keep)
 	end
 
 	return removed, total
+end
+
+function BR.clip_from_tick(reader)
+	local closing = reader and reader.closing_meta
+	local clip = type(closing) == "table" and closing.clip
+	local tick = type(clip) == "table" and tonumber(clip.from_tick) or nil
+
+	if not tick or tick ~= tick or tick <= 0 then
+		return nil
+	end
+
+	return math.floor(tick)
+end
+
+function BR.count_snapshot(stats, counts, tick)
+	local snap = { stats = {}, counts = {} }
+
+	for key, value in pairs(stats) do
+		if type(value) == "number" then
+			snap.stats[key] = value
+		end
+	end
+
+	for index, mine in pairs(counts) do
+		local copy = {}
+
+		for key, value in pairs(mine) do
+			if type(value) == "number" and key ~= "standing_since" then
+				copy[key] = value
+			end
+		end
+
+		if mine.standing_since then
+			copy.standing = (copy.standing or 0) + tick - mine.standing_since
+		end
+
+		snap.counts[index] = copy
+	end
+
+	return snap
+end
+
+function BR.count_subtract(stats, counts, snap)
+	for key, value in pairs(snap.stats) do
+		if type(stats[key]) == "number" then
+			stats[key] = math.max(0, stats[key] - value)
+		end
+	end
+
+	for index, before in pairs(snap.counts) do
+		local mine = counts[index]
+
+		if mine then
+			for key, value in pairs(before) do
+				if type(mine[key]) == "number" then
+					mine[key] = math.max(0, mine[key] - value)
+				end
+			end
+		end
+	end
+end
+
+BR.SORT_KINDS = { "date", "map", "length", "kills", "damage", "dps", "downs", "revives", "difficulty" }
+BR.SORT_TEXT = {
+	date = "browser_sort_date",
+	map = "browser_sort_map",
+	length = "browser_sort_length",
+	kills = "browser_sort_kills",
+	damage = "browser_sort_damage",
+	dps = "browser_sort_dps",
+	downs = "browser_sort_downs",
+	revives = "browser_sort_revives",
+	difficulty = "browser_filter_difficulty",
+}
+BR.sort = { kind = "date", ascending = false }
+
+function BR.reset_sort()
+	BR.sort.kind = "date"
+	BR.sort.ascending = false
+end
+
+function BR.pick_sort(kind)
+	local sort = BR.sort
+
+	if sort.kind == kind then
+		sort.ascending = not sort.ascending
+	else
+		sort.kind = kind
+		sort.ascending = false
+	end
+end
+
+local function player_sum(info, a, b)
+	local by_name = info.player_stats
+
+	if type(by_name) ~= "table" then
+		return nil
+	end
+
+	local total, any = 0, false
+
+	for _, p in pairs(by_name) do
+		total = total + (tonumber(p[a]) or 0) + (b and tonumber(p[b]) or 0)
+		any = true
+	end
+
+	return any and total or nil
+end
+
+local function recorder_dps(info)
+	local by_name = info.player_stats
+	local players = info.players
+
+	if type(by_name) ~= "table" or type(players) ~= "table" then
+		return nil
+	end
+
+	local CARD = mod.rec.card
+
+	for i = 1, #players do
+		local p = players[i]
+
+		if p.is_local then
+			return CARD.stat_value(by_name[BR.plain(p.name)] or CARD.NO_STATS, "dps")
+		end
+	end
+
+	return nil
+end
+
+function BR.sort_value(kind, item, card)
+	local info = item.info
+
+	if type(info) ~= "table" then
+		return nil
+	end
+
+	if kind == "date" then
+		local stamp = info.saved_at_str or info.recorded_at_str
+
+		return type(stamp) == "string" and stamp ~= "" and stamp or nil
+	end
+
+	local stats = info.stats
+
+	if kind == "map" then
+		local title = card and (card.map_title or card.title)
+
+		return type(title) == "string" and title ~= "" and BR.lower(title) or nil
+	elseif kind == "length" then
+		return tonumber(info.duration_s)
+	elseif kind == "kills" then
+		return stats and stats.kills
+	elseif kind == "damage" then
+		return player_sum(info, "damage")
+	elseif kind == "dps" then
+		return recorder_dps(info)
+	elseif kind == "downs" then
+		return stats and (tonumber(stats.downs) or 0) + (tonumber(stats.deaths) or 0)
+	elseif kind == "revives" then
+		return player_sum(info, "revives", "rescues")
+	elseif kind == "difficulty" then
+		if card and card.is_havoc then
+			return 1000 + (info.havoc_rank or 0)
+		end
+
+		return info.challenge and card and card.difficulty_order or nil
+	end
+
+	return nil
+end
+
+function BR.sorted_order(items, cards, order)
+	local sort = BR.sort
+	local kind, ascending = sort.kind, sort.ascending
+	local pinned = BR.pins.files
+	local values, names = {}, {}
+
+	for i = 1, #items do
+		order[i] = i
+		values[i] = BR.sort_value(kind, items[i], cards[i])
+		names[i] = string.lower(tostring(items[i].file))
+	end
+
+	for i = #order, #items + 1, -1 do
+		order[i] = nil
+	end
+
+	table.sort(order, function(a, b)
+		local a_pinned, b_pinned = pinned[items[a].file] == true, pinned[items[b].file] == true
+
+		if a_pinned ~= b_pinned then
+			return a_pinned
+		end
+
+		local va, vb = values[a], values[b]
+
+		if va == nil or vb == nil then
+			if va ~= vb then
+				return vb == nil
+			end
+		elseif va ~= vb then
+			if ascending then
+				return va < vb
+			end
+
+			return va > vb
+		end
+
+		return names[a] > names[b]
+	end)
+
+	return order
+end
+
+BR.tab = "replays"
+BR.TABS = { "replays", "clips" }
+
+function BR.tab_dir(replays_dir)
+	if BR.tab == "clips" then
+		return mod.rec.clip.dir(replays_dir)
+	end
+
+	return replays_dir
+end
+
+function BR.total_bytes()
+	local items = BR.state.items
+	local total = 0
+
+	for i = 1, #items do
+		total = total + (tonumber(items[i].size) or 0)
+	end
+
+	return total
+end
+
+function BR.size_text(bytes)
+	local mb = bytes / 1048576
+
+	if mb >= 1024 then
+		return string.format("%.1f GB", mb / 1024)
+	end
+
+	return string.format("%d MB", math.floor(mb + 0.5))
+end
+
+function BR.size_of_text(bytes, cap_mb)
+	if type(cap_mb) ~= "number" or cap_mb <= 0 then
+		return BR.size_text(bytes)
+	end
+
+	local mb = bytes / 1048576
+
+	if mb >= 1024 and cap_mb >= 1024 then
+		local cap = string.gsub(string.format("%.1f", cap_mb / 1024), "%.0$", "")
+
+		return string.format("%.1f/%s GB", mb / 1024, cap)
+	end
+
+	return BR.size_text(bytes) .. "/" .. BR.size_text(cap_mb * 1048576)
+end
+
+BR.backlog = { dir = nil, files = nil }
+
+function BR.next_backlog(dir)
+	local backlog = BR.backlog
+
+	if backlog.dir ~= dir then
+		local st = BR.state
+		local cache = st.dir == dir and st.cache or BR.load_cache(dir)
+		local files = {}
+
+		for file, entry in pairs(cache.files) do
+			local info = type(entry) == "table" and entry.info
+
+			if type(info) == "table" and info.finalized and not info.saved and not info.player_stats then
+				files[#files + 1] = file
+			end
+		end
+
+		table.sort(files)
+
+		backlog.dir = dir
+		backlog.files = files
+	end
+
+	local files = backlog.files
+
+	while #files > 0 do
+		local file = table.remove(files)
+		local cache = BR.state.dir == dir and BR.state.cache
+		local entry = cache and cache.files[file]
+		local info = type(entry) == "table" and entry.info
+
+		if not (type(info) == "table" and (info.saved or info.player_stats)) then
+			return file
+		end
+	end
+
+	return nil
 end
 
 function BR.sort_items(items)
@@ -2899,7 +3380,7 @@ function BR.describe(info, L, layout)
 	end
 
 	out.full_subtitle = table.concat(full, M.separator)
-	out.date = BR.format_date(info.recorded_at_str)
+	out.date = BR.format_date(info.saved_at_str or info.recorded_at_str)
 	out.duration = BR.format_duration(info.duration_s)
 	out.result = info.result
 	out.result_text = info.result == "won" and mod:localize("browser_won") or info.result == "lost" and mod:localize("browser_lost") or mod:localize("browser_unfinished")
@@ -2928,7 +3409,7 @@ function BR.describe(info, L, layout)
 			players[#players + 1] = {
 				name = tostring(p.name or "?"),
 				slot = p.slot,
-				color = L.slot_color(p.slot),
+				color = BR.name_color(p.name) or L.slot_color(p.slot),
 				glyph = L.archetype_glyph(p.archetype),
 				is_local = p.is_local,
 			}

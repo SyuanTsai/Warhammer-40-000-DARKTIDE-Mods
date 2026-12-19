@@ -465,6 +465,24 @@ function CAP.emit_companion_owner(w, ent)
 	W.game_event(w, C.GEV.COMPANION_OWNER, ent.eid, ent.keeper_slot, 0, 0)
 end
 
+function CAP.companion_type(unit)
+	local manager = Managers.state.game_session
+	local session = manager and manager:game_session()
+	local id = session and Managers.state.unit_spawner:game_object_id(unit)
+
+	if not id or not GameSession.has_game_object_field(session, id, "companion_variant_special_rule_id") then
+		return nil
+	end
+
+	local name = NetworkLookup.companion_variant_special_rules[GameSession.game_object_field(session, id, "companion_variant_special_rule_id")]
+
+	return type(name) == "string" and name or nil
+end
+
+function CAP.emit_companion_type(w, ent)
+	W.game_event(w, C.GEV.COMPANION_TYPE, ent.eid, 0, 0, W.strid(w, STRK.MISC, ent.companion_type))
+end
+
 local function classify(unit)
 	local player_spawn = Managers.state and Managers.state.player_unit_spawn
 	local keeper = nil
@@ -2032,9 +2050,8 @@ local function emit_wield(w, ent, slot)
 	W.wield(w, ent.eid, W.strid(w, STRK.SLOT, slot), template_name and W.strid(w, STRK.ITEM, template_name) or 0)
 end
 
-local function read_pose(unit, from_unit)
-	local lookup = not from_unit and POSITION_LOOKUP
-	local pos = lookup and lookup[unit] or Unit_world_position(unit, 1)
+local function read_pose(unit)
+	local pos = Unit_world_position(unit, 1)
 	local rot = Unit_world_rotation(unit, 1)
 	local x, y, z = pos.x, pos.y, pos.z
 	local yaw = Quaternion_yaw(rot)
@@ -2169,7 +2186,7 @@ function CAP.drain_pending(w, cfg)
 				else
 					CAP.next_eid = eid + 1
 
-					local px, py, pz, pyaw, ppitch, proll = read_pose(unit, etype == ETYPE.PLAYER)
+					local px, py, pz, pyaw, ppitch, proll = read_pose(unit)
 
 					if px then
 						local is_local = false
@@ -2196,6 +2213,7 @@ function CAP.drain_pending(w, cfg)
 							breed = breed,
 							player = owner,
 							keeper_slot = keeper and CAP.owner_slot(keeper) or nil,
+							companion_type = etype == ETYPE.COMPANION and CAP.companion_type(unit) or nil,
 							look = CAP.unit_looks[unit],
 							pickup = (etype == ETYPE.PROP or etype == ETYPE.PICKUP) and CAP.pickup_type(unit, name) or nil,
 							full_rot = etype == ETYPE.PROJECTILE or etype == ETYPE.PROP,
@@ -2248,6 +2266,10 @@ function CAP.drain_pending(w, cfg)
 
 						if ent.keeper_slot then
 							CAP.emit_companion_owner(w, ent)
+						end
+
+						if ent.companion_type then
+							CAP.emit_companion_type(w, ent)
 						end
 
 						if ent.look then
@@ -2942,6 +2964,10 @@ function CAP.sample(w, is_keyframe)
 
 					if ent.keeper_slot then
 						CAP.emit_companion_owner(w, ent)
+					end
+
+					if ent.companion_type then
+						CAP.emit_companion_type(w, ent)
 					end
 
 					if ent.look then

@@ -1268,6 +1268,11 @@ function R.dispatch(r, w, frame_end, sink)
 			end
 
 			sink:on_boss_grudge(eid, names, count)
+		elseif op == OP.WOUND then
+			local eid, index, flags, template = B.r_u16(w), B.r_u8(w), B.r_u8(w), strings[B.r_u16(w)]
+
+			sink:on_wound(eid, index, flags, template, B.r_f32(w), B.r_f32(w), B.r_f32(w), B.r_f32(w), B.r_f32(w), B.r_f32(w),
+				B.r_f32(w), B.r_f32(w), B.r_f32(w), B.r_f32(w))
 		elseif op == OP.LEVEL_OBJECT then
 			local level_index = B.r_u32(w)
 

@@ -59,10 +59,140 @@ LS.tags = LS.tags_new()
 LS.sound_proof_s = 20
 
 function LS.snd_new()
-	return { open = {}, by_owner = {}, by_pid = {}, spans = {} }
+	return { open = {}, by_owner = {}, by_pid = {}, spans = {}, params = {}, switches = {} }
 end
 
 LS.snd = LS.snd_new()
+
+LS.stance_lookahead_s = 90
+LS.stance_regen_gap_s = 2
+LS.stance_regen_max = 300
+LS.stance_round = 2
+
+function LS.stance_new()
+	return { last = {}, full = {}, open = {}, spans = {} }
+end
+
+LS.stances = LS.stance_new()
+
+function LS.stance_full(eid, full)
+	local st = LS.stances
+	local old = st.full[eid]
+
+	st.full[eid] = full
+
+	if not old or old <= 0 or full <= 0 or old == full then
+		return
+	end
+
+	local scale = full / old
+	local last = st.last[eid]
+
+	if last then
+		st.last[eid] = last * scale
+	end
+
+	local open = st.open[eid]
+
+	if open then
+		open.cd = open.cd * scale
+
+		if open.pending_drop then
+			open.pending_drop = open.pending_drop * scale
+		end
+	end
+end
+
+function LS.stance_seen(tick, eid, cd)
+	local st = LS.stances
+	local before = st.last[eid]
+
+	st.last[eid] = cd
+
+	local open = st.open[eid]
+
+	if open then
+		if cd < open.cd - LS.stance_round then
+			local pending = open.pending_tick
+			local gap = pending and (tick - pending) * LS.period
+
+			if gap and gap <= LS.stance_regen_gap_s then
+				local slope = (open.cd - cd) / gap
+
+				if slope <= LS.stance_regen_max then
+					local start = math.floor(pending - open.pending_drop / slope / LS.period + 0.5)
+
+					open.to = math.max(open.from + 1, math.min(pending, start))
+					st.open[eid] = nil
+
+					return
+				end
+			end
+
+			open.pending_tick = tick
+			open.pending_drop = open.cd - cd
+			open.cd = cd
+		elseif cd > open.cd + LS.stance_round then
+			open.from = tick
+			open.cd = cd
+			open.pending_tick = nil
+		end
+
+		return
+	end
+
+	if before and cd > before + LS.stance_round then
+		local list = st.spans[eid]
+
+		if not list then
+			list = {}
+			st.spans[eid] = list
+		end
+
+		open = { from = tick, cd = cd }
+		list[#list + 1] = open
+		st.open[eid] = open
+	end
+end
+
+function LS.stance_at(eid, tick)
+	local list = LS.stances.spans[eid]
+
+	if not list then
+		return nil
+	end
+
+	for i = #list, 1, -1 do
+		local span = list[i]
+
+		if span.from <= tick then
+			if span.to == nil then
+				local state = LS.index
+				local limit = span.from + LS.stance_lookahead_s / LS.period
+
+				if state and not state.done then
+					local live = state.live_tick
+
+					state.live_tick = tick
+
+					while span.to == nil and not state.done and state.tick < limit do
+						LS.step(state)
+					end
+
+					state.live_tick = live
+				end
+			end
+
+			if span.to ~= nil and tick < span.to then
+				return span.from, span.to
+			end
+
+			return nil
+		end
+	end
+
+	return nil
+end
 
 function LS.sound_seen(state, name, flags, eid, x, y, z, playing_id, source_key)
 	local play = mod.rec.playback
@@ -91,6 +221,47 @@ function LS.sound_seen(state, name, flags, eid, x, y, z, playing_id, source_key)
 
 		if playing_id and playing_id ~= 0 then
 			snd.by_pid[playing_id] = key
+		end
+	end
+end
+
+function LS.dressing_seen(by_key, state, key, name, value)
+	local names = by_key[key]
+
+	if not names then
+		names = {}
+		by_key[key] = names
+	end
+
+	local list = names[name]
+	local stretch = state.key_tick or -1
+
+	if not list then
+		names[name] = { stretch, value }
+
+		return
+	end
+
+	local n = #list
+
+	if list[n - 1] == stretch then
+		list[n] = value
+	else
+		list[n + 1] = stretch
+		list[n + 2] = value
+	end
+end
+
+function LS.dressing_before(by_key, key_tick, target, apply)
+	for key, names in pairs(by_key) do
+		for name, list in pairs(names) do
+			for i = #list - 1, 1, -2 do
+				if list[i] < key_tick then
+					apply(target, key, name, list[i + 1])
+
+					break
+				end
+			end
 		end
 	end
 end
@@ -621,8 +792,30 @@ function LS.index_sink(index_state)
 		LS.sound_stopped(index_state, playing_id)
 	end
 
+	function sink.on_sound_param(_, key, name, value)
+		if key ~= 0 and type(name) == "string" and value == value then
+			LS.dressing_seen(LS.snd.params, index_state, key, name, value)
+		end
+	end
+
+	function sink.on_sound_switch(_, key, group, value)
+		if key ~= 0 and type(group) == "string" and type(value) == "string" then
+			LS.dressing_seen(LS.snd.switches, index_state, key, group, value)
+		end
+	end
+
 	function sink.on_despawn(_, eid)
 		LS.sounds_gone(index_state, eid)
+	end
+
+	function sink.on_game_event(_, kind, eid, full)
+		if kind == C.GEV.ABILITY_FULL then
+			LS.stance_full(eid, full)
+		end
+	end
+
+	function sink.on_player_hud(_, eid, _, _, _, _, _, ability_cd)
+		LS.stance_seen(index_state.tick, eid, ability_cd)
 	end
 
 	function sink.on_particle_stop(_, pid)
@@ -711,6 +904,7 @@ function LS.reset()
 	LS.fx = LS.fx_new()
 	LS.tags = LS.tags_new()
 	LS.snd = LS.snd_new()
+	LS.stances = LS.stance_new()
 	LS.holding = false
 	LS.play_count = { tick = nil, n = 0 }
 	LS.platform_baseline = {}
@@ -731,6 +925,11 @@ function LS.finish_index(state, counter)
 	state.done = true
 
 	if LS.index == state then
+		for _, span in pairs(LS.stances.open) do
+			span.to = span.pending_tick or state.tick + 1
+		end
+
+		LS.stances.open = {}
 		LS.fx.open_tick = {}
 		LS.fx.open_at = {}
 		LS.fx.open_more = {}
@@ -746,7 +945,7 @@ end
 function LS.step(state)
 	state.frame_at = R.tell(state.reader)
 
-	local tick, _, w, frame_end = R.next_frame(state.reader)
+	local tick, is_key, w, frame_end = R.next_frame(state.reader)
 
 	if not tick then
 		LS.finish_index(state, "playback.levelstate_indexed")
@@ -755,6 +954,10 @@ function LS.step(state)
 	end
 
 	state.tick = tick
+
+	if is_key then
+		state.key_tick = tick
+	end
 
 	R.dispatch(state.reader, w, frame_end, state.sink)
 

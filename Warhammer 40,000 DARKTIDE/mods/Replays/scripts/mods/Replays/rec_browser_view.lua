@@ -15,7 +15,7 @@ local TextInputPassTemplates = require("scripts/ui/pass_templates/text_input_pas
 local LEVEL = "content/levels/ui/mission_board_player_journey/mission_board_player_journey"
 local SHADING = "content/shading_environments/ui/mission_board"
 local MAP_MATERIAL = "content/ui/materials/mission_board/texture_with_grid_effect"
-local FILTER_COUNT = 4
+local FILTER_COUNT = 5
 
 local function picture_ready(kind, name)
 	return mod.rec.ui.picture_ready(kind, name)
@@ -241,7 +241,7 @@ local function build_card_passes(L)
 				color = copy(C.havoc_icon_color),
 			},
 			visibility_function = function(content)
-				return content.is_havoc
+				return content.is_havoc and picture_ready("material", C.havoc_icon)
 			end,
 		},
 		{
@@ -337,6 +337,9 @@ local function build_card_passes(L)
 				pivot = { C.play_icon_size / 2, C.play_icon_size / 2 },
 				color = copy(C.play_icon_color),
 			},
+			visibility_function = function()
+				return picture_ready("material", C.play_icon)
+			end,
 		},
 	}
 end
@@ -398,16 +401,16 @@ local function build_blueprints(L)
 	}
 end
 
-local function filter_text(F, w, h)
+local function filter_text(F, w, h, font_size, font_type, alignment)
 	return {
 		pass_type = "text",
 		value_id = "text",
 		style_id = "text",
 		value = "",
 		style = {
-			font_size = F.font_size,
-			font_type = "proxima_nova_bold",
-			text_horizontal_alignment = "left",
+			font_size = font_size or F.font_size,
+			font_type = font_type or "proxima_nova_bold",
+			text_horizontal_alignment = alignment or "left",
 			text_vertical_alignment = "center",
 			text_color = copy(F.text_color),
 			default_color = copy(F.text_color),
@@ -507,6 +510,102 @@ local function filter_button_definition(L)
 	passes[#passes + 1] = filter_text(F, F.w, F.h)
 
 	return UIWidget.create_definition(passes, "filters")
+end
+
+local function small_button_definition(L, w, h, font_size, font, node)
+	local F = L.filters
+	local passes = filter_frame_passes(F, w, h, {
+		{
+			content_id = "hotspot",
+			pass_type = "hotspot",
+			content = {
+				on_hover_sound = "wwise/events/ui/play_ui_mouseover",
+				on_pressed_sound = "wwise/events/ui/play_ui_click",
+			},
+		},
+	})
+	local label = filter_text(F, w, h, font_size, font, "center")
+
+	label.style.size = { w - 8, h }
+	label.style.offset = { 4, 0, 5 }
+	passes[#passes + 1] = label
+
+	return UIWidget.create_definition(passes, node)
+end
+
+local function tab_lit_change(content, style)
+	style.color[1] = 255 * hotspot_progress(content.hotspot)
+end
+
+local function tab_art_passes(passes, TB, art, w, h, y, layer, change_function)
+	local cut = TB.art_cut / TB.art_w
+	local cap = math.floor(h * TB.art_cut / TB.art_h + 0.5)
+	local pieces = {
+		{ 0, cap, 0, cut },
+		{ cap, w - cap * 2, cut, 1 - cut },
+		{ w - cap, cap, 1 - cut, 1 },
+	}
+
+	for i = 1, #pieces do
+		local piece = pieces[i]
+
+		passes[#passes + 1] = {
+			pass_type = "texture_uv",
+			value = art,
+			style = {
+				scale_to_material = true,
+				size = { piece[2], h },
+				offset = { piece[1], y, layer },
+				uvs = {
+					{ piece[3], 0 },
+					{ piece[4], 1 },
+				},
+				color = { change_function and 0 or 255, 255, 255, 255 },
+			},
+			change_function = change_function,
+		}
+	end
+end
+
+local function tab_button_definition(L, w)
+	local TB = L.tabs
+	local h = TB.h
+	local cap = math.floor(h * TB.art_cut / TB.art_h + 0.5)
+	local passes = {
+		{
+			content_id = "hotspot",
+			pass_type = "hotspot",
+			content = {
+				on_hover_sound = "wwise/events/ui/play_ui_mouseover",
+				on_pressed_sound = "wwise/events/ui/play_ui_click",
+			},
+			style = {
+				size = { w, h },
+			},
+		},
+	}
+
+	tab_art_passes(passes, TB, TB.art, w, h, 0, 3)
+	tab_art_passes(passes, TB, TB.art_lit, w, h, 1, 4, tab_lit_change)
+
+	passes[#passes + 1] = {
+		pass_type = "text",
+		value_id = "text",
+		style_id = "text",
+		value = "",
+		style = {
+			font_size = TB.font_size,
+			font_type = "mono_tide_medium",
+			text_horizontal_alignment = "center",
+			text_vertical_alignment = "center",
+			drop_shadow = true,
+			size = { w - cap * 2 - 16, h },
+			offset = { cap + 8, 0, 5 },
+			text_color = copy(TB.text_color),
+		},
+	}
+
+	return UIWidget.create_definition(passes, "tabs")
 end
 
 local function filter_row_definition(L, w, node)
@@ -990,8 +1089,10 @@ local function player_card_passes(L)
 					texture_map = CARD.DEFAULT_INSIGNIA,
 				},
 			},
-			visibility_function = function(content)
-				return content.has_insignia
+			visibility_function = function(content, style)
+				local texture = style.material_values.texture_map
+
+				return content.has_insignia and (texture ~= CARD.DEFAULT_INSIGNIA or picture_ready("texture", texture))
 			end,
 		},
 		{
@@ -1008,7 +1109,7 @@ local function player_card_passes(L)
 				},
 			},
 			visibility_function = function(content)
-				return content.has_build
+				return content.has_build and (content.portrait ~= CARD.PORTRAIT_MATERIAL or picture_ready("material", CARD.PORTRAIT_MATERIAL) and picture_ready("texture", CARD.DEFAULT_FRAME))
 			end,
 		},
 		card_label("name", text_x, CL.top_y + 2, text_w, CL.name_h, CL.name_size, "proxima_nova_bold", S.header_color, {
@@ -1251,7 +1352,7 @@ local function build_definitions(L)
 	local F = L.filters
 	local inner = S.w - 40
 	local search_x = F.x + FILTER_COUNT * (F.w + F.gap)
-	local search_w = math.max(120, math.max(L.list.x + L.list.w, B.x + B.w - 20) - search_x)
+	local search_w = math.max(120, L.list.x + L.list.w - search_x)
 
 	local scenegraph_definition = {
 		screen = UIWorkspaceSettings.screen,
@@ -1268,6 +1369,20 @@ local function build_definitions(L)
 			vertical_alignment = "top",
 			size = { T.w, T.h },
 			position = { T.x, T.y, 10 },
+		},
+		tabs = {
+			horizontal_alignment = "left",
+			parent = "canvas",
+			vertical_alignment = "top",
+			size = { L.list.w, L.tabs.h },
+			position = { L.list.x, L.tabs.y, 200 },
+		},
+		folder = {
+			horizontal_alignment = "left",
+			parent = "canvas",
+			vertical_alignment = "top",
+			size = { L.folder.w, L.folder.h },
+			position = { T.x + T.w - L.folder.w, F.y + F.h + 4, 200 },
 		},
 		grid = {
 			horizontal_alignment = "left",
@@ -1400,7 +1515,7 @@ local function build_definitions(L)
 					text_horizontal_alignment = "right",
 					text_vertical_alignment = "top",
 					text_color = copy(T.count_color),
-					size = { T.w, T.h },
+					size = { T.w - L.folder.w - L.folder.gap, T.h },
 					offset = { 0, F.y + F.h - T.y + 4, 1 },
 				},
 			},
@@ -1565,8 +1680,14 @@ local function build_definitions(L)
 				input_action = "hotkey_item_discard_pressed",
 				on_pressed_callback = "_cb_delete_pressed",
 				alignment = "right_alignment",
-				visibility_function = function(parent)
-					return parent:_can_delete()
+				visibility_function = function(parent, id)
+					if not parent:_can_delete() then
+						return false
+					end
+
+					parent._input_legend_element:set_display_name(id, mod.rec.browser.tab == "clips" and "replays_browser_delete_clip" or "replays_browser_delete")
+
+					return true
 				end,
 			},
 			{
@@ -1574,8 +1695,14 @@ local function build_definitions(L)
 				input_action = "hotkey_item_customize",
 				on_pressed_callback = "_cb_rename_pressed",
 				alignment = "right_alignment",
-				visibility_function = function(parent)
-					return parent:_can_pin()
+				visibility_function = function(parent, id)
+					if not parent:_can_pin() then
+						return false
+					end
+
+					parent._input_legend_element:set_display_name(id, mod.rec.browser.tab == "clips" and "replays_browser_rename_clip" or "replays_browser_rename")
+
+					return true
 				end,
 			},
 			{
@@ -1588,7 +1715,8 @@ local function build_definitions(L)
 						return false
 					end
 
-					local name = parent:_selected_pinned() and "replays_browser_unpin" or "replays_browser_pin"
+					local suffix = mod.rec.browser.tab == "clips" and "_clip" or ""
+					local name = (parent:_selected_pinned() and "replays_browser_unpin" or "replays_browser_pin") .. suffix
 
 					parent._input_legend_element:set_display_name(id, name)
 
@@ -1691,7 +1819,7 @@ ReplaysBrowserView.on_enter = function(self)
 
 	local browser = self:browser()
 
-	browser.refresh(mod.settings and mod.settings.dir)
+	browser.refresh(browser.tab_dir(mod.settings and mod.settings.dir))
 	browser.write_catalog()
 
 	self:_present()
@@ -1711,6 +1839,9 @@ ReplaysBrowserView._setup_input_legend = function(self)
 		replays_browser_delete = {
 			en = mod:localize("browser_delete"),
 		},
+		replays_browser_delete_clip = {
+			en = mod:localize("browser_delete_clip"),
+		},
 		replays_browser_pin = {
 			en = mod:localize("browser_pin"),
 		},
@@ -1719,6 +1850,15 @@ ReplaysBrowserView._setup_input_legend = function(self)
 		},
 		replays_browser_rename = {
 			en = mod:localize("browser_rename"),
+		},
+		replays_browser_pin_clip = {
+			en = mod:localize("browser_pin_clip"),
+		},
+		replays_browser_unpin_clip = {
+			en = mod:localize("browser_unpin_clip"),
+		},
+		replays_browser_rename_clip = {
+			en = mod:localize("browser_rename_clip"),
 		},
 	})
 
@@ -1773,6 +1913,35 @@ ReplaysBrowserView._setup_filters = function(self)
 		widget.offset = { (i - 1) * (F.w + F.gap), 0, 0 }
 		widget.content.hotspot.pressed_callback = callback(self, "_cb_filter_pressed", kinds[i])
 		buttons[i] = widget
+	end
+
+	local sort_button = UIWidget.init("sort_button", button_definition)
+
+	sort_button.offset = { #kinds * (F.w + F.gap), 0, 0 }
+	sort_button.content.hotspot.pressed_callback = callback(self, "_cb_filter_pressed", "sort")
+	buttons[#kinds + 1] = sort_button
+
+	local tab_w = (L.list.w - L.tabs.gap * (#browser.TABS - 1)) / #browser.TABS
+	local tab_definition = tab_button_definition(L, tab_w)
+	local tabs = {}
+
+	for i = 1, #browser.TABS do
+		local widget = UIWidget.init("tab_" .. i, tab_definition)
+
+		widget.offset = { (i - 1) * (tab_w + L.tabs.gap), 0, 0 }
+		widget.content.text = mod:localize("browser_tab_" .. browser.TABS[i])
+		widget.content.hotspot.pressed_callback = callback(self, "_cb_tab", browser.TABS[i])
+		tabs[i] = widget
+	end
+
+	self._tabs = tabs
+	self._folder_button = UIWidget.init("folder_button", small_button_definition(L, L.folder.w, L.folder.h, L.folder.font_size, "proxima_nova_bold", "folder"))
+	self._folder_button.content.text = mod:localize("browser_view_folder")
+	self._folder_button.content.hotspot.pressed_callback = callback(self, "_cb_view_folder")
+	self._sort_labels = {}
+
+	for i = 1, #browser.SORT_KINDS do
+		self._sort_labels[i] = mod:localize(browser.SORT_TEXT[browser.SORT_KINDS[i]])
 	end
 
 	for i = 1, F.rows do
@@ -1866,9 +2035,56 @@ ReplaysBrowserView._refresh_filter_buttons = function(self)
 		content.text = wanted or mod:localize("browser_filter_" .. kind) .. ": " .. all
 		content.hotspot.is_selected = wanted ~= nil or self._filter_open == kind
 	end
+
+	local sort = browser.sort
+	local sort_content = self._filter_buttons[#kinds + 1].content
+
+	for i = 1, #browser.SORT_KINDS do
+		if browser.SORT_KINDS[i] == sort.kind then
+			sort_content.text = mod:localize("browser_sort") .. ": " .. self._sort_labels[i] .. (sort.ascending and " \226\134\145" or " \226\134\147")
+		end
+	end
+
+	sort_content.hotspot.is_selected = self._filter_open == "sort" or sort.kind ~= "date" or sort.ascending
+
+	for i = 1, #self._tabs do
+		self._tabs[i].content.hotspot.is_selected = browser.TABS[i] == browser.tab
+	end
+end
+
+ReplaysBrowserView._cb_tab = function(self, tab)
+	local browser = self:browser()
+
+	if browser.tab == tab then
+		return
+	end
+
+	browser.stop_count()
+	self:_close_player_card()
+
+	browser.tab = tab
+	self._selected_file = nil
+	self._filter_open = nil
+
+	browser.refresh(browser.tab_dir(mod.settings and mod.settings.dir))
+	self._grid:set_empty_message(mod:localize(tab == "clips" and "browser_empty_clips" or "browser_empty"))
+	self:_present()
+end
+
+ReplaysBrowserView._cb_view_folder = function(self)
+	local dir = self:browser().state.dir
+	local fs = mod.rec.fs
+
+	if dir and fs.make_dir(dir) then
+		fs.open_folder(dir)
+	end
 end
 
 ReplaysBrowserView._filter_choices = function(self, kind)
+	if kind == "sort" then
+		return self._sort_labels
+	end
+
 	return self._filter_options[kind]
 end
 
@@ -1877,7 +2093,9 @@ ReplaysBrowserView._layout_filter_menu = function(self)
 	local F = browser.layout().filters
 	local kind = self._filter_open
 	local kinds = browser.FILTER_KINDS
-	local column = 1
+	local column = #kinds + 1
+	local sorting = kind == "sort"
+	local first = sorting and 0 or 1
 
 	for i = 1, #kinds do
 		if kinds[i] == kind then
@@ -1886,7 +2104,7 @@ ReplaysBrowserView._layout_filter_menu = function(self)
 	end
 
 	local choices = self:_filter_choices(kind)
-	local total = #choices + 1
+	local total = #choices + first
 	local shown = math.min(total, F.rows)
 	local scroll = math.max(0, math.min(self._filter_scroll, total - shown))
 	local x = (column - 1) * (F.w + F.gap)
@@ -1902,11 +2120,11 @@ ReplaysBrowserView._layout_filter_menu = function(self)
 	for i = 1, shown do
 		local row = self._filter_rows[i]
 		local index = i + scroll
-		local value = index > 1 and choices[index - 1] or nil
+		local value = index > first and choices[index - first] or nil
 
 		row.offset = { x, y + (i - 1) * F.row_h, 12 }
 		row.content.text = value or mod:localize("browser_filter_all")
-		row.content.hotspot.is_selected = value == wanted
+		row.content.hotspot.is_selected = sorting and browser.SORT_KINDS[index] == browser.sort.kind or not sorting and value == wanted
 	end
 end
 
@@ -1932,8 +2150,15 @@ ReplaysBrowserView._cb_filter_row = function(self, row)
 
 	local index = row + self._filter_scroll
 	local choices = self:_filter_choices(kind)
+	local browser = self:browser()
 
-	self:browser().filters[kind] = index > 1 and choices[index - 1] or nil
+	if kind == "sort" then
+		if browser.SORT_KINDS[index] then
+			browser.pick_sort(browser.SORT_KINDS[index])
+		end
+	else
+		browser.filters[kind] = index > 1 and choices[index - 1] or nil
+	end
 	self._filter_open = nil
 	self._filter_dirty = true
 
@@ -1980,6 +2205,13 @@ ReplaysBrowserView._draw_filters = function(self, dt, input_service)
 		UIWidget.draw(buttons[i], ui_renderer)
 	end
 
+	for i = 1, #self._tabs do
+		fit_texts(ui_renderer, self._tabs[i])
+		UIWidget.draw(self._tabs[i], ui_renderer)
+	end
+
+	fit_texts(ui_renderer, self._folder_button)
+	UIWidget.draw(self._folder_button, ui_renderer)
 	UIWidget.draw(self._search, ui_renderer)
 
 	self._suggestions_shown = self._search.content.is_writing and #self._suggestions > 0
@@ -2227,7 +2459,7 @@ ReplaysBrowserView._setup_grid = function(self)
 	}, "grid")
 
 	self:_update_element_position("grid", self._grid)
-	self._grid:set_empty_message(mod:localize("browser_empty"))
+	self._grid:set_empty_message(mod:localize(self:browser().tab == "clips" and "browser_empty_clips" or "browser_empty"))
 end
 
 ReplaysBrowserView._rebuild = function(self)
@@ -2286,8 +2518,12 @@ ReplaysBrowserView._present = function(self)
 	local shown = 0
 	local first_file = nil
 	local words = browser.search_words(browser.search, self._search.content.search_terms)
+	local order = browser.sorted_order(items, cards, self._order or {})
 
-	for i = 1, #items do
+	self._order = order
+
+	for n = 1, #order do
+		local i = order[n]
 		local card = cards[i]
 
 		if browser.card_passes(card, filters, labels) and browser.card_matches(card, words) then
@@ -2321,9 +2557,11 @@ ReplaysBrowserView._present = function(self)
 
 	local count = #items
 	local title = self._widgets_by_name.title
+	local clips = browser.tab == "clips"
+	local count_key = clips and (count == 1 and "browser_count_clips_one" or "browser_count_clips") or (count == 1 and "browser_count_one" or "browser_count")
 
-	title.content.text = browser.layout().title.text
-	title.content.count = mod:localize(count == 1 and "browser_count_one" or "browser_count", (shown < count and shown .. " / " or "") .. tostring(count))
+	title.content.text = ""
+	title.content.count = mod:localize(count_key, (shown < count and shown .. " / " or "") .. tostring(count)) .. "   \194\183   " .. mod:localize("browser_total", browser.size_of_text(browser.total_bytes(), clips and mod.settings.max_clips_folder_mb or mod.settings.max_folder_mb))
 
 	self:_update_sidebar()
 end
@@ -3048,11 +3286,11 @@ ReplaysBrowserView._cb_rename_pressed = function(self)
 	end
 
 	local popup_params = {
-		title_text_unlocalized = mod:localize("browser_rename_title"),
+		title_text_unlocalized = mod:localize(self:browser().tab == "clips" and "browser_rename_clip_title" or "browser_rename_title"),
 		description_text_unlocalized = table.concat(lines, "\n"),
 		options = {
 			{
-				keyboard_title = "replays_browser_rename",
+				keyboard_title = self:browser().tab == "clips" and "replays_browser_rename_clip" or "replays_browser_rename",
 				margin_bottom = 20,
 				max_length = markers.TITLE_MAX,
 				template_type = "terminal_input_field",
@@ -3147,10 +3385,10 @@ ReplaysBrowserView._cb_delete_pressed = function(self)
 
 	lines[#lines + 1] = file
 	lines[#lines + 1] = ""
-	lines[#lines + 1] = mod:localize("browser_delete_warning")
+	lines[#lines + 1] = mod:localize(self:browser().tab == "clips" and "browser_delete_clip_warning" or "browser_delete_warning")
 
 	local popup_params = {
-		title_text_unlocalized = mod:localize("browser_delete_title"),
+		title_text_unlocalized = mod:localize(self:browser().tab == "clips" and "browser_delete_clip_title" or "browser_delete_title"),
 		description_text_unlocalized = table.concat(lines, "\n"),
 		type = "warning",
 		options = {
@@ -3236,7 +3474,7 @@ ReplaysBrowserView._cb_play_pressed = function(self)
 	end
 
 	local file = self._selected_file
-	local dir = mod.settings and mod.settings.dir
+	local dir = self:browser().state.dir
 
 	local fs = mod.rec.fs
 
@@ -3341,6 +3579,7 @@ end
 
 ReplaysBrowserView.on_exit = function(self)
 	self:browser().stop_count()
+	self:browser().reset_sort()
 	self:_close_player_card()
 	self:_release_card_pictures()
 

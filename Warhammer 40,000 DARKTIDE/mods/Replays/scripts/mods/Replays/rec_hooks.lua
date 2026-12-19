@@ -1456,6 +1456,13 @@ local OWNED_SOUND_METHODS = {
 
 local EXCLUSIVE_SOUND_METHOD = "trigger_exclusive_wwise_event"
 
+local LOOP_SOUND_METHODS = {
+	_trigger_looping_wwise_sound_start_event = true,
+	_trigger_looping_wwise_sound_stop_event = true,
+	rpc_play_looping_player_sound = true,
+	rpc_stop_looping_player_sound = true,
+}
+
 function H.clear_sound_owner()
 	H.sound_owner_unit = nil
 	H.in_exclusive = false
@@ -1801,6 +1808,12 @@ function H.install_dmf_hooks()
 		end
 	end)
 
+	mod:hook_safe(CLASS.ConstantElementNotificationFeed, "event_add_notification_message", function(self, message_type, data, add_callback, sound_event, done_callback, delay)
+		if REC and REC.active then
+			REC.on_notification(message_type, data, delay)
+		end
+	end)
+
 	mod:hook(CLASS.UnitSpawnerManager, "_remove_network_unit", function(func, self, unit, ...)
 		if REC and REC.active then
 			REC.on_unit_removed(unit)
@@ -1836,6 +1849,12 @@ function H.install_dmf_hooks()
 	mod:hook_safe(CLASS.MinionVisualLoadoutExtension, "set_ailment_effect", function(self, effect_template)
 		if REC and REC.active and REC.on_ailment then
 			REC.on_ailment(rawget(self, "_unit"), effect_template)
+		end
+	end)
+
+	mod:hook_safe(CLASS.WoundsExtension, "add_wounds", function(self, wounds_template)
+		if REC and REC.active and REC.on_wound then
+			REC.on_wound(self, wounds_template)
 		end
 	end)
 
@@ -1977,8 +1996,15 @@ function H.install_dmf_hooks()
 	for i = 1, #OWNED_SOUND_METHODS do
 		local method = OWNED_SOUND_METHODS[i]
 		local exclusive = method == EXCLUSIVE_SOUND_METHOD
+		local hushable = not LOOP_SOUND_METHODS[method]
 
 		mod:hook(CLASS.PlayerUnitFxExtension, method, function(func, self, ...)
+			local play = hushable and mod.rec.playback
+
+			if play and play.own_body_hushed(rawget(self, "_unit")) then
+				return
+			end
+
 			local previous = H.sound_owner_unit
 			local was_exclusive = H.in_exclusive
 
