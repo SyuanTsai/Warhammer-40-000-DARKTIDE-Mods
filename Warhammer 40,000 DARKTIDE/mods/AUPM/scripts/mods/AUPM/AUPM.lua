@@ -174,6 +174,8 @@ mod.is_local_game = function ()
 	return false
 end
 
+local AUPM_TITLE = mod:localize("aupm_title")
+
 local function short_name(ability_name, fallback_key)
 	return mod:localize(SHORT_NAME_KEYS[ability_name] or fallback_key)
 end
@@ -510,7 +512,7 @@ mod:hook_require("scripts/ui/hud/elements/personal_player_panel/hud_element_pers
 			value_id = "text",
 			style_id = "text",
 			pass_type = "text",
-			value = "技能次数",
+			value = AUPM_TITLE,
 			style = {
 				font_type = "proxima_nova_bold",
 				font_size = 16,
@@ -557,7 +559,7 @@ mod:hook_require("scripts/ui/hud/elements/team_player_panel/hud_element_team_pla
 			value_id = "text",
 			style_id = "text",
 			pass_type = "text",
-			value = "技能次数",
+			value = AUPM_TITLE,
 			style = {
 				font_type = "proxima_nova_bold",
 				font_size = 16,
@@ -731,7 +733,7 @@ local function finish_aupm_player_features(self, dt, t, player, ...)
 		return ...
 	end
 
-	update_widget_content(widget, "技能次数", value)
+	update_widget_content(widget, AUPM_TITLE, value)
 	state.player_uuid = uuid
 	state.was_visible = true
 	state.settings_revision = settings_revision

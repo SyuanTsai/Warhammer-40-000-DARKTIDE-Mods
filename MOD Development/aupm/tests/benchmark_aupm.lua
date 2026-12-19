@@ -85,6 +85,9 @@ local function build_fixture(source_kind, workload)
 		end
 		return persistent[name]
 	end
+	function mod:localize(id)
+		return id
+	end
 	function mod:get()
 		return 0
 	end
