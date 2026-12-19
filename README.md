@@ -759,10 +759,10 @@
 ### [Chest Preview](https://www.nexusmods.com/warhammer40kdarktide/mods/1736)
     寶箱預覽。在未開啟的寶箱上方顯示可能取得的物品圖示，並標示預測的可信程度。
 - 原作者：aftensleuken
-- MOD 網站最後更新日期：Last updated 16 December 2026, 09:06PM
-- MOD 版本：1.1.2
-- MOD 檔案名稱：ChestPreview 1736 1.1.2 2026-12-16T13-06Z 4SVrcSsNU
-- 手動維護最後下載日期：2026-12-17
+- MOD 網站最後更新日期：Last updated 18 December 2026, 02:21AM
+- MOD 版本：1.1.3
+- MOD 檔案名稱：ChestPreview 1736 1.1.3 2026-12-17T18-21Z sXjHdXc7y
+- 手動維護最後下載日期：2026-12-19
 
 # 遊戲內操作相關MOD
 
