@@ -766,6 +766,25 @@
 
 # 遊戲內操作相關MOD
 
+### [Compact Talent Tree](https://www.nexusmods.com/warhammer40kdarktide/mods/1774)
+    緊湊天賦樹。將完整天賦樹配置在同一個畫面，支援滾輪縮放、拖曳平移與密度調整。
+- MOD 網站最後更新日期：2026-12-15 05:04:41（臺灣時間）
+- MOD 版本：1.3.0
+- MOD 檔案名稱：Compact Talent Tree 1.3.0 1774 1.3.0 2026-12-14T21-04Z PhaYKhTLf.zip
+- 手動維護最後下載日期：2026-12-19
+- Nexus MOD ID: 1774
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1774
+- Nexus page version: 1.3.0
+- Nexus last updated: 2026-12-14T21:04:41.0000000+00:00
+- Main file ID: 10876
+- Main file version: 1.3.0
+- Main file uploaded at UTC: 2026-12-14T21:04:41.0000000+00:00
+- Archive filename: Compact Talent Tree 1.3.0 1774 1.3.0 2026-12-14T21-04Z PhaYKhTLf.zip
+- Archive size bytes: 15852
+- Archive SHA-256: c646ec88ffede1b7ad58f1d5c6c97d3cdc7291cebe6f7bb3d405c5a85df49297
+- Acquisition method: manual-queue
+- 原作者：Regat
+
 ### [Talent Tree UX Improvements](https://www.nexusmods.com/warhammer40kdarktide/mods/216)
    技能修改助手 - 能夠讓你快速地更換天賦支線
 - MOD 網站最後更新日期：Last updated 08 December 2026, 02:35AM
