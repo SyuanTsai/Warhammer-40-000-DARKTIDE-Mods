@@ -2893,7 +2893,7 @@ return {
 		["pt-br"] = "Apertar a tecla de clipe salva os últimos x segundos da partida como replay",
 		ru = "Нажатие клавиши клипа сохранит последние x секунд матча как повтор",
 		["zh-cn"] = "按下片段键会将本局最后 x 秒保存为回放",
-		["zh-tw"] = "按下片段鍵會將本局最後 x 秒儲存為重播",
+		["zh-tw"] = "按下「儲存片段」快捷鍵，會將按鍵前 x 秒的任務片段儲存為重播。",
 	},
 	clip_length_placeholder = {
 		en = "30",
