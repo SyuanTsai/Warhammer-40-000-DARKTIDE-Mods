@@ -23,4 +23,40 @@ return {
 		en = "队友面板垂直偏移（上负下正）",
 		["zh-tw"] = "隊友面板垂直偏移（上負下正）",
 	},
+	aupm_short_combat = {
+		en = "技",
+		["zh-tw"] = "技",
+	},
+	aupm_short_blitz = {
+		en = "闪",
+		["zh-tw"] = "閃",
+	},
+	aupm_short_broker_syringe = {
+		en = "针",
+		["zh-tw"] = "針",
+	},
+	aupm_short_whip = {
+		en = "鞭",
+		["zh-tw"] = "鞭",
+	},
+	aupm_short_holy_grenade = {
+		en = "雷",
+		["zh-tw"] = "雷",
+	},
+	aupm_short_syringe = {
+		en = "针",
+		["zh-tw"] = "針",
+	},
+	aupm_short_banner = {
+		en = "旗",
+		["zh-tw"] = "旗",
+	},
+	aupm_short_prayer = {
+		en = "祷",
+		["zh-tw"] = "禱",
+	},
+	aupm_short_buff_drone = {
+		en = "机",
+		["zh-tw"] = "機",
+	},
 }
