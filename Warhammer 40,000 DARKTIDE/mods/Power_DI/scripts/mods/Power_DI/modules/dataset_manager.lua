@@ -5,7 +5,8 @@ local dataset_manager = {}
 dataset_manager.registered_datasets = {}
 local function_set, must_yield, is_array
 local publications = setmetatable({}, {__mode = "k"})
-local CACHE_FORMAT = "pdi-audit-1:"
+local builtin_datasets = {}
+local BUILTIN_CACHE_FORMAT, CUSTOM_CACHE_FORMAT = "pdi-audit-1:", "pdi-audit-2:"
 
 --Wrap a function with a the coroutine yield check--
 local function coroutine_wrapper(self,fn)
@@ -23,6 +24,22 @@ local function clone_datasource_coroutine (self, datasource_name)
     if self.datasource_proxies[datasource_name] then
         self.dataset = PDI.utilities.safe_clone(self.datasources[datasource_name], true)
         PDI.debug("clone_datasource_coroutine","end")
+    end
+end
+
+-- Transform a captured append prefix without cloning raw rows first.
+local function project_append_coroutine(self, datasource, prefix, project)
+    local output, clone = self.dataset, PDI.utilities.safe_clone
+    if is_array(datasource) then
+        for i = 1, prefix do
+            if must_yield(self) then coroutine.yield() end
+            output[i] = project(datasource[i], clone)
+        end
+    else
+        for key, row in pairs(datasource) do
+            if must_yield(self) then coroutine.yield() end
+            output[key] = project(row, clone)
+        end
     end
 end
 
@@ -54,6 +71,10 @@ local function append_datasource_coroutine (self, datasource_name)
             for k, v in pairs(datasource) do
                 if must_yield(self) then
                     coroutine.yield()
+                end
+                if rawget(input_table, k) ~= nil then
+                    error(("Dataset %q cannot append datasource %q: duplicate key %q. Use unique keys or merge the rows explicitly.")
+                        :format(self.name, datasource_name, tostring(k)), 0)
                 end
                 input_table[k] = PDI.utilities.safe_clone(v)
             end
@@ -277,6 +298,7 @@ dataset_manager.init = function (input_table)
     local dataset_templates = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\templates\dataset_templates]])
     for dataset_name, dataset_template in pairs(dataset_templates) do
         mod.datasets.register_dataset(dataset_template)
+        builtin_datasets[dataset_template.name] = true
     end
 end
 
@@ -334,12 +356,19 @@ dataset_manager.get_dataset_template = function(dataset_name)
 end
 
 local function dataset_cache_key(template)
-    local key = CACHE_FORMAT .. template.hash
+    -- Built-in templates only append to empty datasets; old custom caches may hide collisions.
+    local key = (builtin_datasets[template.name] and BUILTIN_CACHE_FORMAT or CUSTOM_CACHE_FORMAT) .. template.hash
     if template.uses_minion_categories then
         key = key .. ":" .. PDI.lookup_manager.get_minion_categories_revision()
     end
     if template.uses_damage_categories then
         key = key .. ":" .. PDI.lookup_manager.get_damage_categories_revision()
+    end
+    if template.uses_game_build then
+        key = key .. ":" .. APPLICATION_SETTINGS.game_version
+    end
+    if template.uses_master_items then
+        key = key .. ":" .. PDI.lookup_manager.get_master_items_revision()
     end
     return key
 end
@@ -363,6 +392,10 @@ end
 
 local function publish_request(data)
     if data.settled or not data.template_done or not data.completion_requested then return end
+    if data.request_current and not data.request_current() then
+        reject_request(data, PDI.coroutine_manager.cancelled)
+        return
+    end
     local session, name = data.session, data.name
     local state = publications[session]
     if state and state.datasets[name] == data.token then
@@ -382,7 +415,7 @@ end
 
 -- Templates must return their asynchronous chain or handle its errors themselves.
 -- Explicit complete_dataset remains the success signal, including for nil-returning templates.
-dataset_manager.generate_dataset = function(session, template, force)
+dataset_manager.generate_dataset = function(session, template, force, timing, request_current)
     local name = template.name
     local state = publication_state(session)
     local token = {}
@@ -394,7 +427,12 @@ dataset_manager.generate_dataset = function(session, template, force)
     local promise = PDI.promise:new()
     local data = new_request(session, template, force, promise, token)
     data.cache_key = cache_key
+    data.timing = timing
+    data.request_current = request_current
     PDI.promise.resolved():next(function()
+        if request_current and not request_current() then
+            return PDI.promise.rejected(PDI.coroutine_manager.cancelled)
+        end
         return template.dataset_function(data)
     end):next(function()
         data.template_done = true
@@ -414,7 +452,8 @@ dataset_manager.dataset_complete = function(self)
     finish_request(self)
 end
 
-local function managed(self, promise)
+local function schedule(self, fn, ...)
+    local promise = PDI.coroutine_manager.new(fn, self.timing, self.request_current, self, ...)
     promise:catch(function(err) reject_request(self, err) end)
     return promise
 end
@@ -422,15 +461,15 @@ end
 --Function to append the dataset with a datasource, returns a promise, uses coroutines--
 dataset_manager.append_dataset = function(self, datasource_name)
     if next(self.dataset) == nil then
-        return managed(self, PDI.coroutine_manager.new(clone_datasource_coroutine, self, datasource_name))
+        return schedule(self, clone_datasource_coroutine, datasource_name)
     else
-        return managed(self, PDI.coroutine_manager.new(append_datasource_coroutine, self, datasource_name))
+        return schedule(self, append_datasource_coroutine, datasource_name)
     end
 end
 
 --Function to iterate over the dataset, returns a promise, uses coroutines--
 dataset_manager.iterate_dataset = function(self, calculation_function)
-    return managed(self, PDI.coroutine_manager.new(iterate_dataset_coroutine, self, calculation_function))
+    return schedule(self, iterate_dataset_coroutine, calculation_function)
 end
 
 --Function to iterate over a datasource, returns a promise, uses coroutines--
@@ -449,17 +488,20 @@ dataset_manager.iterate_datasource = function(self, data_source_name, calculatio
     end
     
     local datasource = self.datasources[data_source_name]
-    return managed(self, PDI.coroutine_manager.new(iterate_datasource_coroutine, self, datasource, calculation_function))
+    return schedule(self, iterate_datasource_coroutine, datasource, calculation_function)
 end
 
 --Function to sort the dataset, returns a promise, uses coroutines--
 dataset_manager.sort_dataset = function(self, sort_function)
-    return managed(self, PDI.coroutine_manager.new(sort_dataset_coroutine, self, sort_function))
+    return schedule(self, sort_dataset_coroutine, sort_function)
 end
 
 --Array with the functions that will be made available to the dataset creation functions--
 function_set = {
     append_dataset = dataset_manager.append_dataset,
+    project_append = function(self, datasource_name, prefix, project)
+        return schedule(self, project_append_coroutine, self.datasources[datasource_name], prefix, project)
+    end,
     iterate_dataset = dataset_manager.iterate_dataset,
     iterate_datasource = dataset_manager.iterate_datasource,
     sort_dataset = dataset_manager.sort_dataset,

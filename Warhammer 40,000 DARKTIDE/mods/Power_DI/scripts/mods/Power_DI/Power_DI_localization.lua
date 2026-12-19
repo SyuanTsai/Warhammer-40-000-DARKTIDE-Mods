@@ -96,6 +96,16 @@ return {
 		["zh-cn"] = "自动保存操作之间的间隔时间，单位为秒",
 		["zh-tw"] = "自動儲存之間的時間間隔（單位：秒）",
 	},
+	coroutine_target_fps_title = {
+		en = "Coroutine target FPS",
+		["zh-cn"] = "协程目标帧率",
+		["zh-tw"] = "協程目標幀率",
+	},
+	coroutine_target_fps_tooltip = {
+		en = "0 uses the automatic budget. Set a target below the FPS you normally sustain to use spare frame time for report generation. Lower targets can load reports faster. This does not cap or guarantee game FPS.",
+		["zh-cn"] = "设为 0 时使用自动预算。将目标设为低于平时能稳定维持的帧率，可利用空余帧时间生成报告。较低的目标可加快报告加载，但不会限制或保证游戏帧率。",
+		["zh-tw"] = "設為 0 時使用自動預算。將目標設為低於平時能穩定維持的幀率，可利用空餘幀時間生成報告。較低的目標可加快報告載入，但不會限制或保證遊戲幀率。",
+	},
 	save_timing_title = {
 		en = "Save timing",
 		["zh-cn"] = "保存耗时",
@@ -106,15 +116,15 @@ return {
 		["zh-cn"] = "将保存耗时写入 Darktide 控制台日志。排查卡顿时可启用此选项。",
 		["zh-tw"] = "將儲存耗時診斷資訊寫入黑潮主控台日誌。排查畫面卡頓時可啟用此選項。",
 	},
-	max_cycles_title = {
-		en = "Maximum cycles",
-		["zh-cn"] = "最大循环次数",
-		["zh-tw"] = "最大循環次數",
+	report_timing_title = {
+		en = "Report timing",
+		["zh-cn"] = "报告加载耗时",
+		["zh-tw"] = "報告計時",
 	},
-	max_cycles_tooltip = {
-		en = "Maximum coroutine cycles per frame, increasing this number will speed up the data creation, but you risk dropping frames",
-		["zh-cn"] = "每帧的最大协程循环次数，增大此值会加快数据创建的速度，但导致掉帧的风险也会增大",
-		["zh-tw"] = "每幀可執行的協程最大迴圈次數，調高此值會加快數據處理速度，但可能導致畫面掉幀",
+	report_timing_tooltip = {
+		en = "Log archive loading, dataset generation, pivot generation, and report view setup times to the Darktide console log.",
+		["zh-cn"] = "将存档加载、数据集生成、数据透视表生成和报告界面构建的耗时写入 Darktide 控制台日志。",
+		["zh-tw"] = "將存檔載入、資料集生成、樞紐分析表生成和報告介面建構的耗時記錄到黑潮主控台日誌。",
 	},
 	debug_mode_title = {
 		en = "Debug mode",
@@ -125,6 +135,16 @@ return {
 		en = "Will print more data to console",
 		["zh-cn"] = "将会在控制台输出更多数据",
 		["zh-tw"] = "將在控制台輸出更多資訊",
+	},
+	client_health_diagnostic_title = {
+		en = "Client enemy HP diagnostics",
+		["zh-cn"] = "客户端敌人生命值诊断",
+		["zh-tw"] = "用戶端敵人生命值診斷",
+	},
+	client_health_diagnostic_tooltip = {
+		en = "Collect replicated enemy health samples in the next multiplayer client mission. Results are included in Dump data, not in reports.",
+		["zh-cn"] = "在下一场以客户端身份加入的多人任务中采集敌人生命值样本。结果仅包含在数据转储中，不影响报告。",
+		["zh-tw"] = "在下一場以用戶端身分加入的多人任務中採集敵人生命值樣本。結果僅包含在資料傾印中，不影響報告。",
 	},
 	date_format_title = {
 		en = "Date format",
@@ -739,6 +759,33 @@ return {
 		en = "Curio",
 		["zh-cn"] = "附件",
 		["zh-tw"] = "珍品",
+	},
+
+	--Report template value labels
+	mloc_estimated_hp_loss = {
+		en = "Estimated HP loss",
+		["zh-cn"] = "估算生命值损失",
+		["zh-tw"] = "估算生命值損失",
+	},
+	mloc_reported_only_kills = {
+		en = "Kills using reported damage",
+		["zh-cn"] = "按报告伤害计算的击杀",
+		["zh-tw"] = "按回報傷害計算的擊殺",
+	},
+	mloc_reported_damage = {
+		en = "Reported damage",
+		["zh-cn"] = "报告伤害",
+		["zh-tw"] = "回報傷害",
+	},
+	mloc_confirmed_hp_loss = {
+		en = "Confirmed HP loss",
+		["zh-cn"] = "已确认生命值损失",
+		["zh-tw"] = "已確認生命值損失",
+	},
+	mloc_unknown_combatant = {
+		en = "Unknown combatant",
+		["zh-cn"] = "未知战斗单位",
+		["zh-tw"] = "未知戰鬥單位",
 	},
 
 	--Report template value labels

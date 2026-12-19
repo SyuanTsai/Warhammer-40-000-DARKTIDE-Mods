@@ -93,10 +93,10 @@
 
 ### [Power DI](https://www.nexusmods.com/warhammer40kdarktide/mods/281)
     進階記分板
-- MOD 網站最後更新日期：Last updated 11 December 2026, 12:40AM
-- MOD 版本：Version v.1.2.0
-- MOD 檔案名稱：Power DI v.1.2.0 281 v.1.2.0 2026-12-10T16-40Z oudzUuqhQ
-- 手動維護最後下載日期：2026-12-11
+- MOD 網站最後更新日期：Last updated 18 December 2026, 03:55PM
+- MOD 版本：Version v1.2.1
+- MOD 檔案名稱：Power DI v1.2.1 281 v1.2.1 2026-12-18T07-55Z txMvEx6Ys
+- 手動維護最後下載日期：2026-12-19
 
 ### [Skitarius](https://www.nexusmods.com/warhammer40kdarktide/mods/510)
     顱骨支援

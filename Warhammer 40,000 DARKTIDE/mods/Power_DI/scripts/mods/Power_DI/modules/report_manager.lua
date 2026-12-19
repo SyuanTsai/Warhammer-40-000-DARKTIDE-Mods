@@ -1,4 +1,6 @@
 local mod = get_mod("Power_DI")
+local migrate_stock_reports = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\modules\stock_report_migration]])
+local time_since_launch = Application.time_since_launch
 local PDI, user_reports
 local report_manager = {}
 report_manager.registered_reports = {}
@@ -81,52 +83,115 @@ local function generate_filter_function(template)
 end
 
 local function generate_calculated_field_functions(template)
-    local fields, functions = {}, {}
-    for _, value in ipairs(template.values) do
-        if value.type ~= "calculated_field" then fields[value.label] = true end
+    local fields, positions, functions = {}, {}, {}
+    for index, value in ipairs(template.values) do
+        local label = value.label
+        positions[label] = positions[label] == nil and index or false
+        if value.type ~= "calculated_field" or positions[label] == false then fields[label] = true end
     end
-    for _, value in ipairs(template.values) do
+    for index, value in ipairs(template.values) do
         if value.type == "calculated_field" then
-            functions[value.label] = compile_expression(value.function_string, fields, false, value.label)
+            functions[#functions + 1] = {
+                index = index,
+                evaluate = compile_expression(value.function_string, fields, false, value.label),
+            }
         end
     end
-    return functions
+    return functions, positions
 end
 
 --Generate the functions that get used to format the final values--
-local function generate_field_format_functions (template)
-    PDI.debug("generate_field_format_functions", "start")
+local formatters = {
+    number = function(value)
+        return tostring(math.floor(value)):reverse():gsub("(%d%d%d)", "%1,"):gsub(",(%-?)$", "%1"):reverse()
+    end,
+    percentage = function(value)
+        if value ~= value or value == math.huge or value == -math.huge then value = 0 end
+        return string.format("%.1f%%", value * 100)
+    end,
+}
 
-    local field_format_functions = {}
-    --local registered_dataset = PDI.dataset_manager.get_dataset_template(template.dataset_name)
-    local value_templates = template.values
+local function generate_field_format_functions(template)
+    local fields = {}
+    for index, measure in ipairs(template.values) do
+        fields[index] = formatters[measure.format]
+    end
+    return fields
+end
 
-    for _, value_template in ipairs(value_templates) do
-        if value_template.format == "number" then
-            local function number_format(input)
-               local value = input[value_template.label]
-               return tostring(math.floor(value)):reverse():gsub("(%d%d%d)","%1,"):gsub(",(%-?)$","%1"):reverse()
+local unknown_actor_fields = {
+    attacker_type = true, attacker_class = true, defender_type = true, defender_class = true,
+}
+local unavailable_operand = {}
+local missing_group = "~missing"
+local unknown_combatant = "mloc_unknown_combatant"
+
+-- String keys survive serialization without conflating numbers and strings.
+local function group_key(value, unknown_actor)
+    if value == nil then return unknown_actor and unknown_combatant or missing_group end
+    local kind = type(value)
+    if kind == "string" then
+        if value:sub(1, 1) == "~" or value == unknown_combatant then return "~s" .. value end
+        return value
+    elseif kind == "number" then
+        return "~n" .. string.format("%.17g", value == 0 and 0 or value)
+    elseif kind == "boolean" then
+        return value and "~btrue" or "~bfalse"
+    end
+    error("Cannot group a pivot by a " .. kind .. " value")
+end
+
+local function describe_group(key)
+    if key == missing_group then return {key = key, name = "—"} end
+    if key:sub(1, 1) ~= "~" then return {key = key, name = key} end
+    local name = key:sub(3)
+    local number = key:sub(1, 2) == "~n" and tonumber(name)
+    if number and number == number then return {key = key, name = tostring(number), number = number} end
+    return {key = key, name = name}
+end
+
+local function group_less(a, b)
+    if a.key == missing_group then return false end
+    if b.key == missing_group then return true end
+    if a.number ~= nil then
+        if b.number == nil then return true end
+        if a.number ~= b.number then return a.number < b.number end
+    elseif b.number ~= nil then
+        return false
+    end
+    if a.name ~= b.name then return a.name < b.name end
+    return a.key < b.key
+end
+
+local function accumulate(column, measures, item, combat)
+    local values = column.values
+    if not values then
+        values = {}
+        column.values = values
+    end
+    for index, measure in ipairs(measures) do
+        if measure.type == "sum" then
+            local operand = item[measure.field_name]
+            if combat and measure.field_name == "health_damage" and operand == nil then
+                local unavailable = column.unavailable
+                if not unavailable then
+                    unavailable = {}
+                    column.unavailable = unavailable
+                end
+                unavailable[index] = true
+            else
+                values[index] = (values[index] or 0) + (operand or 0)
             end
-            field_format_functions[value_template.label] = number_format
-        elseif value_template.format == "percentage" then
-            local function percent_format(input)
-                local value = input[value_template.label]
-                if value ~= value or value == math.huge or value == -math.huge then value = 0 end
-                local output = string.format("%.1f", value * 100)
-                output = output.."%"
-                
-                return output
-            end
-            field_format_functions[value_template.label] = percent_format
+        elseif measure.type == "count" then
+            values[index] = (values[index] or 0) + 1
         end
     end
-    PDI.debug("generate_field_format_functions", "end")
-    return field_format_functions
 end
 
 
 --Coroutine that generates a pivot table from a dataset--
-local function generate_pivot_table_report_coroutine(template, dataset)
+local function generate_pivot_table_report_coroutine(template, dataset, current)
+    if not current() then return end
     PDI.debug("generate_pivot_table_report_coroutine", "start")
 
     local filter_function = generate_filter_function(template)
@@ -140,42 +205,35 @@ local function generate_pivot_table_report_coroutine(template, dataset)
     report_output.template = PDI.utilities.safe_clone(template)
 
     local output_data =  report_output.data
+    local combat = template.dataset_name == "mloc_dataset_attack_reports"
+    local function group(item, field)
+        return group_key(item[field], combat and unknown_actor_fields[field])
+    end
 
     PDI.debug("generate_pivot_table_report_coroutine", "group data start")
-    for _, item in ipairs(dataset) do
+    for _, item in pairs(dataset) do
         if PDI.coroutine_manager.must_yield() then
             coroutine:yield()
+            if not current() then return end
         end
         if filter_function(item) then
 
             local current_totals_output = output_data
 
             for _, column_name in ipairs(template.columns) do
-                local column_value = item[column_name] or "nil"
+                local column_value = group(item, column_name)
                 current_totals_output["child_columns"] = current_totals_output["child_columns"] or {}
                 current_totals_output = current_totals_output["child_columns"]
                 current_totals_output[column_value] = current_totals_output[column_value]  or {}
                 current_totals_output = current_totals_output[column_value]
 
-                for _, value_template in ipairs(template.values) do
-                    local current_value_ouput = current_totals_output
-                    local value_type = value_template.type
-                    local value_label = value_template.label
-                    local field_name = value_template.field_name
-                    current_value_ouput["values"] = current_value_ouput["values"] or {}
-                    current_value_ouput = current_value_ouput["values"]
-                    if value_type == "sum" then
-                        current_value_ouput[value_label] = (current_value_ouput[value_label] or 0) + (item[field_name] or 0)
-                    elseif value_type == "count" then
-                        current_value_ouput[value_label] = (current_value_ouput[value_label] or 0) + 1
-                    end                
-                end
+                accumulate(current_totals_output, template.values, item, combat)
             end
 
             local current_row_output = output_data
 
             for _, row_name in ipairs(template.rows) do
-                local row_value = item[row_name] or "nil"
+                local row_value = group(item, row_name)
                 current_row_output["child_rows"] = current_row_output["child_rows"] or {}
                 current_row_output = current_row_output["child_rows"]
                 current_row_output[row_value] = current_row_output[row_value] or {}
@@ -184,78 +242,78 @@ local function generate_pivot_table_report_coroutine(template, dataset)
                 local current_column_output = current_row_output
 
                 for _, column_name in ipairs(template.columns) do
-                    local column_value = item[column_name] or "nil"
+                    local column_value = group(item, column_name)
                     current_column_output["child_columns"] = current_column_output["child_columns"] or {}
                     current_column_output = current_column_output["child_columns"]
                     current_column_output[column_value] = current_column_output[column_value]  or {}
                     current_column_output = current_column_output[column_value]
 
-                    for _, value_template in ipairs(template.values) do
-                        local current_value_ouput = current_column_output
-                        local value_type = value_template.type
-                        local value_label = value_template.label
-                        local field_name = value_template.field_name
-                        current_value_ouput["values"] = current_value_ouput["values"] or {}
-                        current_value_ouput = current_value_ouput["values"]
-                        if value_type == "sum" then
-                            current_value_ouput[value_label] = (current_value_ouput[value_label] or 0) + (item[field_name] or 0)
-                        elseif value_type == "count" then
-                            current_value_ouput[value_label] = (current_value_ouput[value_label] or 0) + 1
-                        end                
-                    end
+                    accumulate(current_column_output, template.values, item, combat)
                 end
             end
         end
     end
     PDI.debug("generate_pivot_table_report_coroutine", "group data end")
 
-    local function add_calculated_fields(input_table, functions_table)
-        local columns_table = input_table.child_columns
-        if columns_table then
-            for _, column_table in pairs(columns_table) do
-
-                if PDI.coroutine_manager.must_yield() then
-                    coroutine:yield()
-                end
-
-                local values_table = column_table.values
-                for value_name, calculated_field_function in pairs(functions_table) do
-                    local calculated_value = calculated_field_function(values_table)
-                    if calculated_value ~= calculated_value or calculated_value == math.huge or calculated_value == -math.huge then
-                        calculated_value = 0
-                    end
-                    values_table[value_name] = calculated_value
-                end
-                local child_columns_table = column_table.child_columns
-                if child_columns_table then
-                    for _, column_table in pairs(child_columns_table) do
-                        add_calculated_fields(column_table, functions_table)
-                    end   
-                end
-            end
+    local calculated_fields, positions = generate_calculated_field_functions(template)
+    local format_fields = generate_field_format_functions(template)
+    local missing, operands
+    local function read_operand(_, label)
+        local index = positions[label]
+        if index == false then
+            error(("Ambiguous measure label %q in calculated field; rename the duplicate measures."):format(label), 0)
         end
-        local rows_table = input_table.child_rows
-        if rows_table then
-            for _, row_table in pairs(rows_table) do
+        if missing and missing[index] then error(unavailable_operand, 0) end
+        return operands[index]
+    end
+    local input = #calculated_fields > 0 and setmetatable({}, {__index = read_operand})
 
-                if PDI.coroutine_manager.must_yield() then
-                    coroutine:yield()
+    local function finish_cell(column)
+        local values, unavailable = column.values, column.unavailable
+        missing, operands = unavailable, values
+        for _, field in ipairs(calculated_fields) do
+            local index, fn = field.index, field.evaluate
+            local value
+            if unavailable then
+                local ok, result = pcall(fn, input)
+                if ok then
+                    value = result
+                elseif result == unavailable_operand then
+                    unavailable[index] = true
+                else
+                    error(result, 0)
                 end
-
-                add_calculated_fields(row_table,functions_table)
-            end   
+            else
+                value = fn(input)
+            end
+            if value ~= value or value == math.huge or value == -math.huge then value = 0 end
+            values[index] = value
+        end
+        for index, format in pairs(format_fields) do
+            if not unavailable or not unavailable[index] then values[index] = format(values[index]) end
+        end
+        if unavailable then
+            for index in pairs(unavailable) do values[index] = "—" end
+            column.unavailable = nil
         end
     end
 
-    local calculated_field_functions = generate_calculated_field_functions(template)
-    local field_format_functions = generate_field_format_functions(template)
-
-    PDI.debug("generate_pivot_table_report_coroutine", "calculated fields start")
-    add_calculated_fields(report_output.data, calculated_field_functions)
-    PDI.debug("generate_pivot_table_report_coroutine", "calculated fields end")
-    PDI.debug("generate_pivot_table_report_coroutine", "format fields start")
-    add_calculated_fields(report_output.data, field_format_functions)
-    PDI.debug("generate_pivot_table_report_coroutine", "format fields end")
+    local function finish_cells(node)
+        if node.child_columns then
+            for _, column in pairs(node.child_columns) do
+                if PDI.coroutine_manager.must_yield() then coroutine:yield() end
+                finish_cell(column)
+                finish_cells(column)
+            end
+        end
+        if node.child_rows then
+            for _, row in pairs(node.child_rows) do
+                if PDI.coroutine_manager.must_yield() then coroutine:yield() end
+                finish_cells(row)
+            end
+        end
+    end
+    finish_cells(output_data)
 
     local function generate_rows_structure(input_table, output_table)
         local rows_table = input_table.child_rows
@@ -266,17 +324,15 @@ local function generate_pivot_table_report_coroutine(template, dataset)
                     coroutine:yield()
                 end
 
-                local index = #output_table+1
-                output_table[index] = {}
-                local output_row_table = output_table[index]
-                output_row_table.name = row_name
+                local output_row_table = describe_group(row_name)
+                output_table[#output_table + 1] = output_row_table
 
                 if row_table.child_rows then
                     output_row_table.children = {}
                     generate_rows_structure(row_table, output_row_table.children)
                 end
             end
-            table.sort(output_table, function(a,b) return a.name < b.name end)
+            table.sort(output_table, group_less)
         end
     end
 
@@ -293,11 +349,8 @@ local function generate_pivot_table_report_coroutine(template, dataset)
                     coroutine:yield()
                 end
 
-                local index = #output_table+1
-                output_table[index] = {}
-                local output_column_table = output_table[index]
-                
-                output_column_table.name = column_name
+                local output_column_table = describe_group(column_name)
+                output_table[#output_table + 1] = output_column_table
                 output_column_table.type = column_type
 
                 if column_table.child_columns then
@@ -305,7 +358,7 @@ local function generate_pivot_table_report_coroutine(template, dataset)
                     generate_columns_structure(column_table, output_column_table.children)
                 end
             end
-            table.sort(output_table, function(a,b) return a.name < b.name end)
+            table.sort(output_table, group_less)
         end
     end
     
@@ -313,7 +366,7 @@ local function generate_pivot_table_report_coroutine(template, dataset)
     generate_columns_structure(report_output.data, report_output.columns)
     PDI.debug("generate_pivot_table_report_coroutine", "column structure end")
 
-    local function generate_values_structure_columns(source_table, output_table, columns_array, value_name)
+    local function generate_values_structure_columns(source_table, output_table, columns_array, measure_index)
         
         local source_columns_table = source_table.child_columns
         if source_columns_table then
@@ -323,48 +376,38 @@ local function generate_pivot_table_report_coroutine(template, dataset)
                     coroutine:yield()
                 end
 
-                local source_column_table = source_columns_table and source_columns_table[v.name]
-                local value = source_column_table and source_column_table.values and source_column_table.values[value_name] or 0
-                table.insert(output_table, value)
+                local column = source_columns_table[v.key]
+                local value = column and column.values and column.values[measure_index]
+                table.insert(output_table, value == nil and "—" or value)
                 for k2, v2 in ipairs(source_columns_table) do
-                    generate_values_structure_columns(v2, output_table, columns_array, value_name)
+                    generate_values_structure_columns(v2, output_table, columns_array, measure_index)
                 end
             end
         end
     end
-    local function generate_values_structure(source_table, indexed_array, indexed_columns_array, value_name)
+    local function generate_values_structure(source_table, indexed_array, indexed_columns_array, measure_index)
 
         indexed_array.values = {}
         local values_array = indexed_array.values
 
-        generate_values_structure_columns(source_table, values_array, indexed_columns_array, value_name)
+        generate_values_structure_columns(source_table, values_array, indexed_columns_array, measure_index)
         
         local indexed_child_rows = indexed_array.children
         if indexed_child_rows then
             for _, indexed_child_row in pairs(indexed_child_rows) do
-                local source_child_row = source_table.child_rows[indexed_child_row.name]
-                generate_values_structure(source_child_row, indexed_child_row, indexed_columns_array, value_name)
+                local source_child_row = source_table.child_rows[indexed_child_row.key]
+                generate_values_structure(source_child_row, indexed_child_row, indexed_columns_array, measure_index)
             end
         end
     end
 
-    local visible_fields = {}
-
-    for _, value_template in ipairs(template.values) do
-        if value_template.visible then
-            table.insert(visible_fields, value_template.label)
-        end
-    end
-
     PDI.debug("generate_pivot_table_report_coroutine", "values structure start")
-    for _, field_name in ipairs(visible_fields) do
-        local output_table = report_output.values_as_rows
-        local index = #output_table+1
-        output_table[index] = {}
-        output_table = output_table[index]
-        output_table.name = field_name
-        output_table.children = table.clone(report_output.rows)
-        generate_values_structure(report_output.data, output_table, report_output.columns, field_name)
+    for index, measure in ipairs(template.values) do
+        if measure.visible then
+            local row = {name = measure.label, children = table.clone(report_output.rows)}
+            report_output.values_as_rows[#report_output.values_as_rows + 1] = row
+            generate_values_structure(report_output.data, row, report_output.columns, index)
+        end
     end
     PDI.debug("generate_pivot_table_report_coroutine", "values structure end")
     PDI.debug("generate_pivot_table_report_coroutine", "end")
@@ -421,6 +464,10 @@ end
 report_manager.add_user_report = function(report_template)
     local uuid = PDI.utilities.uuid()
     report_template.id = uuid
+    report_template.stock_filter_migration = 1
+    if report_template.template_name == "mloc_attack_report" then
+        report_template.stock_hp_loss_migration = 1
+    end
     user_reports[uuid] = report_template
     PDI.save_manager.save_user_data()
     return uuid
@@ -440,6 +487,7 @@ report_manager.get_user_reports = function()
         PDI.data.save_data.report_templates = {}
         user_reports = PDI.data.save_data.report_templates
     end
+    local changed
     if not next(user_reports) then
         for _, report_template in pairs(report_manager.registered_reports) do
             local uuid = PDI.utilities.uuid()
@@ -449,9 +497,20 @@ report_manager.get_user_reports = function()
             end
             user_report_template.id = uuid
             user_report_template.template_name = report_template.name
+            user_report_template.stock_filter_migration = 1
+            if user_report_template.template_name == "mloc_attack_report" then
+                user_report_template.stock_hp_loss_migration = 1
+            end
             user_reports[uuid] = user_report_template
         end
-        PDI.save_manager.save_user_data()
+        changed = true
+    else
+        changed = migrate_stock_reports(user_reports, report_manager.report_templates, PDI.utilities.safe_clone)
+    end
+    if changed then
+        PDI.save_manager.save_user_data():catch(function(err)
+            mod:error("Could not save report library: %s", tostring(err))
+        end)
     end
     return user_reports
 end
@@ -467,48 +526,101 @@ report_manager.prepare_session = function(session)
     session.reports = session.reports or {}
 end
 
-report_manager.check_report_template_hash = function(session, template)
+local previous_dictionary, previous_language, previous_readiness, previous_fingerprint
+report_manager.locale_fingerprint = function()
+    local localization = Managers and Managers.localization
+    local dictionary = mod:localize("mloc_ability_charge_used") or "<missing-dictionary>"
+    local language = localization and localization.language and localization:language() or "<missing-language>"
+    local readiness = "<missing-localization>"
+    if localization and localization.is_ready then
+        readiness = localization:is_ready() and "ready" or "<unready>"
+    end
+    if dictionary ~= previous_dictionary or language ~= previous_language or readiness ~= previous_readiness then
+        previous_fingerprint = PDI.utilities.hash({dictionary, language, readiness})
+        previous_dictionary, previous_language, previous_readiness = dictionary, language, readiness
+    end
+    return previous_fingerprint
+end
+
+local function report_cache_key(revision, template, fingerprint)
+    return "pdi-audit-6:" .. revision .. ":" .. PDI.utilities.hash(template) .. ":" .. fingerprint
+end
+
+report_manager.check_report_template_hash = function(session, template, fingerprint)
     local revision = session.dataset_revision_lookup[template.dataset_name]
     return revision ~= nil and session.reports[template.id] ~= nil
         and session.report_template_hash_lookup[template.id]
-            == "pdi-audit-1:" .. revision .. ":" .. PDI.utilities.hash(template)
+            == report_cache_key(revision, template, fingerprint or report_manager.locale_fingerprint())
 end
 
-report_manager.generate_report = function(session, template, force)
+report_manager.generate_report = function(session, template, force, timing, requested)
     local manager = PDI.dataset_manager
     local state = manager.publication_state(session)
+    local dataset_timing = timing and timing.dataset
+    local pivot_timing = timing and timing.pivot
+    local fingerprint = report_manager.locale_fingerprint()
+    local function current()
+        return (not requested or requested()) and manager.publication_state(session) == state
+            and report_manager.locale_fingerprint() == fingerprint
+    end
+    local request_current = requested and current
+    local function stale()
+        return {stale = true, source_generation = state, locale_fingerprint = fingerprint}
+    end
     local token = {}
     state.reports[template.id] = token
     local dataset, revision
     return PDI.promise.resolved():next(function()
+        if not current() then return end
         local dataset_template = manager.get_dataset_template(template.dataset_name)
         if not dataset_template then
             return PDI.promise.rejected("Unknown dataset: " .. tostring(template.dataset_name))
         end
         if not force and manager.check_dataset_template_hash(session, dataset_template)
-            and report_manager.check_report_template_hash(session, template) then
+            and report_manager.check_report_template_hash(session, template, fingerprint) then
+            if timing then
+                dataset_timing.cache_hit, pivot_timing.cache_hit = true, true
+            end
             return {session.reports[template.id], true}
         end
-        return manager.generate_dataset(session, dataset_template, force):next(function(result)
+        local dataset_started = timing and time_since_launch()
+        local pivot_started
+        return manager.generate_dataset(session, dataset_template, force, dataset_timing, request_current):next(function(result)
+            if not current() then return end
+            if timing then
+                dataset_timing.wall_ms = (time_since_launch() - dataset_started) * 1000
+                dataset_timing.cache_hit = result[2]
+                pivot_started = time_since_launch()
+            end
             dataset = result[1]
             if session.datasets[template.dataset_name] == dataset then
                 revision = session.dataset_revision_lookup[template.dataset_name]
             end
-            return PDI.coroutine_manager.new(generate_pivot_table_report_coroutine, template, dataset)
-        end):next(function(report)
-            local published = manager.publication_state(session) == state
-                and state.reports[template.id] == token
+            return PDI.coroutine_manager.new(generate_pivot_table_report_coroutine, pivot_timing, request_current,
+                template, dataset, current)
+        end):next(function(pivot)
+            if pivot_started then pivot_timing.wall_ms = (time_since_launch() - pivot_started) * 1000 end
+            if pivot then return {pivot, false} end
+        end)
+    end):next(function(result)
+        if not result or not current() then return stale() end
+        if not result[2] then
+            local published = state.reports[template.id] == token
                 and session.datasets[template.dataset_name] == dataset
                 and session.dataset_revision_lookup[template.dataset_name] == revision
                 and revision ~= nil
             if published then
-                local hash = not force
-                    and ("pdi-audit-1:" .. revision .. ":" .. PDI.utilities.hash(template)) or nil
-                session.reports[template.id] = report
-                session.report_template_hash_lookup[template.id] = hash
+                session.reports[template.id] = result[1]
+                session.report_template_hash_lookup[template.id] = not force
+                    and report_cache_key(revision, template, fingerprint) or nil
             end
-            return {report, false, published}
-        end)
+            result[3] = published
+        end
+        result.source_generation, result.locale_fingerprint = state, fingerprint
+        return result
+    end, function(err)
+        if err == PDI.coroutine_manager.cancelled or not current() then return stale() end
+        return PDI.promise.rejected(err)
     end)
 end
 
