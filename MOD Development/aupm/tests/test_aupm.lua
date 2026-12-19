@@ -1,5 +1,7 @@
 -- Run from the repository root: pwsh -File "MOD Development/aupm/run_lua.ps1" "MOD Development/aupm/tests/test_aupm.lua"
 local mod_path = "Warhammer 40,000 DARKTIDE/mods/AUPM/scripts/mods/AUPM/AUPM.lua"
+local localization_path = "Warhammer 40,000 DARKTIDE/mods/AUPM/scripts/mods/AUPM/AUPM_localization.lua"
+local localization = dofile(localization_path)
 local personal_path = "scripts/ui/hud/elements/personal_player_panel/hud_element_personal_player_panel_definitions"
 local team_path = "scripts/ui/hud/elements/team_player_panel/hud_element_team_player_panel_definitions"
 
@@ -49,6 +51,11 @@ local function fixture(options)
 	function mod:get(setting_id)
 		return settings[setting_id] or 0
 	end
+	function mod:localize(id)
+		local entry = localization[id]
+		return entry and entry["zh-tw"] or ("<" .. id .. ">")
+	end
+	_G.ScriptUnit = nil
 	function mod:hook_safe(target, method, callback)
 		hooks[target .. "." .. method] = callback
 	end
@@ -984,6 +991,344 @@ local phase2_tests = {
 	},
 }
 
+local YELLOW = "{#color(240,201,79)}"
+local GREEN = "{#color(127,212,168)}"
+local RESET = "{#reset()}"
+
+local function faith_ability(name, cost)
+	return {
+		name = name,
+		usage_cost_type = "resource",
+		resource_pool_override = "combat_ability",
+		resource_cost_per_use = cost,
+	}
+end
+
+-- Given a player whose wielded slot and weapon action are read from a mocked unit data system.
+local function with_actions(context)
+	context.components = {
+		inventory = { wielded_slot = "slot_primary" },
+		weapon_action = { template_name = "combatsword_p4_m1", current_action_name = "none", start_t = 0 },
+	}
+	local unit_data_extension = {
+		read_component = function(_, name)
+			return context.components[name]
+		end,
+	}
+	_G.ScriptUnit = {
+		has_extension = function(_, system)
+			if system == "unit_data_system" then
+				return unit_data_extension
+			end
+		end,
+	}
+	return context
+end
+
+-- When the player starts a new action with the item in the given slot.
+local function start_action(context, slot, template_name, action_name, start_t)
+	context.components.inventory.wielded_slot = slot
+	context.components.weapon_action.template_name = template_name
+	context.components.weapon_action.current_action_name = action_name
+	context.components.weapon_action.start_t = start_t
+end
+
+local function end_action(context)
+	context.components.inventory.wielded_slot = "slot_primary"
+	context.components.weapon_action.template_name = "combatsword_p4_m1"
+	context.components.weapon_action.current_action_name = "none"
+end
+
+-- Given a Sister whose combat and Blitz slots hold Acts of Faith that share one Faith pool.
+local function faith_fixture(combat, grenade)
+	local context = with_actions(fixture())
+	context.faith = 100
+	context.extension._equipped_abilities = {
+		combat_ability = combat,
+		grenade_ability = grenade,
+	}
+	context.extension._ability_components.combat_ability.resource = 0
+	context.extension.remaining_ability_resource = function(_, pool)
+		assert_equal(pool, "combat_ability")
+		return context.faith
+	end
+	context.extension.get_ability_resource_cost_per_use = function()
+		error("husk cost API must not be called")
+	end
+	return context
+end
+
+local function whip_and_grenade()
+	return faith_fixture(faith_ability("dauntless_whip", 20), faith_ability("dauntless_holy_grenade", 35))
+end
+
+-- When the Sister casts the Act in a slot: the action starts and its Faith cost is paid during it.
+local function cast(context, slot, start_t, cost, class_name)
+	start_action(context, slot, slot == "slot_combat_ability" and "dauntless_whip" or "holy_grenade", "action_cast", start_t)
+	sample(context, nil, class_name, 0.016, start_t)
+	context.faith = context.faith - cost
+	sample(context, nil, class_name, 0.016, start_t + 0.05)
+	end_action(context)
+	sample(context, nil, class_name, 0.016, start_t + 0.5)
+end
+
+-- Given a Hive Scum with the Stimm Lab syringe in the pocketable slot.
+local function syringe_fixture(options)
+	options = options or {}
+	local context = with_actions(fixture())
+	context.extension._equipped_abilities.combat_ability.name = "broker_ability_focus"
+	if options.has_syringe ~= false then
+		context.extension._equipped_abilities.pocketable_ability = { name = "broker_ability_syringe" }
+		context.extension._ability_components.pocketable_ability = { num_charges = 1 }
+	end
+	return context
+end
+
+local function inject(context, action_name, start_t, class_name, template_name)
+	start_action(context, "slot_pocketable_small", template_name or "syringe_broker_pocketable", action_name, start_t)
+	sample(context, nil, class_name, 0.016, start_t)
+	context.extension._ability_components.pocketable_ability.num_charges = 0
+	sample(context, nil, class_name, 0.016, start_t + 0.05)
+	end_action(context)
+	sample(context, nil, class_name, 0.016, start_t + 0.5)
+	context.extension._ability_components.pocketable_ability.num_charges = 1
+	sample(context, nil, class_name, 0.016, start_t + 1)
+end
+
+local phase3_tests = {
+	{
+		-- Scenario: a Sister starts an action with her combat-slot Act and Faith drops during it.
+		-- Purpose: the cast is credited to the slot actually used, with no cost guessing.
+		"UnitT10_FaithSpentDuringCombatActActionCountsCombatSlot",
+		function()
+			for _, class_name in ipairs({ "PlayerUnitAbilityExtension", "PlayerHuskAbilityExtension" }) do
+				local context = whip_and_grenade()
+				sample(context, nil, class_name, 0.016, 1)
+				cast(context, "slot_combat_ability", 2, 35, class_name)
+				assert_equal(context.mod.record_faith_combat_used["player-id"], 1)
+				assert_equal(context.mod.record_faith_grenade_used["player-id"], nil)
+			end
+		end,
+	},
+	{
+		-- Scenario: a Sister starts an action with her Blitz-slot Act and Faith drops by the combat Act's cost.
+		-- Purpose: the wielded slot decides the credit even when the spent amount matches the other Act.
+		"UnitT20_FaithSpentDuringBlitzActActionCountsBlitzSlot",
+		function()
+			local context = whip_and_grenade()
+			sample(context, nil, nil, 0.016, 1)
+			cast(context, "slot_grenade_ability", 2, 20)
+			assert_equal(context.mod.record_faith_grenade_used["player-id"], 1)
+			assert_equal(context.mod.record_faith_combat_used["player-id"], nil)
+		end,
+	},
+	{
+		-- Scenario: Faith drops by a large amount while the Sister holds her melee weapon.
+		-- Purpose: talent drains such as damage absorption or blocking never count, whatever their size.
+		"UnitT30_FaithDrainWithoutActActionIsNotCounted",
+		function()
+			local context = whip_and_grenade()
+			sample(context, nil, nil, 0.016, 1)
+			start_action(context, "slot_primary", "combatsword_p4_m1", "action_block", 2)
+			sample(context, nil, nil, 0.016, 2)
+			context.faith = 60
+			sample(context, nil, nil, 0.016, 2.05)
+			assert_equal(context.mod.record_faith_combat_used["player-id"], nil)
+			assert_equal(context.mod.record_faith_grenade_used["player-id"], nil)
+		end,
+	},
+	{
+		-- Scenario: Faith drops twice during one Act action, for its cost and then a damage absorption.
+		-- Purpose: one action instance is credited at most once.
+		"UnitT35_OneActActionCountsOnceDespiteExtraDrain",
+		function()
+			local context = whip_and_grenade()
+			sample(context, nil, nil, 0.016, 1)
+			start_action(context, "slot_combat_ability", "dauntless_whip", "action_cast", 2)
+			sample(context, nil, nil, 0.016, 2)
+			context.faith = 80
+			sample(context, nil, nil, 0.016, 2.05)
+			context.faith = 70
+			sample(context, nil, nil, 0.016, 2.1)
+			assert_equal(context.mod.record_faith_combat_used["player-id"], 1)
+		end,
+	},
+	{
+		-- Scenario: two separate Act actions each pay Faith, such as consecutive whip attacks.
+		-- Purpose: every new action instance that pays Faith is a separate use.
+		"UnitT38_ConsecutiveActActionsCountSeparately",
+		function()
+			local context = whip_and_grenade()
+			sample(context, nil, nil, 0.016, 1)
+			start_action(context, "slot_combat_ability", "dauntless_whip", "action_cast", 2)
+			sample(context, nil, nil, 0.016, 2)
+			context.faith = 80
+			sample(context, nil, nil, 0.016, 2.05)
+			start_action(context, "slot_combat_ability", "dauntless_whip", "action_cast_2", 2.6)
+			sample(context, nil, nil, 0.016, 2.6)
+			context.faith = 60
+			sample(context, nil, nil, 0.016, 2.65)
+			assert_equal(context.mod.record_faith_combat_used["player-id"], 2)
+		end,
+	},
+	{
+		-- Scenario: the first sample, Faith regeneration, an Act action without any Faith spend, and an Act swap.
+		-- Purpose: an action alone, a baseline or a loadout change never counts as a use.
+		"UnitT40_BaselineRegenUnpaidActionAndActSwapDoNotCount",
+		function()
+			local context = whip_and_grenade()
+			context.faith = 50
+			start_action(context, "slot_combat_ability", "dauntless_whip", "action_cast", 1)
+			sample(context, nil, nil, 0.016, 1)
+			context.faith = 60
+			sample(context, nil, nil, 0.016, 1.1)
+			start_action(context, "slot_grenade_ability", "holy_grenade", "action_aim", 2)
+			sample(context, nil, nil, 0.016, 2)
+			end_action(context)
+			sample(context, nil, nil, 0.016, 3)
+			context.extension._equipped_abilities.combat_ability = faith_ability("dauntless_banner", 50)
+			start_action(context, "slot_combat_ability", "dauntless_banner", "action_place", 4)
+			context.faith = 10
+			sample(context, nil, nil, 0.016, 4)
+			assert_equal(context.mod.record_faith_combat_used["player-id"], nil)
+			assert_equal(context.mod.record_faith_grenade_used["player-id"], nil)
+		end,
+	},
+	{
+		-- Scenario: a teammate's Faith drop arrives just before or just after the Act action is replicated.
+		-- Purpose: small network ordering differences still credit the cast, but stale drops do not.
+		"UnitT45_NetworkOrderingWithinGraceIsMatched",
+		function()
+			local context = whip_and_grenade()
+			sample(context, nil, "PlayerHuskAbilityExtension", 0.016, 1)
+			context.faith = 80
+			sample(context, nil, "PlayerHuskAbilityExtension", 0.016, 2)
+			start_action(context, "slot_combat_ability", "dauntless_whip", "action_cast", 2.1)
+			sample(context, nil, "PlayerHuskAbilityExtension", 0.016, 2.1)
+			assert_equal(context.mod.record_faith_combat_used["player-id"], 1)
+			start_action(context, "slot_grenade_ability", "holy_grenade", "action_throw", 3)
+			sample(context, nil, "PlayerHuskAbilityExtension", 0.016, 3)
+			end_action(context)
+			sample(context, nil, "PlayerHuskAbilityExtension", 0.016, 3.1)
+			context.faith = 45
+			sample(context, nil, "PlayerHuskAbilityExtension", 0.016, 3.2)
+			assert_equal(context.mod.record_faith_grenade_used["player-id"], 1)
+			context.faith = 30
+			sample(context, nil, "PlayerHuskAbilityExtension", 0.016, 5)
+			start_action(context, "slot_grenade_ability", "holy_grenade", "action_throw", 6)
+			sample(context, nil, "PlayerHuskAbilityExtension", 0.016, 6)
+			assert_equal(context.mod.record_faith_grenade_used["player-id"], 1)
+		end,
+	},
+	{
+		-- Scenario: a Sister has two Acts with uses, or only one Act beside the empty pool placeholder.
+		-- Purpose: the HUD shows one line per Act, combat slot yellow above Blitz slot white.
+		"UnitT50_FaithActsDisplayOneLinePerEquippedAct",
+		function()
+			local context = whip_and_grenade()
+			sample(context, nil, nil, 0.016, 1)
+			cast(context, "slot_combat_ability", 2, 20)
+			cast(context, "slot_grenade_ability", 4, 35)
+			cast(context, "slot_combat_ability", 6, 20)
+			assert_equal(
+				context.mod.get_aupm_value("player-id"),
+				YELLOW .. "鞭 2  1.00/min" .. RESET .. "\n雷 1  0.50/min"
+			)
+			local single = faith_fixture(
+				faith_ability("dauntless_dummy_ability_resource_pool", 0),
+				faith_ability("dauntless_whip", 20)
+			)
+			sample(single)
+			assert_equal(single.mod.get_aupm_value("player-id"), "鞭 0  0.00/min")
+		end,
+	},
+	{
+		-- Scenario: a Hive Scum injects herself or an ally with the Stimm Lab syringe and its charge drops.
+		-- Purpose: both syringe actions count as uses and are shown on their own green line.
+		"UnitT60_BrokerSyringeActionsCountAndDisplay",
+		function()
+			for _, class_name in ipairs({ "PlayerUnitAbilityExtension", "PlayerHuskAbilityExtension" }) do
+				local context = syringe_fixture()
+				sample(context, nil, class_name, 0.016, 1)
+				inject(context, "action_use_self", 2, class_name)
+				inject(context, "action_use_ally", 4, class_name)
+				assert_equal(context.mod.record_syringe_used["player-id"], 2)
+				assert_equal(
+					context.mod.get_aupm_value("player-id"),
+					"技 0  0.00/min\n" .. GREEN .. "針 2  1.00/min" .. RESET
+				)
+			end
+		end,
+	},
+	{
+		-- Scenario: the syringe charge drops from a Stimm Field, and a picked-up stimm is used with a charge drop.
+		-- Purpose: only the Stimm Lab syringe's own use actions count, never other stimms or the field.
+		"UnitT70_StimmFieldAndPickupStimmsAreNotCounted",
+		function()
+			local context = syringe_fixture()
+			sample(context, nil, nil, 0.016, 1)
+			context.extension._ability_components.pocketable_ability.num_charges = 0
+			sample(context, nil, nil, 0.016, 2)
+			context.extension._ability_components.pocketable_ability.num_charges = 1
+			sample(context, nil, nil, 0.016, 3)
+			inject(context, "action_use_self", 4, nil, "syringe_corruption_pocketable")
+			assert_equal(context.mod.record_syringe_used["player-id"], nil)
+		end,
+	},
+	{
+		-- Scenario: a Hive Scum has no Stimm Lab talents, so no syringe is in the pocketable slot.
+		-- Purpose: such players keep the original two-line format.
+		"UnitT80_BrokerWithoutSyringeKeepsDefaultFormat",
+		function()
+			local context = syringe_fixture({ has_syringe = false })
+			sample(context)
+			assert_equal(context.mod.get_aupm_value("player-id"), "0 [30.0s CD]\n0.00/min")
+		end,
+	},
+	{
+		-- Scenario: a new gameplay session starts after Faith and syringe statistics exist.
+		-- Purpose: the new statistics reset together with the existing ones.
+		"UnitT90_NewGameplaySessionClearsFaithAndSyringeStatistics",
+		function()
+			local context = fixture()
+			local names = {
+				"record_mode",
+				"record_faith_previous",
+				"record_faith_combat_name",
+				"record_faith_grenade_name",
+				"record_faith_combat_used",
+				"record_faith_grenade_used",
+				"record_syringe_previous",
+				"record_syringe_used",
+				"record_action_start",
+				"record_action_slot",
+				"record_action_credited",
+				"record_action_last_t",
+				"record_drop_t",
+			}
+			for _, name in ipairs(names) do
+				assert_true(type(context.mod[name]) == "table", name .. " must exist")
+				context.mod[name]["player-id"] = 1
+			end
+			context.mod.on_game_state_changed("enter", "StateGameplay")
+			for _, name in ipairs(names) do assert_equal(next(context.mod[name]), nil) end
+		end,
+	},
+	{
+		-- Scenario: a Sister's combat-slot ability is reported as disabled while her Blitz Act works.
+		-- Purpose: Faith tracking does not depend on the charge-based combat ability gate.
+		"UnitT95_FaithTrackingRunsWhenCombatSlotIsDisabled",
+		function()
+			local context = whip_and_grenade()
+			context.extension.ability_enabled = function() return false end
+			context.extension.max_regen_time_for_ability_charge = function() error("disabled ability sampled") end
+			sample(context, nil, "PlayerHuskAbilityExtension", 0.016, 1)
+			cast(context, "slot_grenade_ability", 2, 35, "PlayerHuskAbilityExtension")
+			assert_equal(context.mod.record_faith_grenade_used["player-id"], 1)
+		end,
+	},
+}
+
 local failures = 0
 local function run_tests(test_group, label)
 	for _, test in ipairs(test_group) do
@@ -999,5 +1344,6 @@ end
 
 run_tests(tests, "phase 1")
 run_tests(phase2_tests, "phase 2")
+run_tests(phase3_tests, "phase 3")
 assert_equal(failures, 0)
-print(string.format("%d AUPM tests passed", #tests + #phase2_tests))
+print(string.format("%d AUPM tests passed", #tests + #phase2_tests + #phase3_tests))

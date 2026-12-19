@@ -5,6 +5,71 @@ mod.record_ability_name = mod:persistent_table("record_ability_name")
 mod.record_ability_previous = mod:persistent_table("record_ability_previous")
 mod.record_ability_used = mod:persistent_table("record_ability_used")
 mod.record_ability_cd = mod:persistent_table("record_ability_cd")
+mod.record_mode = mod:persistent_table("record_mode")
+mod.record_faith_previous = mod:persistent_table("record_faith_previous")
+mod.record_faith_combat_name = mod:persistent_table("record_faith_combat_name")
+mod.record_faith_grenade_name = mod:persistent_table("record_faith_grenade_name")
+mod.record_faith_combat_used = mod:persistent_table("record_faith_combat_used")
+mod.record_faith_grenade_used = mod:persistent_table("record_faith_grenade_used")
+mod.record_syringe_previous = mod:persistent_table("record_syringe_previous")
+mod.record_syringe_used = mod:persistent_table("record_syringe_used")
+-- The current ability action instance per player, used to credit a resource drop to the slot that caused it.
+mod.record_action_start = mod:persistent_table("record_action_start")
+mod.record_action_slot = mod:persistent_table("record_action_slot")
+mod.record_action_credited = mod:persistent_table("record_action_credited")
+mod.record_action_last_t = mod:persistent_table("record_action_last_t")
+mod.record_drop_t = mod:persistent_table("record_drop_t")
+
+local mission_records = {
+	mod.record_ability_name,
+	mod.record_ability_previous,
+	mod.record_ability_used,
+	mod.record_ability_cd,
+	mod.record_mode,
+	mod.record_faith_previous,
+	mod.record_faith_combat_name,
+	mod.record_faith_grenade_name,
+	mod.record_faith_combat_used,
+	mod.record_faith_grenade_used,
+	mod.record_syringe_previous,
+	mod.record_syringe_used,
+	mod.record_action_start,
+	mod.record_action_slot,
+	mod.record_action_credited,
+	mod.record_action_last_t,
+	mod.record_drop_t,
+}
+
+-- Sister of Battle Acts of Faith all spend the combat ability's Faith pool instead of charges.
+local FAITH_POOL = "combat_ability"
+local SLOT_COMBAT = "slot_combat_ability"
+local SLOT_GRENADE = "slot_grenade_ability"
+local SLOT_POCKETABLE_SMALL = "slot_pocketable_small"
+local NO_ACTION = "none"
+-- The Hive Scum's Stimm Lab syringe ability and the item its use actions run on.
+local BROKER_SYRINGE = "broker_ability_syringe"
+local BROKER_SYRINGE_TEMPLATE = "syringe_broker_pocketable"
+local SYRINGE_USE_ACTIONS = {
+	action_use_self = true,
+	action_use_ally = true,
+}
+-- Teammate actions and resources replicate separately, so a drop and its action may arrive a little apart.
+local ACTION_DROP_GRACE = 0.3
+local MODE_FAITH = "faith"
+local MODE_SYRINGE = "syringe"
+
+local COLOR_COMBAT = "{#color(240,201,79)}"
+local COLOR_SYRINGE = "{#color(127,212,168)}"
+local COLOR_RESET = "{#reset()}"
+
+local SHORT_NAME_KEYS = {
+	dauntless_whip = "aupm_short_whip",
+	dauntless_holy_grenade = "aupm_short_holy_grenade",
+	dauntless_syringe = "aupm_short_syringe",
+	dauntless_banner = "aupm_short_banner",
+	dauntless_prayer = "aupm_short_prayer",
+	dauntless_buff_drone = "aupm_short_buff_drone",
+}
 
 local setting_defaults = {
 	personal_x_offset = 0,
@@ -81,17 +146,10 @@ end
 function mod.on_game_state_changed(status, state_name)
 	if state_name == "StateGameplay" and status == "enter" then
 		mission_revision = mission_revision + 1
-		for key in pairs(mod.record_ability_name) do
-			mod.record_ability_name[key] = nil
-		end
-		for key in pairs(mod.record_ability_previous) do
-			mod.record_ability_previous[key] = nil
-		end
-		for key in pairs(mod.record_ability_used) do
-			mod.record_ability_used[key] = nil
-		end
-		for key in pairs(mod.record_ability_cd) do
-			mod.record_ability_cd[key] = nil
+		for _, record in ipairs(mission_records) do
+			for key in pairs(record) do
+				record[key] = nil
+			end
 		end
 	end
 end
@@ -116,6 +174,37 @@ mod.is_local_game = function ()
 	return false
 end
 
+local function short_name(ability_name, fallback_key)
+	return mod:localize(SHORT_NAME_KEYS[ability_name] or fallback_key)
+end
+
+local function faith_line(ability_name, fallback_key, used, mission_timer)
+	return string.format("%s %d  %.2f/min", short_name(ability_name, fallback_key), used, used / mission_timer)
+end
+
+-- Sister of Battle: one line per equipped Act, combat slot (yellow) above Blitz slot (white).
+local function faith_value(uuid, mission_timer)
+	local combat_name = mod.record_faith_combat_name[uuid]
+	local grenade_name = mod.record_faith_grenade_name[uuid]
+	local combat_line = combat_name and faith_line(
+		combat_name,
+		"aupm_short_combat",
+		mod.record_faith_combat_used[uuid] or 0,
+		mission_timer
+	)
+	local grenade_line = grenade_name and faith_line(
+		grenade_name,
+		"aupm_short_blitz",
+		mod.record_faith_grenade_used[uuid] or 0,
+		mission_timer
+	)
+	if combat_line then
+		combat_line = COLOR_COMBAT .. combat_line .. COLOR_RESET
+		return grenade_line and (combat_line .. "\n" .. grenade_line) or combat_line
+	end
+	return grenade_line or ""
+end
+
 mod.get_aupm_value = function (uuid)
 	if Managers and Managers.state and Managers.state.game_mode then
 		local game_mode_name = Managers.state.game_mode:game_mode_name()
@@ -138,6 +227,24 @@ mod.get_aupm_value = function (uuid)
 		return "N/A"
 	end
 	local ability_used = mod.record_ability_used[uuid] or 0
+	local mode = mod.record_mode[uuid]
+	if mode == MODE_FAITH then
+		return faith_value(uuid, mission_timer)
+	end
+	if mode == MODE_SYRINGE then
+		local syringe_used = mod.record_syringe_used[uuid] or 0
+		return string.format(
+			"%s %d  %.2f/min\n%s%s %d  %.2f/min%s",
+			mod:localize("aupm_short_combat"),
+			ability_used,
+			ability_used / mission_timer,
+			COLOR_SYRINGE,
+			mod:localize("aupm_short_broker_syringe"),
+			syringe_used,
+			syringe_used / mission_timer,
+			COLOR_RESET
+		)
+	end
 	local aupm = ability_used / mission_timer
 	local max_cd = mod.record_ability_cd[uuid] or 0
 	return string.format("%d [%.1fs CD]\n%.2f/min", ability_used, max_cd, aupm)
@@ -177,9 +284,160 @@ mod.get_player_uuid = function(player)
 	return player:account_id() or player:name()
 end
 
+-- Returns the Faith cost of an Act of Faith, or nil for charge abilities and the empty pool placeholder.
+local function faith_cost(ability)
+	if not ability
+		or ability.usage_cost_type ~= "resource"
+		or ability.resource_pool_override ~= FAITH_POOL then
+		return nil
+	end
+	local cost = ability.resource_cost_per_use
+	if type(cost) ~= "number" or cost <= 0 then
+		return nil
+	end
+	return cost
+end
+
+local function is_faith_ability(ability)
+	return ability ~= nil
+		and ability.usage_cost_type == "resource"
+		and ability.resource_pool_override == FAITH_POOL
+end
+
+local function increment(record, key)
+	record[key] = (record[key] or 0) + 1
+end
+
+local function slot_used_record(slot)
+	if slot == SLOT_COMBAT then
+		return mod.record_faith_combat_used
+	elseif slot == SLOT_GRENADE then
+		return mod.record_faith_grenade_used
+	elseif slot == SLOT_POCKETABLE_SMALL then
+		return mod.record_syringe_used
+	end
+end
+
+local function credit_action(player_uuid)
+	local record = slot_used_record(mod.record_action_slot[player_uuid])
+	if record then
+		increment(record, player_uuid)
+	end
+	mod.record_action_credited[player_uuid] = true
+	mod.record_drop_t[player_uuid] = nil
+end
+
+-- Reads the wielded slot and the current weapon action, which the game replicates for teammates too.
+local function read_action(unit)
+	local script_unit = ScriptUnit
+	local unit_data_extension = script_unit and script_unit.has_extension(unit, "unit_data_system")
+	if not unit_data_extension then
+		return nil, nil, nil, nil
+	end
+	local inventory = unit_data_extension:read_component("inventory")
+	local weapon_action = unit_data_extension:read_component("weapon_action")
+	if not inventory or not weapon_action then
+		return nil, nil, nil, nil
+	end
+	return inventory.wielded_slot, weapon_action.template_name, weapon_action.current_action_name, weapon_action.start_t
+end
+
+-- Credits a resource drop only to the ability action instance that paid it: a drop counts when it falls
+-- inside (or within the replication grace of) an uncredited action of an ability slot, and each action
+-- instance counts at most once. Drops with no such action, such as talent drains, never count.
+local function track_ability_action(player_uuid, t, action_slot, action_start_t, dropped)
+	local time_is_valid = type(t) == "number"
+
+	if action_slot and action_start_t ~= mod.record_action_start[player_uuid] then
+		mod.record_action_start[player_uuid] = action_start_t
+		mod.record_action_slot[player_uuid] = action_slot
+		mod.record_action_credited[player_uuid] = nil
+		mod.record_action_last_t[player_uuid] = t
+		local drop_t = mod.record_drop_t[player_uuid]
+		mod.record_drop_t[player_uuid] = nil
+		if drop_t and time_is_valid and t - drop_t <= ACTION_DROP_GRACE then
+			credit_action(player_uuid)
+		end
+	end
+	if action_slot then
+		mod.record_action_last_t[player_uuid] = t
+	end
+
+	if not dropped then
+		return
+	end
+	local last_t = mod.record_action_last_t[player_uuid]
+	if mod.record_action_slot[player_uuid]
+		and not mod.record_action_credited[player_uuid]
+		and time_is_valid
+		and type(last_t) == "number"
+		and t - last_t <= ACTION_DROP_GRACE then
+		credit_action(player_uuid)
+	else
+		mod.record_drop_t[player_uuid] = time_is_valid and t or nil
+	end
+end
+
+local function update_faith(self, player_uuid, unit, t, abilities, ability_components)
+	local combat = abilities.combat_ability
+	local grenade = abilities.grenade_ability
+	local combat_name = faith_cost(combat) and combat.name or nil
+	local grenade_name = faith_cost(grenade) and grenade.name or nil
+	local resource = ability_components[FAITH_POOL] and self:remaining_ability_resource(FAITH_POOL)
+	if type(resource) ~= "number" then
+		resource = nil
+	end
+
+	local wielded_slot, _, action_name, action_start_t = read_action(unit)
+	local action_slot = nil
+	if action_name and action_name ~= NO_ACTION then
+		if (wielded_slot == SLOT_COMBAT and combat_name) or (wielded_slot == SLOT_GRENADE and grenade_name) then
+			action_slot = wielded_slot
+		end
+	end
+
+	local previous = mod.record_faith_previous[player_uuid]
+	local dropped = previous ~= nil
+		and resource ~= nil
+		and resource < previous
+		and combat_name == mod.record_faith_combat_name[player_uuid]
+		and grenade_name == mod.record_faith_grenade_name[player_uuid]
+	track_ability_action(player_uuid, t, action_slot, action_start_t, dropped)
+
+	mod.record_faith_previous[player_uuid] = resource
+	mod.record_faith_combat_name[player_uuid] = combat_name
+	mod.record_faith_grenade_name[player_uuid] = grenade_name
+end
+
+local function update_syringe(player_uuid, unit, t, ability_components)
+	local component = ability_components.pocketable_ability
+	local charges = component and component.num_charges
+
+	local wielded_slot, template_name, action_name, action_start_t = read_action(unit)
+	local action_slot = nil
+	if wielded_slot == SLOT_POCKETABLE_SMALL
+		and template_name == BROKER_SYRINGE_TEMPLATE
+		and SYRINGE_USE_ACTIONS[action_name] then
+		action_slot = wielded_slot
+	end
+
+	local previous = mod.record_syringe_previous[player_uuid]
+	local dropped = previous ~= nil and charges ~= nil and charges < previous
+	track_ability_action(player_uuid, t, action_slot, action_start_t, dropped)
+
+	mod.record_syringe_previous[player_uuid] = charges
+end
+
 local ability_hook_function = function (self, unit, dt, t)
+	local abilities = self._equipped_abilities
+	if not abilities then
+		return
+	end
+	local uses_faith = is_faith_ability(abilities.combat_ability) or is_faith_ability(abilities.grenade_ability)
+	local pocketable = abilities.pocketable_ability
+	local uses_syringe = pocketable ~= nil and pocketable.name == BROKER_SYRINGE
 	local enabled = self:ability_enabled("combat_ability")
-	if not enabled then
+	if not enabled and not uses_faith and not uses_syringe then
 		return
 	end
 
@@ -195,13 +453,27 @@ local ability_hook_function = function (self, unit, dt, t)
 		return
 	end
 
+	local ability_components = self._ability_components or self._components
+	if uses_faith then
+		mod.record_mode[player_uuid] = MODE_FAITH
+		update_faith(self, player_uuid, unit, t, abilities, ability_components)
+	elseif uses_syringe then
+		mod.record_mode[player_uuid] = MODE_SYRINGE
+		update_syringe(player_uuid, unit, t, ability_components)
+	else
+		mod.record_mode[player_uuid] = nil
+		mod.record_syringe_previous[player_uuid] = nil
+	end
+	if not enabled then
+		return
+	end
+
 	local name
-	if self._equipped_abilities.combat_ability then
-		name = self._equipped_abilities.combat_ability.name
+	if abilities.combat_ability then
+		name = abilities.combat_ability.name
 	end
 	local name_previous = mod.record_ability_name[player_uuid] or nil
 	local ability_previous = mod.record_ability_previous[player_uuid] or 0
-	local ability_components = self._ability_components or self._components
 	local component = ability_components["combat_ability"]
 	local current_num_charges = component.num_charges
 	if name == name_previous and ability_previous ~= current_num_charges then
