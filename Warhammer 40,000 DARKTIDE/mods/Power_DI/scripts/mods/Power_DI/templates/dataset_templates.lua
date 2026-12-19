@@ -1,117 +1,118 @@
 local ItemUtils = require("scripts/utilities/items")
 local mod = get_mod("Power_DI")
+local new_attack_hp_estimate = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\modules\attack_hp_estimate]])
 
 local dataset_templates
 
+-- These releases recorded both inputs to the original lethal-hit formula.
+local legacy_hp_versions = {
+    ["1.1.16"] = true, ["1.1.17"] = true, ["1.1.18"] = true,
+    ["1.1.19"] = true, ["1.1.20"] = true, ["1.1.21"] = true,
+    ["1.2.0"] = true,
+}
+
+local attack_inputs = {
+    attacking_unit_uuid = true, attacked_unit_uuid = true,
+    attacking_unit_position = true, attacked_unit_position = true,
+    attack_direction = true, hit_world_position = true,
+    is_critical_strike = true, hit_weakspot = true, actual_health_damage = true,
+    client_minion_attack_id = true, client_minion_max_health = true, client_ledger_start_hp = true,
+    client_ledger_invalid = true, client_cached_hp = true,
+}
+
 local attack_reports = function(data)
-    local UnitSpawnerManager = data.datasource_proxies.UnitSpawnerManager
-    local PlayerProfiles = {}
+    local info = data.session.info
+    local legacy = info and legacy_hp_versions[info.power_di_version]
+    local hp = new_attack_hp_estimate(data.session_id == "local")
+    local spawns = data.datasources.UnitSpawnerManager
+    local profiles = data.datasources.PlayerProfiles
+    local attack_count = #data.datasources.AttackReportManager
+    local combatants, categories = {}, {}
     local minion_categories = data.lookup_proxies.minion_categories
     local damage_categories = data.lookup_proxies.damage_categories
-    local is_local_session = data.session_id == "local"
-    return data:append_dataset("AttackReportManager")
-    :next(
-        function()
-            return data:iterate_datasource("PlayerProfiles",
-            function(k,v)
-                PlayerProfiles[k] = v
+
+    local function combatant(uuid)
+        if not uuid then return end
+        local known = combatants[uuid]
+        if known then return known end
+        local profile, spawn = profiles[uuid], spawns[uuid]
+        if not profile and not spawn then return end
+        local player = profile ~= nil or spawn.unit_template_name == "player_character"
+        local key = player and "player" or spawn.unit_name
+        local category = key and categories[key]
+        if key and category == nil then
+            category = minion_categories[key] or false
+            categories[key] = category
+        end
+        local id = profile and profile.character_id
+        local actor = {player = player, profiled = profile ~= nil, category = category,
+            name = profile and profile.name, max_health = spawn and spawn.max_health,
+            character_id = type(id) == "string" and id ~= "" and id or nil}
+        combatants[uuid] = actor
+        return actor
+    end
+
+    local function project(raw, clone)
+        local row = {}
+        for field, value in pairs(raw) do
+            if not attack_inputs[field] then
+                row[field] = type(value) == "table" and clone(value, true) or value
             end
-        )
         end
-    )
-    :next(
-        function()
-            return data:iterate_dataset(
-                function(k,v)
-                    local attacking_unit_uuid = v.attacking_unit_uuid
-                    local attacker_lookup = UnitSpawnerManager[attacking_unit_uuid]
-                    if attacker_lookup then
-                        local attacker_name = attacker_lookup.unit_name
-                        local attacker_template_name = attacker_lookup.unit_template_name
-                        local is_player = attacker_template_name == "player_character"
-                        local lookup_value = is_player and "player" or attacker_name
-                        local lookup = minion_categories[lookup_value]
-                        if lookup then
-                            v.attacker_attack_type = lookup.attack_type
-                            v.attacker_faction = lookup.faction
-                            v.attacker_type = lookup.type
-                            v.attacker_class = lookup.class
-                            v.attacker_armor_type = lookup.armor_type
-                            v.attacker_name = lookup.display_name
-                        else
-                            --print(lookup_value)
-                        end
-                        if is_player then
-                            local player_profile = PlayerProfiles[attacking_unit_uuid]
-                            v.attacker_player = player_profile and player_profile.character_id
-                            v.attacker_name = player_profile and player_profile.name
-                        end
-                    end
-                    local defending_unit_uuid = v.attacked_unit_uuid
-                    local defender_lookup = UnitSpawnerManager[defending_unit_uuid]
-                    if defender_lookup then
-                        local defender_name = defender_lookup.unit_name
-                        local defender_template_name = defender_lookup.unit_template_name
-
-                        local is_player = defender_template_name == "player_character"
-                        local lookup_value = is_player and "player" or defender_name
-                        local lookup = minion_categories[lookup_value]
-                        local defender_max_health = defender_lookup.max_health
-                        
-                        if lookup then
-                            v.defender_attack_type = lookup.attack_type
-                            v.defender_faction = lookup.faction
-                            v.defender_type = lookup.type
-                            v.defender_class = lookup.class
-                            v.defender_armor_type = lookup.armor_type
-                            v.defender_name = lookup.display_name
-                            v.defender_max_health = defender_max_health
-                        end
-
-                        if is_player then
-                            local player_profile = PlayerProfiles[defending_unit_uuid]
-                            v.defender_player = player_profile and player_profile.character_id
-                            v.defender_name = player_profile and player_profile.name
-                        end
-
-                        if v.attack_result == "died" then
-                            v.killed = 1
-                            local attacked_unit_damage_taken = v.attacked_unit_damage_taken
-                            if defender_max_health and not is_local_session then
-                                v.health_damage = defender_max_health - attacked_unit_damage_taken
-                            elseif defender_max_health and is_local_session then
-                                v.health_damage = defender_max_health - attacked_unit_damage_taken + v.damage
-                            else
-                                v.health_damage = 1
-                            end
-                        else
-                            v.killed = 0
-                            v.health_damage = v.damage
-                        end
-                    end
-                    
-                    local damage_profile_name = v.damage_profile_name
-                    v.damage_category = damage_profile_name and (damage_categories[damage_profile_name] or "mloc_7_other_damage")
-                    v.critical_hit = v.is_critical_strike and 1 or 0
-                    v.is_critical_strike = nil
-                    v.weakspot_hit = v.hit_weakspot and 1 or 0
-                    v.hit_weakspot = nil
-                    v.attack_direction = nil
-                    v.hit_world_position = nil
-                    v.attacked_unit_uuid = nil
-                    v.attacked_unit_position = nil
-                    v.attacking_unit_uuid = nil
-                    v.attacking_unit_position = nil
-                    --v.attacked_unit_damage_taken = nil 
-                end
-            )
+        local attacker, defender = combatant(raw.attacking_unit_uuid), combatant(raw.attacked_unit_uuid)
+        local attacker_category = attacker and attacker.category
+        local defender_category = defender and defender.category
+        if attacker_category then
+            row.attacker_attack_type = attacker_category.attack_type
+            row.attacker_faction = attacker_category.faction
+            row.attacker_type = attacker_category.type
+            row.attacker_class = attacker_category.class
+            row.attacker_armor_type = attacker_category.armor_type
+            if not attacker.player then row.attacker_name = attacker_category.display_name end
         end
-    )
-    :next(
-        function()
+        if defender_category then
+            row.defender_attack_type = defender_category.attack_type
+            row.defender_faction = defender_category.faction
+            row.defender_type = defender_category.type
+            row.defender_class = defender_category.class
+            row.defender_armor_type = defender_category.armor_type
+            row.defender_max_health = defender.max_health
+            if not defender.player then row.defender_name = defender_category.display_name end
+        end
+        if attacker and attacker.profiled then
+            row.attacker_player, row.attacker_name = attacker.character_id, attacker.name
+        end
+        if defender and defender.profiled then
+            row.defender_player, row.defender_name = defender.character_id, defender.name
+        end
+        row.killed = raw.attack_result == "died" and 1 or 0
+        local amount, source = hp.estimate(raw, legacy and defender and defender.max_health)
+        row.estimated_health_damage = amount
+        row.estimated_health_damage_source = source
+        row.reported_only_kill = source == "reported" and row.killed or 0
+        row.health_damage = raw.actual_health_damage
+
+        local damage_profile_name = raw.damage_profile_name
+        row.damage_category = damage_profile_name and (damage_categories[damage_profile_name] or "mloc_7_other_damage")
+        row.critical_hit = raw.is_critical_strike and 1 or 0
+        row.weakspot_hit = raw.hit_weakspot and 1 or 0
+        local reported_hit = type(raw.damage) == "number" and raw.damage > 0 and 1 or 0
+        row.reported_hit = reported_hit
+        row.reported_critical_hit = reported_hit * row.critical_hit
+        row.reported_weakspot_hit = reported_hit * row.weakspot_hit
+        return row
+    end
+
+    local function build()
+        return data:project_append("AttackReportManager", attack_count, project):next(function()
             data:complete_dataset()
-        end
-    )
+        end)
+    end
+    local wounds = data.datasources.ClientAttackWounds
+    if wounds and next(wounds) then
+        return data:iterate_datasource("ClientAttackWounds", hp.observe_wound):next(build)
+    end
+    return build()
 end
 
 local player_status = function(data)
@@ -432,23 +433,31 @@ local player_buffs = function(data)
     local slots = {"slot_primary", "slot_secondary", "slot_attachment_1", "slot_attachment_2", "slot_attachment_3"}
     local types = {WEAPON_MELEE = "mloc_melee_weapon", WEAPON_RANGED = "mloc_ranged_weapon", GADGET = "mloc_curio"}
     local master_items = data.lookup_proxies.MasterItems
-    if not master_items then
-        local cache = Managers.backend.interfaces.master_data:items_cache()
-        master_items = cache and cache:get_cached()
-    end
     local traits = data.lookup_proxies.weapon_trait_templates
     local templates = data.lookup_proxies.BuffTemplates
     local talents = data.lookup_proxies.buff_to_talent
-    local names = data.lookup_proxies.buff_templates
+    local talent_sources = data.lookup_proxies.talent_sources
+    -- Numeric buff, slot, and talent IDs come from build-specific registries.
+    local game_version = data.session.info and data.session.info.game_version
+    local same_build = game_version ~= nil and game_version == APPLICATION_SETTINGS.game_version
+    local names = same_build and data.lookup_proxies.buff_templates
+    local slot_names = same_build and data.lookup_proxies.player_inventory_slot_names
+    local talent_names = same_build and data.lookup_proxies.archetype_talent_names
+    local function record_item(by_slot, unique, name, item)
+        by_slot[name] = by_slot[name] == nil and item or false
+        unique[name] = unique[name] == nil and item or false
+    end
     return data:append_dataset("PlayerBuffExtension"):next(function()
         return data:iterate_datasource("PlayerProfiles", function(key, profile)
             profiles[key] = profile
-            local items = {}
-            player_items[key] = items
+            local slot_items, unique_items = {}, {}
+            player_items[key] = {slots = slot_items, unique = unique_items}
             for _, slot_name in ipairs(slots) do
                 local slot = profile.loadout and profile.loadout[slot_name]
                 local item = slot and slot.__master_item
                 if item then
+                    local by_slot = {}
+                    slot_items[slot_name] = by_slot
                     local function add(entries, kind)
                         for _, entry in ipairs(entries or {}) do
                             local definition = master_items and master_items[entry.id]
@@ -462,8 +471,11 @@ local player_buffs = function(data)
                                 if kind == "Perk" then display = string.gsub(display, "%%", " percent") end
                                 local value = {item_type = types[item.item_type], item_display_name = item.display_name,
                                     type = kind, display_name = display, icon = definition.icon}
-                                items[buff.name] = value
-                                if buff.child_buff_template then items[buff.child_buff_template] = value end
+                                record_item(by_slot, unique_items, buff.name, value)
+                                local child = buff.child_buff_template
+                                if child and child ~= buff.name then
+                                    record_item(by_slot, unique_items, child, value)
+                                end
                             end
                         end
                     end
@@ -477,34 +489,54 @@ local player_buffs = function(data)
             local profile = profiles[v.unit_uuid]
             v.player_name = profile and profile.name
             v.player = profile and profile.character_id
-            local name = v.buff_template_id and names[v.buff_template_id]
+            local name = v.buff_template_name or names and v.buff_template_id and names[v.buff_template_id]
             local template = name and templates[name]
             local category = template and template.buff_category
-            v.template_name, v.buff_category = name, category
+            v.template_name, v.buff_category = name or "Unknown", category
             v.class_name, v.icon = template and template.class_name, template and template.icon
-            local parent_name = v.optional_parent_buff_id and names[v.optional_parent_buff_id]
+            local parent_id = v.optional_parent_buff_id
+            local parent_name = v.parent_buff_template_name or names and parent_id and names[parent_id]
+            v.parent_template_name = parent_name or parent_id and "Unknown"
             local parent = parent_name and templates[parent_name]
             if parent then
-                v.parent_template_name, v.parent_buff_category = parent_name, parent.buff_category
+                v.parent_buff_category = parent.buff_category
                 v.parent_class_name, v.parent_icon = parent.class_name, parent.icon
             end
-            local items = player_items[v.unit_uuid]
-            local item = items and name and items[name]
-            local talent = name and talents[name]
+            local talent_id = v.from_talent_id
+            local talent_name = v.from_talent_name
+            local explicit_talent = talent_name ~= nil or talent_id ~= nil and talent_id ~= 1 -- 1 is "n/a".
+            local item, talent
+            if explicit_talent then
+                talent_name = talent_name or talent_names and talent_names[talent_id]
+                talent = talent_name and talent_sources[talent_name]
+            else
+                local items = player_items[v.unit_uuid]
+                item = items and items.unique[name]
+                local slot_id = v.optional_item_slot_id
+                if item ~= nil and slot_id ~= nil then
+                    local slot = slot_names and slot_names[slot_id]
+                    if slot ~= "none" then
+                        local by_slot = items.slots[slot]
+                        -- An explicit slot rules out a guess from another slot.
+                        item = by_slot and by_slot[name] or false
+                    end
+                end
+                if item == nil and name then talent = talents[name] end
+            end
             if item then
                 v.source_category, v.source_sub_category = item.item_type, item.type
                 v.source_item_name, v.source_name, v.source_icon = item.item_display_name, item.display_name, item.icon
-            elseif talent then
+            elseif explicit_talent or item ~= false and (talent or category == "talents") then
                 v.source_category, v.source_sub_category = "Talent", "Talent"
-                v.source_item_name, v.source_name, v.source_icon = "N.a.", talent.display_name, talent.icon
-            elseif category == "talents" then
-                v.source_category, v.source_sub_category = "Talent", "Talent"
-                v.source_item_name, v.source_name = "N.a.", "Unknown"
+                v.source_item_name = "N.a."
+                v.source_name = talent and talent.display_name or talent_name or "Unknown"
+                v.source_icon = talent and talent.icon or nil
             else
                 v.source_category, v.source_sub_category = "Generic", "Generic"
                 v.source_item_name, v.source_name, v.source_icon = "Unknown", "Unknown", "Unknown"
             end
             v.buff_template_id, v.optional_lerp_value, v.optional_parent_buff_id = nil, nil, nil
+            v.buff_template_name, v.parent_buff_template_name, v.from_talent_name = nil, nil, nil
             v.optional_item_slot_id, v.player_unit_uuid, v.unit_position, v.activation_frame = nil, nil, nil, nil
         end)
     end):next(function() data:complete_dataset() end)
@@ -514,10 +546,12 @@ dataset_templates = {
     attack_reports = {
         name = "mloc_dataset_attack_reports",
         dataset_function = attack_reports,
+        hp_estimation_revision = 3,
         uses_minion_categories = true,
         uses_damage_categories = true,
         required_datasources = {
             "AttackReportManager",
+            "ClientAttackWounds",
             "UnitSpawnerManager",
             "PlayerProfiles",
         },
@@ -545,6 +579,12 @@ dataset_templates = {
             attack_type = "string",
             defender_max_health = "number",
             health_damage = "number",
+            estimated_health_damage = "number",
+            estimated_health_damage_source = "string",
+            reported_only_kill = "number",
+            reported_hit = "number",
+            reported_critical_hit = "number",
+            reported_weakspot_hit = "number",
             attacker_class = "string",
             defender_class = "string",
             attacker_armor_type = "string",
@@ -678,6 +718,8 @@ dataset_templates = {
     player_buffs = {
         name = "mloc_dataset_player_buffs",
         dataset_function = player_buffs,
+        uses_game_build = true,
+        uses_master_items = true,
         required_datasources = {
             "PlayerBuffExtension",
             "UnitSpawnerManager",

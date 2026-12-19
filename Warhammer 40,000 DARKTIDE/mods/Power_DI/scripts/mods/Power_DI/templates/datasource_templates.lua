@@ -1,5 +1,6 @@
 local mod = get_mod("Power_DI")
 local utilities, get_unit_uuid, get_position, get_gameplay_time, vector_to_string
+local observe_attack_report
 local Block = require("scripts/utilities/attack/block")
 local datasource_templates = {}
 local data_locations = {}
@@ -45,6 +46,7 @@ local add_attack_result = function (self, damage_profile, attacked_unit, attacki
     attack_report.is_critical_strike = is_critical_strike or false
 
     output_table[#output_table+1] = attack_report
+    observe_attack_report(self, attack_report, damage_profile, attacked_unit, attacking_unit, attack_type, attacked_unit_health_extension)
 end
 local player_blocked_attack = function (player_unit, attacking_unit, hit_world_position, block_broken, weapon_template, attack_type, block_cost, is_perfect_block)
     local output_table = data_locations.PlayerBlockedAttacks()
@@ -79,57 +81,40 @@ local rpc_player_suppressed = function (self, channel_id, unit_id, num_suppressi
 
     output_table[#output_table+1] = temp_table
 end
+local function record_interaction(output, event, interaction_type, interactee_unit, is_level_unit, interactor_unit, result, capture_scope)
+    output[#output + 1] = {
+        time = get_gameplay_time(),
+        event = event,
+        interaction_type = interaction_type,
+        interactor_unit_uuid = get_unit_uuid(interactor_unit),
+        interactor_unit_position = get_position(interactor_unit),
+        interactee_unit_uuid = get_unit_uuid(interactee_unit),
+        interactee_unit_position = get_position(interactee_unit),
+        is_level_unit = is_level_unit,
+        result = result,
+        capture_scope = capture_scope,
+    }
+end
 local rpc_interaction_started = function (self, channel_id, unit_id, is_level_unit, interactor_game_object_id)
-    local output_table = data_locations.InteracteeSystem()
-    local active_interactions = mod.cache.active_interactions
-    local unit_spawner_manager = managers_state.unit_spawner
-    local interactor_unit = unit_spawner_manager:unit(interactor_game_object_id, false)
-    local interactee_unit = unit_spawner_manager:unit(unit_id, is_level_unit)
-    local extension = self._unit_to_extension_map[interactee_unit]
-    local interaction_type = extension:interaction_type()
-
-    active_interactions[interactee_unit] = interactor_unit
-    
-    local temp_table ={}
-
-    temp_table.time = get_gameplay_time()
-    temp_table.event = "interaction_started"
-    temp_table.interaction_type = interaction_type
-    temp_table.interactor_unit_uuid = get_unit_uuid(interactor_unit)
-    temp_table.interactor_unit_position = get_position(interactor_unit)
-    temp_table.interactee_unit_uuid = get_unit_uuid(interactee_unit)
-    temp_table.interactee_unit_position = get_position(interactee_unit)
-    temp_table.is_level_unit = is_level_unit
-
-    output_table[#output_table+1] = temp_table
+    local unit_spawner = managers_state.unit_spawner
+    local interactor = unit_spawner:unit(interactor_game_object_id, false)
+    local interactee = unit_spawner:unit(unit_id, is_level_unit)
+    local extension = self._unit_to_extension_map[interactee]
+    record_interaction(data_locations.InteracteeSystem(), "interaction_started", extension:interaction_type(),
+        interactee, is_level_unit, interactor)
+    mod.cache.active_interactions[interactee] = interactor
 end
 local rpc_interaction_stopped = function (self, channel_id, unit_id, is_level_unit, interactor_game_object_id, result)
-    local output_table = data_locations.InteracteeSystem()
-    local active_interactions = mod.cache.active_interactions
-    local unit_spawner_manager = managers_state.unit_spawner
-    local interactee_unit = unit_spawner_manager:unit(unit_id, is_level_unit)
-    local interactor_unit
+    local unit_spawner = managers_state.unit_spawner
+    local interactee = unit_spawner:unit(unit_id, is_level_unit)
+    local interactor
     if interactor_game_object_id ~= -1 then
-        interactor_unit = unit_spawner_manager:unit(interactor_game_object_id, false)
+        interactor = unit_spawner:unit(interactor_game_object_id, false)
     end
-    local extension = self._unit_to_extension_map[interactee_unit]
-    local interaction_type = extension:interaction_type()
-
-    active_interactions[interactee_unit] = nil
-
-    local temp_table ={}
-
-    temp_table.time = get_gameplay_time()
-    temp_table.event = "interaction_stopped"
-    temp_table.interaction_type = interaction_type
-    temp_table.interactor_unit_uuid = get_unit_uuid(interactor_unit)
-    temp_table.interactor_unit_position = get_position(interactor_unit)
-    temp_table.interactee_unit_uuid = get_unit_uuid(interactee_unit)
-    temp_table.interactee_unit_position = get_position(interactee_unit)
-    temp_table.is_level_unit = is_level_unit
-    temp_table.result = NetworkLookup.interaction_result[result]
-
-    output_table[#output_table+1] = temp_table
+    local extension = self._unit_to_extension_map[interactee]
+    record_interaction(data_locations.InteracteeSystem(), "interaction_stopped", extension:interaction_type(),
+        interactee, is_level_unit, interactor, NetworkLookup.interaction_result[result])
+    mod.cache.active_interactions[interactee] = nil
 end
 local rpc_interaction_set_missing_player = function (self, channel_id, unit_id, is_level_unit, is_missing)
     local output_table = data_locations.InteracteeSystem()
@@ -205,16 +190,21 @@ local rpc_player_unit_exit_coherency = function (self, channel_id, game_object_i
     output_table[#output_table+1] = temp_table
 end
 local function add_buff_row(self, unit, unit_uuid, event, buff_template_id, optional_lerp_value, optional_item_slot_id, optional_parent_buff_template_id, from_talent_id, server_index)
+    local names = NetworkLookup.buff_templates
+    local talent_name = from_talent_id and NetworkLookup.archetype_talent_names[from_talent_id]
     local row = {
         event = event,
         unit_uuid = unit_uuid,
         unit_position = get_position(unit),
         time = get_gameplay_time(),
         buff_template_id = buff_template_id,
+        buff_template_name = names[buff_template_id],
         optional_lerp_value = optional_lerp_value,
         optional_item_slot_id = optional_item_slot_id,
         optional_parent_buff_id = optional_parent_buff_template_id,
+        parent_buff_template_name = optional_parent_buff_template_id and names[optional_parent_buff_template_id],
         from_talent_id = from_talent_id,
+        from_talent_name = talent_name ~= "n/a" and talent_name or nil,
         from_specialization = from_talent_id,
         server_index = server_index,
     }
@@ -320,7 +310,7 @@ local add_network_unit = function(self, unit, game_object_id, is_husk)
         local owner_peer_id = go_field(game_session, game_object_id, "owner_peer_id")     
         local local_player_id = go_field(game_session, game_object_id, "local_player_id")
         local player_target = owner_peer_id and Managers.player:player(owner_peer_id, local_player_id)
-        if player_target:is_human_controlled() then
+        if player_target and player_target:is_human_controlled() then
             local player_profile = player_target:profile()
             local profile_snapshot = utilities.copy(player_profile)
             unit_name = player_profile and player_profile.name
@@ -1083,6 +1073,7 @@ end
 
 --Datasource template array--
 datasource_templates = {
+    {name = "ClientAttackWounds", hook_templates = {}},
     {   name = "AttackReportManager",
         hook_templates = {
             {
@@ -1388,6 +1379,9 @@ datasource_templates = {
             },
         },
     },
+    {   name = "AuthorityPlayerBuffEvents",
+        hook_templates = {},
+    },
     {   name = "Players",
     hook_templates = {},
 },
@@ -1396,6 +1390,8 @@ datasource_templates = {
 local output = {
     datasource_templates = datasource_templates,
     data_locations = data_locations,
+    record_interaction = record_interaction,
+    bind_attack_observer = function(observer) observe_attack_report = observer end,
     bind_utilities = function(shared)
         utilities = shared
         get_unit_uuid = shared.get_unit_uuid

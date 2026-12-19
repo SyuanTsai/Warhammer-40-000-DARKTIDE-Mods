@@ -77,6 +77,16 @@ local mod_settings_data = {
                 }
             },
             {
+                setting_id = "coroutine_target_fps",
+                title = "coroutine_target_fps_title",
+                tooltip = "coroutine_target_fps_tooltip",
+                type = "numeric",
+                default_value = 0,
+                range = {0, 240},
+                unit_text = "FPS",
+                decimals_number = 0,
+            },
+            {
                 setting_id = "save_timing",
                 title = "save_timing_title",
                 tooltip = "save_timing_tooltip",
@@ -84,14 +94,11 @@ local mod_settings_data = {
                 default_value = false,
             },
             {
-                setting_id = "max_cycles",
-                title = "max_cycles_title",
-                tooltip = "max_cycles_tooltip",
-                type = "numeric",
-                default_value = 1000,
-                range = {100, 10000},
-                unit_text = "cycles",
-                decimals_number = 0
+                setting_id = "report_timing",
+                title = "report_timing_title",
+                tooltip = "report_timing_tooltip",
+                type = "checkbox",
+                default_value = false,
             },
             {
                 setting_id = "date_format",
@@ -109,6 +116,13 @@ local mod_settings_data = {
                 setting_id = "debug_mode",
                 title = "debug_mode_title",
                 tooltip = "debug_mode_tooltip",
+                type = "checkbox",
+                default_value = false,
+            },
+            {
+                setting_id = "client_health_diagnostic",
+                title = "client_health_diagnostic_title",
+                tooltip = "client_health_diagnostic_tooltip",
                 type = "checkbox",
                 default_value = false,
             },
