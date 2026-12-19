@@ -629,6 +629,22 @@ function WL.close_up_eid()
 	return nil
 end
 
+function WL.close_up_in_first_person()
+	local PLAY = mod.rec.playback
+	local SP = mod.rec.spectate
+	local unit
+
+	if PLAY.pov_mode == "first_person" then
+		unit = PLAY.local_unit
+	elseif SP then
+		unit = SP.wanted_unit
+	end
+
+	local extension = unit and Unit.alive(unit) and ScriptUnit.has_extension(unit, "first_person_system")
+
+	return not extension or extension:is_in_first_person_mode() == true
+end
+
 function WL.impact_sounds(wwise_world, events, position, facing)
 	if type(events) ~= "table" or #events == 0 then
 		return 0
@@ -682,6 +698,11 @@ function WL.on_impact(name, attacker, target, px, py, pz, dx, dy, dz, nx, ny, nz
 	end
 
 	local close = WL.close_up_eid()
+
+	if close ~= nil and (attacker == close or target == close) and not WL.close_up_in_first_person() then
+		close = nil
+	end
+
 	local attacker_close = close ~= nil and attacker == close
 	local target_close = close ~= nil and target == close
 	local attacker_far = not attacker_close

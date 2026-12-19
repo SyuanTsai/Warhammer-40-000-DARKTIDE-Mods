@@ -17,6 +17,7 @@ local PLAY = {}
 PLAY.state = "idle"
 PLAY.reader = nil
 PLAY.path = nil
+PLAY.window_from = 0
 PLAY.filename = nil
 PLAY.meta = nil
 PLAY.time = 0
@@ -108,7 +109,7 @@ K.loop_life = 120
 K.entity_sound_ring = 48
 K.entity_sound_probe = 8
 
-K.sound_dressing_cap = 4096
+K.sound_dressing_cap = 2 * C.MAX_SOUND_SOURCES
 K.impact_close_range = 4
 K.impact_cone_dot = 0.97
 K.impact_shot_range = 150
@@ -171,6 +172,7 @@ end
 function PLAY.configure(settings)
 	P.outline_enabled = settings.player_outlines ~= false
 	K.dogs_allowed = settings.companion_spectating ~= false
+	K.free_cam_scale = tonumber(settings.free_cam_speed) or 1
 	K.wheel_zoom["in"] = PLAY.wheel_binding(settings.zoom_in_keys, K.wheel_defaults["in"])
 	K.wheel_zoom.out = PLAY.wheel_binding(settings.zoom_out_keys, K.wheel_defaults.out)
 
@@ -184,7 +186,7 @@ function PLAY.configure(settings)
 end
 
 function PLAY.is_active()
-	return PLAY.state ~= "idle"
+	return PLAY.state ~= "idle" or PLAY.sealed == true
 end
 
 function PLAY.is_suppressing()
@@ -431,23 +433,32 @@ function PLAY.same_build(meta)
 	return type(current) == "string" and current ~= "" and current == recorded
 end
 
-function PLAY.upgrade_talents(data)
-	local talents = type(data) == "table" and data.talents
-
-	if type(talents) ~= "table" then
+local function upgrade_node_list(list)
+	if type(list) ~= "table" then
 		return false
 	end
 
 	local changed = false
 
-	for name, value in pairs(talents) do
+	for name, value in pairs(list) do
 		if type(value) == "number" then
-			talents[name] = { tier = value }
+			list[name] = { tier = value, choice = 0 }
 			changed = true
 		end
 	end
 
 	return changed
+end
+
+function PLAY.upgrade_talents(data)
+	if type(data) ~= "table" then
+		return false
+	end
+
+	local talents = upgrade_node_list(data.talents)
+	local nodes = upgrade_node_list(data.selected_nodes)
+
+	return talents or nodes
 end
 
 function PLAY.unpack_profile(utils, json)
@@ -787,6 +798,11 @@ function PLAY.request(path, filename)
 	PLAY.build_roster(reader)
 
 	PLAY.intro_end_tick = PLAY.detect_intro_end(reader)
+	PLAY.window_from = PLAY.clip_start(reader)
+
+	if PLAY.window_from > 0 then
+		PLAY.intro_end_tick = math.floor(PLAY.window_from / PLAY.tick_period)
+	end
 
 	PLAY.set_replay_hooks(true)
 	PLAY.install_profile_hooks()
@@ -799,6 +815,7 @@ function PLAY.request(path, filename)
 	PLAY.install_beacon_list_hook()
 	PLAY.install_account_name_hook()
 	PLAY.install_havoc_rank_hook()
+	PLAY.install_presence_profile_hook()
 
 	PLAY.state = "booting"
 
@@ -1735,6 +1752,79 @@ function PLAY.show_recorded_popup(text)
 		sound ~= "" and sound or nil, style ~= "" and style or nil)
 end
 
+function PLAY.notify_player(eid)
+	if eid == nil or eid == C.INVALID_ID then
+		return nil
+	end
+
+	local spectate = mod.rec.spectate
+	local bot = spectate and spectate.bots[eid]
+
+	if bot and bot.player then
+		return bot.player
+	end
+
+	local meta = entity_meta[eid]
+
+	if meta and meta.is_viewer then
+		return Managers.player:local_player_safe(1)
+	end
+
+	return nil
+end
+
+function PLAY.show_recorded_notification(player_eid, other_eid, text)
+	local sep = C.NOTIFY_SEP
+	local parts = {}
+	local from = 1
+
+	while true do
+		local at = string.find(text, sep, from, true)
+
+		parts[#parts + 1] = string.sub(text, from, at and at - 1 or nil)
+
+		if not at then
+			break
+		end
+
+		from = at + 1
+	end
+
+	local message_type = parts[1]
+
+	if not C.NOTIFY_TYPES[message_type] then
+		return false
+	end
+
+	local data = {
+		player = PLAY.notify_player(player_eid),
+		other_player = PLAY.notify_player(other_eid),
+	}
+	local needs = C.NOTIFY_NEEDS[message_type]
+
+	if needs and (needs.player and not data.player or needs.other_player and not data.other_player) then
+		return false
+	end
+
+	for i = 3, #parts do
+		local key, kind, value = string.match(parts[i], "^([^=]+)=(%a)(.*)$")
+
+		if key then
+			if kind == "n" then
+				data[key] = tonumber(value)
+			elseif kind == "b" then
+				data[key] = value == "true"
+			else
+				data[key] = value
+			end
+		end
+	end
+
+	Managers.event:trigger("event_add_notification_message", message_type, data, nil, nil, nil, tonumber(parts[2]))
+
+	return true
+end
+
 function PLAY.install_intro_hooks()
 	if K.intro_hooks_installed then
 		return
@@ -2388,6 +2478,14 @@ function PLAY.install_suppression()
 
 		if suppress_active and K.view_exit then
 			return PLAY.view_exit_orientation(func(self, ...))
+		end
+
+		return func(self, ...)
+	end)
+
+	PLAY.replay_hook(CLASS.PlayerUnitFxExtension, "run_looping_sound", function(func, self, ...)
+		if PLAY.own_body_hushed(rawget(self, "_unit")) then
+			return
 		end
 
 		return func(self, ...)
@@ -3346,6 +3444,8 @@ K.progression_delivered = {}
 K.account_names = {}
 K.havoc_ranks = {}
 K.havoc_rank_keys = { "havoc_rank_cadence_high", "havoc_rank_all_time_high" }
+K.presence_profiles = {}
+K.presence_fills = {}
 
 function PLAY.apply_player_extras(info)
 	local extras = info.extras
@@ -3439,6 +3539,41 @@ function PLAY.install_havoc_rank_hook()
 			return recorded
 		end)
 	end
+end
+
+function PLAY.answer_recorded_profile(entry, account_id)
+	local recorded = K.presence_profiles[account_id]
+	local own = recorded and rawget(entry, "_immaterium_entry")
+	local key_values = type(own) == "table" and own.key_values
+
+	if type(key_values) ~= "table" or key_values.character_profile == recorded.key then
+		return
+	end
+
+	if entry:is_myself() or entry:character_id() == recorded.character_id then
+		return
+	end
+
+	K.presence_fills[entry] = { key_values = key_values, original = key_values.character_profile, mine = recorded.key }
+	key_values.character_profile = recorded.key
+end
+
+function PLAY.install_presence_profile_hook()
+	if K.presence_profile_hook_installed then
+		return
+	end
+
+	K.presence_profile_hook_installed = true
+
+	PLAY.replay_hook(CLASS.PresenceManager, "get_presence", function(func, self, account_id, ...)
+		local entry, promise = func(self, account_id, ...)
+
+		if entry and K.presence_profiles[account_id] then
+			PLAY.answer_recorded_profile(entry, account_id)
+		end
+
+		return entry, promise
+	end)
 end
 
 function PLAY.rank_text(rank)
@@ -3625,6 +3760,11 @@ function PLAY.deliver_presence(account_id, character, progression, rank, all_tim
 		havoc_rank_cadence_high = { value = PLAY.rank_text(rank) },
 		havoc_rank_all_time_high = { value = PLAY.rank_text(all_time) },
 	}
+
+	if account_id ~= "" then
+		K.presence_profiles[account_id] = { character_id = character.id, key = key_values.character_profile }
+	end
+
 	local entry = CLASS.PresenceEntryImmaterium:new("", "", account_id)
 	local own = rawget(entry, "_immaterium_entry")
 
@@ -3693,6 +3833,18 @@ function PLAY.forget_deliveries()
 
 	for account_id in pairs(K.havoc_ranks) do
 		K.havoc_ranks[account_id] = nil
+	end
+
+	for account_id in pairs(K.presence_profiles) do
+		K.presence_profiles[account_id] = nil
+	end
+
+	for entry, fill in pairs(K.presence_fills) do
+		if fill.key_values.character_profile == fill.mine then
+			fill.key_values.character_profile = fill.original
+		end
+
+		K.presence_fills[entry] = nil
 	end
 end
 
@@ -3805,7 +3957,7 @@ function Sink:on_spawn(eid, etype, name, x, y, z, yaw, pitch, roll)
 				P.set_minion_look(eid, meta.look)
 			end
 
-			if meta.mats or meta.ailment then
+			if meta.mats or meta.ailment or meta.wounds then
 				PLAY.reapply_body_effects(eid, meta)
 			end
 		end
@@ -5919,7 +6071,17 @@ function PLAY.is_recorder_companion(eid)
 	local puppet = eid and P.get(eid)
 	local own = PLAY.pov and PLAY.pov.eid
 
-	return puppet ~= nil and own ~= nil and puppet.etype == ETYPE.COMPANION and puppet.owner_eid == own
+	if puppet == nil or own == nil or puppet.etype ~= ETYPE.COMPANION then
+		return false
+	end
+
+	if puppet.owner_slot == nil then
+		return puppet.owner_eid == own
+	end
+
+	local recorder = P.get(own)
+
+	return recorder ~= nil and P.slot_of(recorder) == puppet.owner_slot
 end
 
 SND.owner_repair = {}
@@ -6534,6 +6696,16 @@ function Sink:on_sound_param(key, name, value)
 	if live and wwise_world then
 		WwiseWorld.set_source_parameter(wwise_world, live, name, value)
 	end
+end
+
+function PLAY.restore_source_dressing(LS, key_tick)
+	if not LS.index then
+		return
+	end
+
+	LS.build_until(key_tick - 1)
+	LS.dressing_before(LS.snd.switches, key_tick, Sink, Sink.on_sound_switch)
+	LS.dressing_before(LS.snd.params, key_tick, Sink, Sink.on_sound_param)
 end
 
 function PLAY.first_person_value(key)
@@ -7675,6 +7847,7 @@ function Sink:on_particle(pid, name, x, y, z, yaw, pitch, roll, scale)
 	local screen = false
 
 	K.fp_linked[pid] = nil
+	K.glow_names[pid] = K.third_person_only_fx[name] and name or nil
 
 	if PLAY.fx_is_view_local(name) and not K.view_local_beams[name] then
 		if not PLAY.plays_recorded_screen_fx(name) then
@@ -9315,6 +9488,14 @@ function Sink:on_particle_link(pid, name, eid, node)
 
 		World.link_particles(P.world, live, unit, node or 1, PLAY.link_pose(pose), "destroy")
 
+		local glow_name = K.glow_names[pid]
+
+		if glow_name then
+			K.body_glows[pid] = { name = glow_name, eid = eid, node = node or 1 }
+
+			PLAY.update_body_glow(pid, K.body_glows[pid])
+		end
+
 		return
 	end
 
@@ -9331,11 +9512,54 @@ function Sink:on_particle_link(pid, name, eid, node)
 	end
 end
 
+K.third_person_only_fx = {
+	["content/fx/particles/player_buffs/buff_dauntless_banner_blessed"] = true,
+	["content/fx/particles/player_buffs/buff_preacher_holy_light"] = true,
+}
+K.body_glows = {}
+K.glow_names = {}
+
+function PLAY.update_body_glow(pid, glow)
+	local live = particle_map[pid]
+
+	if PLAY.watched_body_eid == glow.eid then
+		if live and P.world then
+			particle_map[pid] = nil
+
+			World.destroy_particles(P.world, live)
+		end
+
+		return
+	end
+
+	local unit = not live and P.world and P.unit_of(glow.eid)
+
+	if not unit or not PLAY.node_in_range(unit, glow.node) then
+		return
+	end
+
+	live = World.create_particles(P.world, glow.name, Unit.world_position(unit, glow.node))
+
+	if live then
+		particle_map[pid] = live
+
+		World.link_particles(P.world, live, unit, glow.node, Matrix4x4.identity(), "destroy")
+	end
+end
+
+function PLAY.update_body_glows()
+	for pid, glow in pairs(K.body_glows) do
+		PLAY.update_body_glow(pid, glow)
+	end
+end
+
 function Sink:on_particle_stop(pid, mode)
 	PLAY.forget_orphan_fx(pid)
 
 	K.particle_poses[pid] = nil
 	K.fp_linked[pid] = nil
+	K.body_glows[pid] = nil
+	K.glow_names[pid] = nil
 
 	K.particle_pieces[pid] = nil
 
@@ -9640,6 +9864,173 @@ function PLAY.reapply_body_effects(eid, meta)
 
 		PLAY.apply_ailment(eid, meta)
 	end
+
+	if meta.wounds then
+		if PLAY.silent then
+			meta.wounds_pending = true
+		else
+			meta.wounds_pending = nil
+
+			PLAY.apply_wounds(eid, meta)
+		end
+	end
+end
+
+function PLAY.wound_materials()
+	if K.wound_materials == nil then
+		K.wound_materials = require("scripts/extension_systems/wounds/utilities/wound_materials")
+	end
+
+	return K.wound_materials
+end
+
+function PLAY.wounds_shown()
+	local shown = Application.user_setting("gore_settings", "minion_wounds_enabled")
+
+	if shown == nil then
+		shown = GameParameters.minion_wounds_enabled
+	end
+
+	if not shown then
+		return false
+	end
+
+	if K.region_constants == nil then
+		K.region_constants = require("scripts/settings/region/region_constants")
+	end
+
+	local account = Managers.account
+
+	return not (account and account:region_has_restriction(K.region_constants.restrictions.visible_minion_wounds))
+end
+
+function PLAY.time_wound(wounds, index, now)
+	local born = wounds.born[index]
+
+	if born then
+		wounds.data[index].color_time_duration:store(Vector2(now - ((PLAY.tick or 0) - born) * PLAY.tick_period, wounds.glow[index]))
+	end
+end
+
+function PLAY.apply_wounds(eid, meta, only_index)
+	local wounds = meta.wounds
+	local unit = wounds and P.world and P.unit_of(eid)
+
+	if not unit or not Unit.alive(unit) then
+		return false
+	end
+
+	local data = wounds.data
+	local now = World.time(P.world)
+
+	for index = only_index or 1, only_index or data.num_wounds do
+		PLAY.time_wound(wounds, index, now)
+	end
+
+	local slots = P.slots_of(eid)
+
+	if PLAY.wounds_shown() then
+		PLAY.wound_materials().apply(unit, data, only_index, slots)
+	end
+
+	local flesh = type(slots) == "table" and slots.slot_flesh
+
+	if type(flesh) == "table" and not flesh.visible and flesh.unit and Unit.alive(flesh.unit) then
+		Unit.set_unit_visibility(flesh.unit, true, true)
+
+		flesh.visible = true
+	end
+
+	return true
+end
+
+function PLAY.wound_piece(wounds, piece, pose, only_index)
+	if not wounds or wounds.data.num_wounds == 0 or not Unit.alive(piece) or not PLAY.wounds_shown() then
+		return false
+	end
+
+	local now = World.time(P.world)
+
+	for index = 1, wounds.data.num_wounds do
+		PLAY.time_wound(wounds, index, now)
+	end
+
+	PLAY.wound_materials().apply(piece, wounds.data, only_index, nil, pose:unbox())
+
+	return true
+end
+
+function PLAY.on_gib_piece(eid, piece, pose, is_stump)
+	local meta = entity_meta[eid]
+
+	if not meta then
+		return
+	end
+
+	if not is_stump then
+		local fresh = meta.fresh_gibs
+
+		if not fresh or fresh.tick ~= P.tick then
+			fresh = { tick = P.tick }
+			meta.fresh_gibs = fresh
+		end
+
+		fresh[#fresh + 1] = { piece, pose }
+	end
+
+	PLAY.wound_piece(meta.wounds, piece, pose)
+end
+
+function Sink:on_wound(eid, index, flags, template, hx, hy, hz, radius, mask_u, mask_v, color_x, color_y, duration, age)
+	local meta = entity_meta[eid]
+
+	if not meta or type(index) ~= "number" then
+		return
+	end
+
+	local wounds = meta.wounds
+
+	if not wounds then
+		local data, most = PLAY.wound_materials().create_data()
+
+		wounds = { data = data, most = most, born = {}, glow = {} }
+		meta.wounds = wounds
+	end
+
+	local data = wounds.data
+	local wound = index >= 1 and index <= wounds.most and data[index]
+
+	if not wound then
+		return
+	end
+
+	wound.hit_shader_vector:store(Vector3(hx, hy, hz))
+	wound.radii[wound.radius_index] = radius
+	wound.shape_mask_uv_offset:store(Vector2(mask_u, mask_v))
+	wound.shape_scales[wound.shape_scale_index] = bit.band(flags, C.WOUND_FLAG.SHAPE_SCALING) ~= 0 and 1 or 0
+	wound.dissolve_enable[wound.dissolve_enable_index] = bit.band(flags, C.WOUND_FLAG.DISSOLVE) ~= 0 and 1 or 0
+	wound.color_brightness_value:store(Vector2(color_x, color_y))
+
+	wounds.born[index] = (P.tick or 0) - (age or 0) / PLAY.tick_period
+	wounds.glow[index] = duration
+	data.num_wounds = math.max(data.num_wounds, index)
+	data.last_write_index = index
+
+	local fresh = meta.fresh_gibs
+
+	if fresh and fresh.tick == P.tick then
+		for i = 1, #fresh do
+			PLAY.wound_piece(wounds, fresh[i][1], fresh[i][2], index)
+		end
+	end
+
+	if PLAY.silent then
+		meta.wounds_pending = true
+
+		return
+	end
+
+	PLAY.apply_wounds(eid, meta, index)
 end
 
 function Sink:on_wield(eid, slot_name, item_name)
@@ -10983,38 +11374,106 @@ end
 K.own_aim_unit = nil
 K.own_aim = nil
 
+function PLAY.slot_can_aim(unit, slot)
+	if not slot or slot == "none" then
+		return false
+	end
+
+	local loadout = ScriptUnit.has_extension(unit, "visual_loadout_system")
+	local template = loadout and loadout:weapon_template_from_slot(slot)
+
+	return template ~= nil and template.alternate_fire_settings ~= nil
+end
+
 function PLAY.sync_own_aim()
 	local unit = PLAY.local_unit
 
 	if unit ~= K.own_aim_unit then
 		K.own_aim_unit = unit
 		K.own_aim = nil
+		K.own_aim_slot = nil
 	end
 
 	if not unit or not Unit.alive(unit) then
 		return
 	end
 
+	local data = ScriptUnit.has_extension(unit, "unit_data_system")
+	local inventory = data and data:read_component("inventory")
+	local slot = inventory and inventory.wielded_slot
+
+	if slot ~= K.own_aim_slot then
+		K.own_aim_slot = slot
+		K.own_aim = nil
+	end
+
 	local pov = PLAY.pov
 	local meta = PLAY.pov_mode == "first_person" and pov and entity_meta[pov.eid] or nil
-	local aiming = meta ~= nil and meta.alt_fire == true
+	local aiming = meta ~= nil and meta.alt_fire == true and PLAY.slot_can_aim(unit, slot)
 
 	if aiming == K.own_aim then
 		return
 	end
 
-	local data = ScriptUnit.has_extension(unit, "unit_data_system")
+	if PLAY.write_aim(data, aiming, meta) then
+		K.own_aim = aiming
+	end
+end
+
+function PLAY.write_aim(data, aiming, meta)
 	local component = data and data.write_component and data:write_component("alternate_fire")
 
 	if not component then
-		return
+		return false
 	end
 
-	K.own_aim = aiming
 	component.is_active = aiming
 
 	if aiming then
 		component.start_t = Managers.time:time("gameplay") - math.max(0, PLAY.time - (meta.alt_fire_since or PLAY.time))
+	end
+
+	return true
+end
+
+function PLAY.sync_watched_aim()
+	local eid = PLAY.pov_mode == "follow" and PLAY.follow_eid or nil
+	local unit = eid and SP and SP.target_eid == eid and SP.wanted_unit or nil
+
+	if unit ~= K.mate_aim_unit then
+		local old = K.mate_aim_unit
+
+		if old and K.mate_aim and Unit.alive(old) then
+			PLAY.write_aim(ScriptUnit.has_extension(old, "unit_data_system"), false)
+		end
+
+		K.mate_aim_unit = unit
+		K.mate_aim = nil
+		K.mate_aim_slot = nil
+	end
+
+	if not unit or not Unit.alive(unit) then
+		return
+	end
+
+	local data = ScriptUnit.has_extension(unit, "unit_data_system")
+	local inventory = data and data:read_component("inventory")
+	local slot = inventory and inventory.wielded_slot
+
+	if slot ~= K.mate_aim_slot then
+		K.mate_aim_slot = slot
+		K.mate_aim = nil
+	end
+
+	local meta = entity_meta[eid]
+	local aiming = meta ~= nil and meta.alt_fire == true and PLAY.slot_can_aim(unit, slot)
+
+	if aiming == K.mate_aim then
+		return
+	end
+
+	if PLAY.write_aim(data, aiming, meta) then
+		K.mate_aim = aiming
 	end
 end
 
@@ -11102,6 +11561,16 @@ function PLAY.own_body_present()
 	end
 
 	return P.get(eid) ~= nil
+end
+
+function PLAY.own_body_hushed(unit)
+	if unit == nil or unit ~= PLAY.local_unit or PLAY.state ~= "playing" then
+		return false
+	end
+
+	local own = PLAY.pov and PLAY.pov.eid
+
+	return own ~= nil and mod.rec.world.close_up_eid() ~= own
 end
 
 function PLAY.update_viewer_corpses()
@@ -11585,6 +12054,12 @@ function PLAY.replay_states(after_jump)
 			meta.ailment_pending = nil
 
 			PLAY.apply_ailment(eid, meta)
+		end
+
+		if meta.wounds_pending then
+			meta.wounds_pending = nil
+
+			PLAY.apply_wounds(eid, meta)
 		end
 	end
 end
@@ -12880,6 +13355,10 @@ P.on_retire_unit = function(unit)
 	return PLAY.drop_body_fade(unit)
 end
 
+P.on_gib_piece = function(eid, piece, pose, is_stump)
+	return PLAY.on_gib_piece(eid, piece, pose, is_stump)
+end
+
 function PLAY.stop_flow_loops(eid)
 	local unit = P.unit_of(eid)
 	local list = unit and K.flow_loops_by_unit[unit]
@@ -13124,7 +13603,13 @@ function Sink:on_game_event(kind, a, b, c, text, raw)
 				specials[text] = held
 			end
 
-			held.active = b % 2 == 1
+			local active = b % 2 == 1
+
+			if active and not held.active then
+				held.since = PLAY.time
+			end
+
+			held.active = active
 			held.charges = math.floor(b / 2)
 			held.heat, held.heat_state = PLAY.unpack_slot_heat(c)
 			meta.special_slot = text
@@ -13175,6 +13660,10 @@ function Sink:on_game_event(kind, a, b, c, text, raw)
 		if not PLAY.silent and type(text) == "string" then
 			PLAY.show_recorded_popup(text)
 		end
+	elseif kind == GEV.NOTIFY then
+		if not PLAY.silent and type(text) == "string" then
+			PLAY.show_recorded_notification(a, b, text)
+		end
 	elseif kind == GEV.PLAYER_LOOK then
 		if type(b) == "number" and type(c) == "number" then
 			P.set_look(a, c / C.LOOK_SCALE - C.LOOK_BIAS, b / C.LOOK_SCALE - C.LOOK_BIAS)
@@ -13187,6 +13676,10 @@ function Sink:on_game_event(kind, a, b, c, text, raw)
 		end
 	elseif kind == GEV.COMPANION_OWNER then
 		P.set_companion_owner_slot(a, b)
+	elseif kind == GEV.COMPANION_TYPE then
+		if type(text) == "string" then
+			P.set_companion_type(a, text)
+		end
 	elseif kind == GEV.MINION_LOOK then
 		local meta = entity_meta[a]
 
@@ -13848,6 +14341,8 @@ local function clear_playback_scene()
 	K.screen_fx = {}
 	K.particle_poses = {}
 	K.fp_linked = {}
+	K.body_glows = {}
+	K.glow_names = {}
 	K.gib_chunks = {}
 	K.platform_drive = {}
 	K.state_queue_n = 0
@@ -13970,6 +14465,14 @@ function PLAY.on_look_applied(eid)
 	if mats then
 		for name, v in pairs(mats) do
 			PLAY.apply_material(eid, name, v[1], v[2], v[3], v[4])
+		end
+	end
+
+	if meta and meta.wounds then
+		if PLAY.silent then
+			meta.wounds_pending = true
+		else
+			PLAY.apply_wounds(eid, meta)
 		end
 	end
 end
@@ -14324,8 +14827,8 @@ local function seek_to(seconds)
 		return
 	end
 
-	if seconds < 0 then
-		seconds = 0
+	if seconds < (PLAY.window_from or 0) then
+		seconds = PLAY.window_from or 0
 	end
 
 	local target_tick = math.floor(seconds / PLAY.tick_period)
@@ -14370,6 +14873,10 @@ local function seek_to(seconds)
 	if LS then
 		LS.begin_catch_up()
 		PLAY.fire_skipped_flows(LS, PLAY.tick)
+
+		if key then
+			PLAY.restore_source_dressing(LS, key.tick)
+		end
 	end
 
 	if world then
@@ -14965,7 +15472,7 @@ function PLAY.free_cam_step_speed(frozen)
 		speed = speed * 0.25
 	end
 
-	return speed
+	return speed * (K.free_cam_scale or 1)
 end
 
 function PLAY.drive_free_cam(dt)
@@ -15486,7 +15993,7 @@ function PLAY.leave_to_origin()
 	elseif PLAY.return_to and PLAY.return_to.main_menu then
 		Managers.multiplayer_session:leave("exit_to_main_menu")
 	else
-		Managers.multiplayer_session:leave("leave_mission")
+		Managers.multiplayer_session:leave("leave_mission_stay_in_party")
 	end
 end
 
@@ -16504,6 +17011,7 @@ function PLAY.replay_first_person_anim(eid, index, name)
 end
 
 K.camera_heights = setmetatable({}, { __mode = "k" })
+K.camera_height_blend = 0.2
 K.state_heights = { sliding = "slide", ledge_vaulting = "vault" }
 
 function PLAY.wanted_camera_height(eid)
@@ -16529,9 +17037,21 @@ function PLAY.apply_camera_height(unit, eid)
 		return false
 	end
 
-	extension:set_wanted_player_height(wanted, 0.2)
+	extension:set_wanted_player_height(wanted, PLAY.paused and 0 or K.camera_height_blend)
 
 	K.camera_heights[unit] = wanted
+
+	return true
+end
+
+function PLAY.settle_camera_height(unit)
+	local extension = unit and ScriptUnit.has_extension(unit, "first_person_system")
+
+	if not extension or not extension.reset_height_change then
+		return false
+	end
+
+	extension:reset_height_change(0)
 
 	return true
 end
@@ -17103,7 +17623,9 @@ function PLAY.update(dt, t)
 	PLAY.update_view_style(dt)
 	PLAY.guard_crit_element()
 	PLAY.sync_own_aim()
+	PLAY.sync_watched_aim()
 	PLAY.update_watched_body()
+	PLAY.update_body_glows()
 
 	if SP then
 		SP.update()
@@ -17160,6 +17682,10 @@ function PLAY.toggle_pause()
 	end
 
 	PLAY.paused = not PLAY.paused
+
+	if PLAY.paused then
+		PLAY.settle_camera_height(PLAY.resolve_local_unit())
+	end
 end
 
 function PLAY.skip(seconds)
@@ -17167,7 +17693,21 @@ function PLAY.skip(seconds)
 		return
 	end
 
-	PLAY.wanted_time = (PLAY.wanted_time or PLAY.time) + seconds
+	PLAY.wanted_time = math.max(PLAY.window_from or 0, (PLAY.wanted_time or PLAY.time) + seconds)
+end
+
+function PLAY.clip_start(reader)
+	local closing = reader and reader.closing_meta
+	local clip = type(closing) == "table" and closing.clip
+	local from = type(clip) == "table" and tonumber(clip.from) or 0
+	local period = 1 / ((reader and reader.meta and reader.meta.sample_rate) or 30)
+	local last = (tonumber(reader and reader.tick_count) or 0) * period
+
+	if from ~= from or from <= 0 or from >= last then
+		return 0
+	end
+
+	return from
 end
 
 K.follow_scratch = {}
@@ -18682,7 +19222,7 @@ local function row_for(eid)
 	r.recoil_template = meta.recoil_template
 	r.sway_template = meta.sway_template
 	r.heat_sound = meta.heat_sound
-	r.wielded = meta.wielded
+	r.wielded = meta.wielded_slot
 	r.templates = meta.templates
 	r.ability_cd = meta.ability_cd or 0
 	r.ability_full = meta.ability_full or 0

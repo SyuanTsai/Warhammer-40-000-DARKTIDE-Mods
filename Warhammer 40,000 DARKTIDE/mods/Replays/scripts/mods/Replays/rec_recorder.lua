@@ -1474,6 +1474,37 @@ function REC.on_objective_popup(title, subtitle, sound, style)
 	return true
 end
 
+local function notify_eid(player)
+	if type(player) ~= "table" or type(player.unique_id) ~= "function" then
+		return C.INVALID_ID
+	end
+
+	return CAP.player_last_eid[player:unique_id()] or C.INVALID_ID
+end
+
+function REC.on_notification(message_type, data, delay)
+	if not REC.w or not C.NOTIFY_TYPES[message_type] or type(data) ~= "table" then
+		return false
+	end
+
+	local parts = { message_type, type(delay) == "number" and tostring(delay) or "" }
+
+	for key, value in pairs(data) do
+		local kind = type(value)
+
+		if type(key) == "string" and key ~= "player" and key ~= "other_player" and (kind == "string" or kind == "number" or kind == "boolean") then
+			parts[#parts + 1] = key .. "=" .. string.sub(kind, 1, 1) .. tostring(value)
+		end
+	end
+
+	local w = REC.w
+
+	W.game_event(w, C.GEV.NOTIFY, notify_eid(data.player), notify_eid(data.other_player), 0,
+		W.strid(w, STRK.MISC, table.concat(parts, C.NOTIFY_SEP)))
+
+	return true
+end
+
 function REC.on_music_parameter(name, value)
 	if not REC.w or type(value) ~= "number" or value ~= value then
 		return false
@@ -2338,6 +2369,7 @@ function REC.update(dt)
 		REC.music_census(w)
 		REC.anim_speed_census(w)
 		REC.level_anim_census(w)
+		REC.restate_wounds(w)
 	end
 
 	if next(REC.scan_glow_dirty) ~= nil or (is_keyframe and next(REC.scan_glows) ~= nil) then
@@ -3390,6 +3422,92 @@ function REC.on_ailment(unit, name)
 	ent.ailment_tick = REC.tick
 
 	W.ailment(REC.w, ent.eid, W.strid(REC.w, STRK.AILMENT, name), 0)
+end
+
+REC.wound_marks = setmetatable({}, { __mode = "k" })
+
+function REC.box_part(box, index)
+	local x, y, z = Vector3.to_elements(box:unbox())
+
+	if index == 1 then
+		return x
+	elseif index == 2 then
+		return y
+	end
+
+	return z
+end
+
+function REC.write_wound(w, eid, data, index, template_name, now)
+	local wound = data[index]
+
+	if type(wound) ~= "table" then
+		return false
+	end
+
+	local hx, hy, hz = Vector3.to_elements(wound.hit_shader_vector:unbox())
+	local mask_u, mask_v = Vector3.to_elements(wound.shape_mask_uv_offset:unbox())
+	local color_x, color_y = Vector3.to_elements(wound.color_brightness_value:unbox())
+	local start, duration = Vector3.to_elements(wound.color_time_duration:unbox())
+	local flags = 0
+
+	if REC.box_part(wound.shape_scales, wound.shape_scale_index) ~= 0 then
+		flags = flags + C.WOUND_FLAG.SHAPE_SCALING
+	end
+
+	if REC.box_part(wound.dissolve_enable, wound.dissolve_enable_index) ~= 0 then
+		flags = flags + C.WOUND_FLAG.DISSOLVE
+	end
+
+	W.wound(w, eid, index, flags, W.strid(w, STRK.MISC, template_name), hx, hy, hz, REC.box_part(wound.radii, wound.radius_index),
+		mask_u, mask_v, color_x, color_y, duration, math.max(now - start, 0))
+
+	return true
+end
+
+function REC.on_wound(extension, wounds_template)
+	local unit = rawget(extension, "_unit")
+	local data = rawget(extension, "_wounds_data")
+	local ent = REC.minion_ent(unit)
+	local index = type(data) == "table" and data.last_write_index or nil
+
+	if not ent or type(index) ~= "number" or index < 1 or REC.wound_marks[data] == index or not Unit.alive(unit) then
+		return
+	end
+
+	REC.wound_marks[data] = index
+
+	local name = type(wounds_template) == "table" and wounds_template.name or nil
+	local names = ent.wound_templates
+
+	if not names then
+		names = {}
+		ent.wound_templates = names
+	end
+
+	names[index] = name
+
+	REC.write_wound(REC.w, ent.eid, data, index, name, World.time(Unit.world(unit)))
+end
+
+function REC.restate_wounds(w)
+	for _, ent in pairs(CAP.entities) do
+		local unit = ent.etype == ETYPE.MINION and ent.unit or nil
+		local extension = unit and Unit.alive(unit) and ScriptUnit.has_extension(unit, "wounds_system")
+		local data = extension and rawget(extension, "_wounds_data")
+		local count = type(data) == "table" and data.num_wounds or 0
+
+		if count > 0 then
+			local now = World.time(Unit.world(unit))
+			local names = ent.wound_templates
+
+			for index = 1, count do
+				REC.write_wound(w, ent.eid, data, index, names and names[index], now)
+			end
+
+			REC.wound_marks[data] = data.last_write_index
+		end
+	end
 end
 
 function REC.on_minion_look(unit, name)

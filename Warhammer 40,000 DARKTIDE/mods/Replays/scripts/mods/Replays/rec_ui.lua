@@ -71,9 +71,63 @@ function UI.package_ready(name, required)
 	return Managers.package:has_loaded(name)
 end
 
+UI.PICTURE_PACKAGES = {
+	["content/ui/materials/buttons/slider_handle_fill"] = "packages/ui/views/options_view/options_view",
+	["content/ui/materials/buttons/slider_handle_line"] = "packages/ui/views/options_view/options_view",
+	["content/ui/materials/icons/system/escape/social_empty"] = "packages/ui/hud/mission_objective_feed/mission_objective_feed",
+	["content/ui/materials/icons/system/escape/social"] = "packages/ui/hud/mission_objective_feed/mission_objective_feed",
+	["content/ui/materials/icons/item_types/poses"] = "packages/ui/hud/mission_objective_feed/mission_objective_feed",
+	["content/ui/materials/buttons/triangle"] = "packages/ui/hud/mission_objective_feed/mission_objective_feed",
+	["content/ui/materials/icons/system/escape/credits"] = "packages/ui/views/system_view/system_view",
+	["content/ui/materials/icons/weapons/actions/melee"] = "packages/ui/views/inventory_view/inventory_view",
+	["content/ui/materials/icons/system/escape/leave_mission"] = "packages/ui/views/system_view/system_view",
+	["content/ui/textures/nameplates/insignias/default"] = "content/ui/textures/nameplates/insignias/default",
+	["content/ui/materials/icons/throwables/hud/cryptic_servo_skull_order_shooting"] = "content/ui/materials/icons/throwables/hud/cryptic_servo_skull_order_shooting",
+	["content/ui/materials/hud/interactions/icons/havoc"] = "packages/ui/hud/world_markers/world_markers",
+	["content/ui/materials/hud/interactions/icons/objective_side"] = "packages/ui/hud/interaction/interaction",
+	["content/ui/materials/hud/interactions/icons/environment_alert"] = "packages/ui/hud/interaction/interaction",
+	["content/ui/materials/hud/interactions/icons/default"] = "packages/ui/hud/interaction/interaction",
+	["content/ui/materials/hud/interactions/icons/pocketable_medkit"] = "packages/ui/hud/interaction/interaction",
+	["content/ui/materials/icons/player_states/dead"] = "packages/ui/hud/team_player_panel/team_player_panel",
+	["content/ui/materials/base/ui_portrait_frame_base"] = "packages/ui/hud/team_player_panel/team_player_panel",
+	["content/ui/textures/nameplates/portrait_frames/default"] = "packages/ui/hud/team_player_panel/team_player_panel",
+	["content/ui/materials/hud/communication_wheel/icons/for_the_emperor"] = "packages/ui/hud/smart_tagging/smart_tagging",
+	["content/ui/materials/frames/talents/talent_icon_container"] = "packages/ui/constant_elements/mission_buffs/mission_buffs",
+}
+
+function UI.pin_pictures()
+	if UI.pictures_pinned or not Managers.package then
+		return
+	end
+
+	UI.pictures_pinned = true
+
+	for _, package in pairs(UI.PICTURE_PACKAGES) do
+		pin(package)
+	end
+end
+
+function UI.picture_held(name)
+	local package = UI.PICTURE_PACKAGES[name]
+
+	if package == nil then
+		return true
+	end
+
+	UI.pin_pictures()
+
+	local id = UI.pins[package]
+
+	return id ~= nil and id ~= false and Managers.package:has_loaded_id(id)
+end
+
 function UI.picture_ready(kind, name)
 	if type(name) ~= "string" or name == "" then
 		return false
+	end
+
+	if UI.PICTURE_PACKAGES[name] then
+		return UI.picture_held(name) and Application.can_get_resource(kind, name) == true
 	end
 
 	pin(name)
@@ -418,8 +472,9 @@ function UI.own_nameplate_wanted(my_player)
 	end
 
 	local player = play.viewer_player
+	local teammate = mod.rec.compat.recorder_is_teammate()
 
-	if not player or player ~= my_player then
+	if not player or (player ~= my_player and not teammate) then
 		return nil
 	end
 
@@ -430,20 +485,37 @@ function UI.own_nameplate_wanted(my_player)
 		return nil
 	end
 
-	if not UI.own_body_seen_from_outside(play) or not play.own_body_present() then
+	if not (teammate or UI.own_body_seen_from_outside(play)) or not play.own_body_present() then
 		return nil
 	end
 
 	return unit, player
 end
 
+function UI.scan_without_recorder(func, element, ...)
+	local viewer = mod.rec.compat.watching_teammate() and PLAY().viewer_player
+	local unit = viewer and viewer.player_unit
+
+	if not unit then
+		return func(element, ...)
+	end
+
+	viewer.player_unit = nil
+	func(element, ...)
+	viewer.player_unit = unit
+end
+
 function UI.sync_own_nameplate(element)
 	local parent = rawget(element, "_parent")
 	local my_player = parent and parent:player()
 	local unit, player = UI.own_nameplate_wanted(my_player)
+	local X = mod.rec.compat
+	local teammate = unit ~= nil and X.recorder_is_teammate()
+	local tag_player = teammate and X.recorder_squad_player() or player
+	local tag_type = unit ~= nil and not teammate and UI.teammate_tag_type(element) or "nameplate_party"
 	local own = rawget(element, "_replays_own_plate")
 
-	if own and own.unit ~= unit then
+	if own and (own.unit ~= unit or own.teammate ~= teammate or own.player ~= tag_player or own.tag_type ~= tag_type) then
 		if own.id then
 			Managers.event:trigger("remove_world_marker", own.id)
 		end
@@ -455,20 +527,43 @@ function UI.sync_own_nameplate(element)
 	end
 
 	if unit and not own then
-		own = { unit = unit }
+		own = { unit = unit, teammate = teammate, player = tag_player, tag_type = tag_type }
 
 		rawset(element, "_replays_own_plate", own)
 
-		Managers.event:trigger("add_world_marker_unit", "nameplate_party", unit, function(id)
+		local function placed(id)
 			if own.removed then
 				Managers.event:trigger("remove_world_marker", id)
 			else
 				own.id = id
 			end
-		end, player)
+		end
+
+		if teammate then
+			X.add_teammate_tag("add_world_marker_unit", "nameplate_party", unit, placed, tag_player)
+		else
+			Managers.event:trigger("add_world_marker_unit", tag_type, unit, placed, player)
+		end
 	end
 
 	return unit ~= nil
+end
+
+function UI.teammate_tag_type(element)
+	local markers = element._parent:element("HudElementWorldMarkers")
+	local by_id = markers and rawget(markers, "_markers_by_id")
+
+	if by_id then
+		for _, entry in pairs(rawget(element, "_nameplate_units")) do
+			local marker = entry.marker_id and by_id[entry.marker_id]
+
+			if marker then
+				return marker.type
+			end
+		end
+	end
+
+	return "nameplate_party"
 end
 
 function UI.plain_text(text)
@@ -576,7 +671,7 @@ function UI.install()
 	end)
 
 	PLAY().replay_hook(CLASS.HudElementNameplates, "_nameplate_extension_scan", function(func, self, ...)
-		func(self, ...)
+		UI.scan_without_recorder(func, self, ...)
 		UI.sync_own_nameplate(self)
 	end)
 

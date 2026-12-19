@@ -42,7 +42,8 @@ B.L = {
 	play_slices = 24,
 	play_nudge = 0.12,
 	button_gap = 8,
-	transport_gap = 10,
+	transport_gap = 8,
+	transport_min_gap = 20,
 	group_gap = 20,
 	toggle_height = 40,
 	toggle_left = 10,
@@ -72,7 +73,7 @@ B.L = {
 	pick_padding = 10,
 	pick_font_size = 17,
 	time_width = 200,
-	time_gap = 22,
+	time_gap = 16,
 	time_height = 40,
 	time_rise = 2,
 	time_font_size = 28,
@@ -89,12 +90,12 @@ B.L = {
 	cap_height = 16,
 	cap_gap = 1,
 	play_cap_gap = 8,
-	speed_track_width = 164,
+	speed_track_width = 98,
 	speed_line = 2,
 	speed_tick = 12,
 	speed_tick_width = 2,
 	speed_handle_width = 24,
-	speed_label_width = 70,
+	speed_label_width = 60,
 	corner_top = 150,
 	corner_row_height = 30,
 	corner_row_gap = 8,
@@ -107,6 +108,29 @@ B.L = {
 	tip_padding = 12,
 	tip_gap = 8,
 	tip_font_size = 18,
+	jump_width = 84,
+	jump_height = 34,
+	jump_font_size = 18,
+	trim_width = 176,
+	trim_height = 56,
+	trim_icon = 40,
+	trim_pad = 8,
+	trim_label_height = 16,
+	trim_label_font_size = 13,
+	trim_box_height = 24,
+	trim_box_font_size = 17,
+	action_height = 40,
+	action_pad = 14,
+	action_font_size = 15,
+	handle_width = 6,
+	handle_grip = 2,
+	handle_height = 30,
+	handle_hit = 12,
+	band_pad = 5,
+	band_edge = 2,
+	select_pad = 3,
+	caret_width = 2,
+	caret_gap = 2,
 }
 
 B.COLORS = {
@@ -139,6 +163,12 @@ B.COLORS = {
 	tip = { 245, 11, 13, 11 },
 	corner_back = { 170, 0, 0, 0 },
 	corner_back_hover = { 230, 0, 0, 0 },
+	trim_band = { 110, 255, 214, 122 },
+	trim_edge = { 255, 255, 214, 122 },
+	box = { 230, 6, 8, 6 },
+	selection = { 150, 167, 129, 64 },
+	bad = { 255, 222, 84, 64 },
+	white = { 255, 255, 255, 255 },
 }
 
 B.BUTTON_KEYS = {
@@ -160,6 +190,7 @@ B.BUTTON_KEYS = {
 	freecam = "free_cam_keybind",
 	thirdperson = "third_person_keybind",
 	menu = "playback_menu_keybind",
+	clip = "clip_keybind",
 	jump1 = "jump_player_1_keybind",
 	jump2 = "jump_player_2_keybind",
 	jump3 = "jump_player_3_keybind",
@@ -207,7 +238,25 @@ B.LABELS = {
 	outlines = mod:localize("bar_outlines"),
 	hud = mod:localize("bar_hud"),
 	thirdperson = mod:localize("bar_third_person"),
+	trim_cancel = mod:localize("bar_clip_cancel"),
+	trim_save = mod:localize("bar_clip_save"),
 }
+
+B.TRIM_TEXT = {
+	trim_from = mod:localize("bar_clip_start"),
+	trim_to = mod:localize("bar_clip_end"),
+}
+
+B.JUMP_CAPTION = mod:localize("bar_jump_to")
+
+B.BOX_TYPE = { jump_box = "jump", from_box = "from", to_box = "to" }
+B.TYPE_BOX = { jump = "jump_box", from = "from_box", to = "to_box" }
+B.TRIM_ACTIONS = { trim_cancel = true, trim_save = true }
+B.TRIM_BUTTONS = { trim_from = true, trim_to = true }
+B.DRAG_HANDLES = { handle_from = true, handle_to = true }
+B.END_PREVIEW = 3
+
+B.TRIM_ICON = "content/ui/materials/icons/weapons/actions/melee"
 
 B.SKIP_TEXT = {
 	back60 = mod:localize("bar_minute"),
@@ -253,6 +302,7 @@ B.CORNER = {
 	{ "cursor", mod:localize("toggle_cursor_keybind") },
 	{ "freecam", mod:localize("free_cam_keybind") },
 	{ "menu", mod:localize("playback_menu_keybind") },
+	{ "clip", mod:localize("clip_keybind") },
 }
 
 B.REPEATING = {
@@ -269,6 +319,8 @@ B.AUTO_KEYS = {
 	{ "free_cam_keybind", "h", "playback_toggle_free_cam" },
 	{ "playback_menu_keybind", "oem_2 (? /)", "playback_toggle_menu" },
 }
+
+B.CLIP_KEY = { "clip_keybind", "k", "playback_clip" }
 
 B.AUTO_KEY_ORDER = {
 	"j", "k", "l", "u", "i", "o", "p", "h", "n", "m", "y", "b", "g", "t", "v", "x", "z", "f",
@@ -317,7 +369,28 @@ B.state = {
 	chapters_duration = nil,
 	bar_top = nil,
 	drawn_at = -math.huge,
+	typing = nil,
+	type_digits = "",
+	type_all = false,
+	typed_for = nil,
+	typed_text = "",
+	typed_prefix = "",
+	enter_used = false,
+	trim_icon_ok = false,
 }
+
+B.type_keys = nil
+B.TIME_MASK = "00:00"
+
+function B.clip()
+	return mod.rec.clip
+end
+
+function B.trimming()
+	local CL = B.clip()
+
+	return CL ~= nil and CL.active()
+end
 
 function B.menu()
 	return mod.rec.menu
@@ -432,13 +505,17 @@ function B.refresh_keys(dt)
 		st.corner_len[id] = #key + 3 + #name
 	end
 
+	local UI = mod.rec.ui
+
 	for id, material in pairs(B.ICONS) do
-		st.icon_ok[id] = Application.can_get_resource("material", material) == true
+		st.icon_ok[id] = UI.picture_held(material) and Application.can_get_resource("material", material) == true
 	end
 
 	for id, material in pairs(B.MATERIALS) do
-		st.mat_ok[id] = Application.can_get_resource("material", material) == true
+		st.mat_ok[id] = UI.picture_held(material) and Application.can_get_resource("material", material) == true
 	end
+
+	st.trim_icon_ok = UI.picture_held(B.TRIM_ICON) and Application.can_get_resource("material", B.TRIM_ICON) == true
 end
 
 function B.measure_labels(ui_renderer, inverse_scale)
@@ -465,6 +542,12 @@ function B.measure_labels(ui_renderer, inverse_scale)
 	end
 
 	st.label_w.thirdperson = math.max(st.label_w.thirdperson, UIRenderer.text_size(ui_renderer, B.MAYA_LABEL, B.FONT, size) * inverse_scale)
+
+	local action_size = math.max(1, B.L.action_font_size * font_scale)
+
+	for id in pairs(B.TRIM_ACTIONS) do
+		st.label_w[id] = UIRenderer.text_size(ui_renderer, B.LABELS[id], B.FONT, action_size) * inverse_scale
+	end
 
 	st.corner_measured = {}
 	B.measure_corner(ui_renderer, inverse_scale)
@@ -664,9 +747,228 @@ function B.act_now(id)
 		return B.toggle_picker()
 	elseif B.PICK_INDEX[id] then
 		return B.pick(B.PICK_INDEX[id])
+	elseif id == "clip" then
+		return B.clip_key()
+	elseif id == "trim_from" then
+		return B.clip().set_from(B.menu().current_time())
+	elseif id == "trim_to" then
+		return B.clip().set_to(B.menu().current_time())
+	elseif id == "trim_cancel" then
+		return B.clip_key()
+	elseif id == "trim_save" then
+		return B.save_clip()
 	end
 
 	return B.menu().act_now(id)
+end
+
+function B.clip_key()
+	local CL = B.clip()
+
+	if not CL or not B.playing() then
+		return false
+	end
+
+	B.finish_typing(false)
+
+	B.state.picker = false
+
+	CL.toggle()
+
+	return true
+end
+
+function B.save_clip()
+	local CL = B.clip()
+	local settings = mod.settings
+
+	B.finish_typing(false)
+
+	return CL ~= nil and settings ~= nil and CL.save(settings.dir)
+end
+
+function B.jump_to(seconds)
+	local play = B.play()
+	local M = B.menu()
+
+	if not play or type(seconds) ~= "number" then
+		return false
+	end
+
+	local target = M.offset() + math.max(0, math.min(seconds, M.duration()))
+
+	play.skip(target - (play.wanted_time or play.time))
+
+	return true
+end
+
+function B.end_preview(trim)
+	return math.max(trim.from, trim.to - B.END_PREVIEW)
+end
+
+function B.release_handle(handle)
+	local trim = B.clip().trim
+	local now = B.menu().current_time()
+
+	if not trim or (now >= trim.from and now <= trim.to) then
+		return false
+	end
+
+	return B.jump_to(handle == "handle_from" and trim.from or B.end_preview(trim))
+end
+
+function B.typing()
+	return B.state.typing ~= nil
+end
+
+function B.holds_keys()
+	local st = B.state
+
+	if st.typing then
+		return true
+	end
+
+	if st.enter_used then
+		local keys = B.type_keys
+
+		if Keyboard.pressed(keys.enter) or Keyboard.pressed(keys.numpad_enter) then
+			return true
+		end
+
+		st.enter_used = false
+	end
+
+	return false
+end
+
+function B.start_typing(kind)
+	local st = B.state
+
+	st.typing = kind
+	st.type_digits = ""
+	st.type_all = true
+
+	if not B.type_keys then
+		B.type_keys = {
+			enter = Keyboard.button_index("enter"),
+			numpad_enter = Keyboard.button_index("numpad enter"),
+			esc = Keyboard.button_index("esc"),
+		}
+	end
+
+	return true
+end
+
+function B.finish_typing(apply)
+	local st = B.state
+	local kind, digits, all = st.typing, st.type_digits, st.type_all
+
+	if not kind then
+		return false
+	end
+
+	st.typing = nil
+	st.type_digits = ""
+	st.type_all = false
+
+	local CL = B.clip()
+	local seconds = apply and not all and CL and CL.parse_time(digits)
+
+	if not seconds then
+		return false
+	end
+
+	if kind == "jump" then
+		return B.jump_to(seconds)
+	elseif kind == "from" then
+		return CL.set_from(seconds) and B.release_handle("handle_from")
+	elseif kind == "to" then
+		return CL.set_to(seconds) and B.release_handle("handle_to")
+	end
+
+	return false
+end
+
+function B.typing_allowed()
+	local st = B.state
+	local kind = st.typing
+
+	if not kind or not B.active() or st.hidden or not st.cursor then
+		return false
+	end
+
+	if kind == "jump" then
+		return not B.trimming()
+	end
+
+	return B.trimming()
+end
+
+function B.type_input()
+	local st = B.state
+	local keys = B.type_keys
+
+	if not st.typing then
+		return
+	end
+
+	if Keyboard.pressed(keys.enter) or Keyboard.pressed(keys.numpad_enter) then
+		st.enter_used = true
+
+		B.finish_typing(true)
+
+		return
+	end
+
+	if Keyboard.pressed(keys.esc) then
+		B.finish_typing(false)
+
+		return
+	end
+
+	local strokes = Keyboard.keystrokes()
+
+	for i = 1, #strokes do
+		local stroke = strokes[i]
+
+		if type(stroke) == "string" then
+			if string.find(stroke, "^%d$") then
+				if st.type_all then
+					st.type_digits = ""
+					st.type_all = false
+				end
+
+				if #st.type_digits < B.clip().MAX_DIGITS then
+					st.type_digits = st.type_digits .. stroke
+				end
+			end
+		elseif stroke == Keyboard.BACKSPACE then
+			if st.type_all then
+				st.type_digits = ""
+				st.type_all = false
+			else
+				st.type_digits = string.sub(st.type_digits, 1, -2)
+			end
+		elseif stroke == Keyboard.DELETE then
+			st.type_digits = ""
+			st.type_all = false
+		end
+	end
+end
+
+function B.typed_text()
+	local st = B.state
+	local digits = st.type_digits
+
+	if st.typed_for ~= digits then
+		local typed = #digits >= 2 and string.sub(digits, 1, 2) .. ":" .. string.sub(digits, 3) or digits
+
+		st.typed_for = digits
+		st.typed_prefix = typed
+		st.typed_text = typed .. string.sub(B.TIME_MASK, #typed + 1)
+	end
+
+	return st.typed_text, st.typed_prefix
 end
 
 function B.slot_label(slot, twice)
@@ -788,6 +1090,7 @@ function B.reset()
 	st.keys_wait = 0
 	st.chapters = nil
 	st.name_text = nil
+	st.typing = nil
 end
 
 function B.tick(dt)
@@ -795,6 +1098,10 @@ function B.tick(dt)
 	local active = B.active()
 
 	st.t = st.t + (tonumber(dt) or 0)
+
+	if st.typing and not B.typing_allowed() then
+		B.finish_typing(false)
+	end
 
 	if active and not st.was_playing then
 		B.reset()
@@ -890,52 +1197,27 @@ local function box_at(list, key, x, y, w, h)
 end
 
 local function place(g, id, x, w, h, mid, gap)
-	box_at(g.buttons, id, x, mid - h / 2, w, h)
+	box_at(g.buttons, id, x, mid - h / 2, w, h).on = true
 
 	return x + w + (gap or B.L.button_gap)
 end
 
 local function place_left(g, id, right, w, h, mid)
 	right = right - w
-	box_at(g.buttons, id, right, mid - h / 2, w, h)
+	box_at(g.buttons, id, right, mid - h / 2, w, h).on = true
 
 	return right - B.L.button_gap
 end
 
-function B.geometry(screen_w, screen_h)
+function B.action_width(id)
+	local L = B.L
+
+	return L.action_pad * 2 + (B.state.label_w[id] or B.text_width(#B.LABELS[id], L.action_font_size))
+end
+
+function B.normal_right(g, screen_w, top, mid)
 	local L = B.L
 	local st = B.state
-	local g = B.geo
-	local top = screen_h - L.bar_height
-	local mid = top + L.row_center
-
-	box_at(g, "bar", 0, top, screen_w, L.bar_height)
-	box_at(g, "track", L.margin, top + L.track_y, screen_w - L.margin * 2, L.track_height)
-	box_at(g, "icons", L.margin, top + L.icon_row, g.track[3], L.icon_size)
-
-	local x = L.margin
-
-	box_at(g, "time", x, mid - L.time_height / 2 - L.time_rise, L.time_width, L.time_height)
-	box_at(g, "total", x, mid - L.total_height / 2 + L.total_drop, L.time_width, L.total_height)
-	x = x + L.time_width + L.time_gap
-	x = place(g, "speed_minus", x, L.small_button, L.small_height, mid)
-	box_at(g, "speed_track", x, mid - L.small_height / 2, L.speed_track_width, L.small_height)
-	box_at(g, "speed_caption", x + L.speed_handle_width / 2, mid - L.caption_rise, L.speed_track_width - L.speed_handle_width, L.caption_height)
-	x = x + L.speed_track_width + L.button_gap
-	x = place(g, "speed_plus", x, L.small_button, L.small_height, mid)
-	box_at(g, "speed_label", x, mid - L.small_height / 2, L.speed_label_width, L.small_height)
-	x = x + L.speed_label_width + L.group_gap
-	x = place(g, "bm_prev", x, L.small_button, L.small_height, mid)
-	x = place(g, "bm_toggle", x, L.bookmark_width, L.small_height, mid)
-	place(g, "bm_next", x, L.small_button, L.small_height, mid)
-
-	x = (screen_w - L.skip_width * 4 - L.play_size - L.transport_gap * 4) / 2
-	x = place(g, "back60", x, L.skip_width, L.skip_height, mid, L.transport_gap)
-	x = place(g, "back10", x, L.skip_width, L.skip_height, mid, L.transport_gap)
-	x = place(g, "pause", x, L.play_size, L.play_size, mid, L.transport_gap)
-	x = place(g, "fwd10", x, L.skip_width, L.skip_height, mid, L.transport_gap)
-	place(g, "fwd60", x, L.skip_width, L.skip_height, mid)
-
 	local right = place_left(g, "next", screen_w - L.margin, L.small_button, L.small_height, mid)
 
 	right = right - L.view_width
@@ -966,10 +1248,124 @@ function B.geometry(screen_w, screen_h)
 	right = right - L.group_gap + L.button_gap
 	right = place_left(g, "thirdperson", right, B.toggle_width("thirdperson"), L.toggle_height, mid)
 	right = place_left(g, "hud", right, B.toggle_width("hud"), L.toggle_height, mid)
-	place_left(g, "outlines", right, B.toggle_width("outlines"), L.toggle_height, mid)
+
+	return place_left(g, "outlines", right, B.toggle_width("outlines"), L.toggle_height, mid) + L.button_gap
+end
+
+function B.trim_right(g, screen_w, mid)
+	local L = B.L
+	local right = place_left(g, "trim_save", screen_w - L.margin, B.action_width("trim_save"), L.action_height, mid)
+
+	right = place_left(g, "trim_cancel", right, B.action_width("trim_cancel"), L.action_height, mid)
+	right = right - L.group_gap + L.button_gap
+	right = place_left(g, "trim_to", right, L.trim_width, L.trim_height, mid)
+	right = place_left(g, "trim_from", right, L.trim_width, L.trim_height, mid)
+
+	B.trim_inner(g, "trim_from", "from_label", "from_box")
+	B.trim_inner(g, "trim_to", "to_label", "to_box")
+
+	g.picks = nil
+
+	return right + L.button_gap
+end
+
+function B.trim_inner(g, id, label_key, box_key)
+	local L = B.L
+	local r = g.buttons[id]
+	local x = r[1] + L.trim_pad * 2 + L.trim_icon
+	local w = r[1] + r[3] - L.trim_pad - x
+	local y = r[2] + (r[4] - L.trim_label_height - L.trim_box_height) / 2
+
+	box_at(g, label_key, x, y, w, L.trim_label_height)
+	box_at(g, box_key, x, y + L.trim_label_height, w, L.trim_box_height)
+end
+
+function B.trim_handles(g, trim, duration)
+	local L = B.L
+	local track = g.track
+	local mid = track[2] + track[4] / 2
+	local from_x = track[1] + trim.from / duration * track[3]
+	local to_x = track[1] + trim.to / duration * track[3]
+
+	box_at(g, "handle_from", from_x - L.handle_hit, mid - L.handle_height / 2, L.handle_hit * 2, L.handle_height)
+	box_at(g, "handle_to", to_x - L.handle_hit, mid - L.handle_height / 2, L.handle_hit * 2, L.handle_height)
+end
+
+function B.geometry(screen_w, screen_h)
+	local L = B.L
+	local st = B.state
+	local g = B.geo
+	local top = screen_h - L.bar_height
+	local mid = top + L.row_center
+	local CL = B.clip()
+	local trimming = B.trimming()
+
+	for _, r in pairs(g.buttons) do
+		r.on = false
+	end
+
+	g.trimming = trimming
+
+	box_at(g, "bar", 0, top, screen_w, L.bar_height)
+	box_at(g, "track", L.margin, top + L.track_y, screen_w - L.margin * 2, L.track_height)
+	box_at(g, "icons", L.margin, top + L.icon_row, g.track[3], L.icon_size)
+
+	local x = L.margin
+
+	box_at(g, "time", x, mid - L.time_height / 2 - L.time_rise, L.time_width, L.time_height)
+	box_at(g, "total", x, mid - L.total_height / 2 + L.total_drop, L.time_width, L.total_height)
+	x = x + L.time_width + L.time_gap
+	x = place(g, "speed_minus", x, L.small_button, L.small_height, mid)
+	box_at(g, "speed_track", x, mid - L.small_height / 2, L.speed_track_width, L.small_height)
+	box_at(g, "speed_caption", x + L.speed_handle_width / 2, mid - L.caption_rise, L.speed_track_width - L.speed_handle_width, L.caption_height)
+	x = x + L.speed_track_width + L.button_gap
+	x = place(g, "speed_plus", x, L.small_button, L.small_height, mid)
+	box_at(g, "speed_label", x, mid - L.small_height / 2, L.speed_label_width, L.small_height)
+	x = x + L.speed_label_width
+
+	local left_end, right_start
+
+	if trimming then
+		left_end = x
+		right_start = B.trim_right(g, screen_w, mid)
+
+		local duration = B.menu().duration()
+
+		if duration > 0 then
+			B.trim_handles(g, CL.trim, duration)
+		end
+	else
+		x = x + L.group_gap
+		x = place(g, "bm_prev", x, L.small_button, L.small_height, mid)
+		x = place(g, "bm_toggle", x, L.bookmark_width, L.small_height, mid)
+		x = place(g, "bm_next", x, L.small_button, L.small_height, mid)
+		x = x - L.button_gap + L.group_gap
+		box_at(g, "jump_box", x, mid - L.jump_height / 2, L.jump_width, L.jump_height)
+		box_at(g, "jump_caption", x, mid - L.caption_rise, L.jump_width, L.caption_height)
+		left_end = x + L.jump_width
+		right_start = B.normal_right(g, screen_w, top, mid)
+	end
+
+	local wide = L.skip_width * 4 + L.play_size + L.transport_gap * 4
+	local low = left_end + L.transport_min_gap
+	local high = right_start - L.transport_min_gap - wide
+
+	x = (screen_w - wide) / 2
+
+	if low > high then
+		x = (left_end + right_start - wide) / 2
+	else
+		x = math.max(low, math.min(high, x))
+	end
+
+	x = place(g, "back60", x, L.skip_width, L.skip_height, mid, L.transport_gap)
+	x = place(g, "back10", x, L.skip_width, L.skip_height, mid, L.transport_gap)
+	x = place(g, "pause", x, L.play_size, L.play_size, mid, L.transport_gap)
+	x = place(g, "fwd10", x, L.skip_width, L.skip_height, mid, L.transport_gap)
+	place(g, "fwd60", x, L.skip_width, L.skip_height, mid)
 
 	for id, r in pairs(g.buttons) do
-		local tag = st.tags[id]
+		local tag = r.on and st.tags[id]
 
 		if tag then
 			local w = math.max(r[3], B.text_width(#tag, L.small_font_size))
@@ -1066,13 +1462,37 @@ function B.hit(g, cx, cy, bar_usable)
 		return nil
 	end
 
+	if g.trimming then
+		if B.inside(g.from_box, cx, cy) then
+			return "from_box"
+		elseif B.inside(g.to_box, cx, cy) then
+			return "to_box"
+		end
+
+		local on_from = g.handle_from and B.inside(g.handle_from, cx, cy)
+		local on_to = g.handle_to and B.inside(g.handle_to, cx, cy)
+
+		if on_from and on_to then
+			local from_x = g.handle_from[1] + g.handle_from[3] / 2
+			local to_x = g.handle_to[1] + g.handle_to[3] / 2
+
+			return (math.abs(cx - from_x) < math.abs(cx - to_x) or (from_x == to_x and cx < from_x)) and "handle_from" or "handle_to"
+		elseif on_from then
+			return "handle_from"
+		elseif on_to then
+			return "handle_to"
+		end
+	elseif B.inside(g.jump_box, cx, cy) then
+		return "jump_box"
+	end
+
 	for id, r in pairs(g.buttons) do
-		if B.inside(r, cx, cy) then
+		if r.on and B.inside(r, cx, cy) then
 			return id
 		end
 	end
 
-	if B.inside(g.view, cx, cy) then
+	if not g.trimming and B.inside(g.view, cx, cy) then
 		return "view"
 	end
 
@@ -1117,7 +1537,7 @@ function B.handle_input(dt, g, cx, cy, pressed, held, released, right_pressed)
 
 		local track = g.track
 
-		if track[3] > 0 and (st.hover == "track" or st.dragging == "seek") then
+		if track[3] > 0 and (st.hover == "track" or st.dragging == "seek" or B.DRAG_HANDLES[st.hover or ""] or B.DRAG_HANDLES[st.dragging or ""]) then
 			st.hover_frac = math.max(0, math.min(1, (cx - track[1]) / track[3]))
 		end
 
@@ -1139,8 +1559,12 @@ function B.handle_input(dt, g, cx, cy, pressed, held, released, right_pressed)
 		st.picker = false
 	end
 
-	if (pressed and over_bar) or st.dragging or st.pressed or st.picker then
+	if (pressed and over_bar) or st.dragging or st.pressed or st.picker or st.typing then
 		B.wake()
+	end
+
+	if pressed and st.typing and st.hover ~= B.TYPE_BOX[st.typing] then
+		B.finish_typing(true)
 	end
 
 	if right_pressed and st.hover_marker and st.hover_marker.kind == M.BOOKMARK_KIND then
@@ -1161,6 +1585,10 @@ function B.handle_input(dt, g, cx, cy, pressed, held, released, right_pressed)
 			st.seek_frac = st.hover_frac
 		elseif id == "speed_track" then
 			st.dragging = "speed"
+		elseif B.BOX_TYPE[id] then
+			B.start_typing(B.BOX_TYPE[id])
+		elseif B.DRAG_HANDLES[id] then
+			st.dragging = id
 		elseif B.REPEATING[id] then
 			B.act(id)
 
@@ -1187,6 +1615,14 @@ function B.handle_input(dt, g, cx, cy, pressed, held, released, right_pressed)
 		end
 	elseif held and st.dragging == "seek" then
 		st.seek_frac = st.hover_frac or st.seek_frac
+	elseif held and B.DRAG_HANDLES[st.dragging or ""] and st.hover_frac and duration > 0 then
+		local CL = B.clip()
+
+		if st.dragging == "handle_from" then
+			CL.set_from(st.hover_frac * duration)
+		else
+			CL.set_to(st.hover_frac * duration)
+		end
 	end
 
 	if released or ((st.dragging or st.pressed) and not held and not pressed) then
@@ -1205,9 +1641,11 @@ function B.handle_input(dt, g, cx, cy, pressed, held, released, right_pressed)
 
 			st.seek_frac = nil
 
-			if frac and play then
-				play.skip(frac * duration - M.current_time())
+			if frac then
+				B.jump_to(frac * duration)
 			end
+		elseif B.DRAG_HANDLES[dragging or ""] then
+			B.release_handle(dragging)
 		elseif pressed_id == "marker" then
 			if pressed_marker and st.hover_marker == pressed_marker then
 				st.acting_marker = pressed_marker
@@ -1245,6 +1683,8 @@ function B.lit(id)
 		return B.state.cursor
 	elseif id == "thirdperson" then
 		return play ~= nil and play.view_style ~= nil and not B.in_free_cam(play)
+	elseif id == "clip" then
+		return B.trimming()
 	elseif id == "pause" or id == "prev" or id == "next" then
 		return false
 	end
@@ -1255,7 +1695,7 @@ end
 B.bar_items = {}
 B.corner_items = {}
 B.spare_items = {}
-B.text_cache = { now = {}, total = {}, tip = {}, speed = {} }
+B.text_cache = { now = {}, total = {}, tip = {}, speed = {}, from = {}, to = {} }
 
 local filling = nil
 
@@ -1396,6 +1836,97 @@ function B.view_name(play)
 	return st.name_text
 end
 
+local function time_box(r, shown, kind, hovered, layer)
+	local L, c = B.L, B.COLORS
+	local st = B.state
+	local typing = st.typing == kind
+	local size = kind == "jump" and L.jump_font_size or L.trim_box_font_size
+	local value = shown
+
+	tex("square", r[1], r[2], r[3], r[4], c.box, layer)
+	tex("frame", r[1], r[2], r[3], r[4], typing and c.gold or hovered and c.frame_hover or c.frame, layer + 1)
+
+	if typing and not st.type_all then
+		local typed
+
+		value, typed = B.typed_text()
+
+		local w = math.min(r[3] - L.select_pad * 2, B.measured_width(value, size))
+		local x = r[1] + (r[3] - w) / 2
+		local color = st.type_digits ~= "" and not B.clip().parse_time(st.type_digits) and c.bad or c.text_bright
+
+		text(x, r[2], r[1] + r[3] - x, r[4], value, c.dim, size, layer + 3, "left")
+		text(x, r[2], r[1] + r[3] - x, r[4], typed, color, size, layer + 4, "left")
+
+		if st.t % 1 < 0.5 then
+			rect(x + B.measured_width(typed, size) + L.caret_gap, r[2] + L.select_pad * 2, L.caret_width, r[4] - L.select_pad * 4, c.gold, layer + 4)
+		end
+
+		return
+	end
+
+	local w = math.min(r[3] - L.select_pad * 2, B.measured_width(value, size))
+
+	if typing then
+		rect(r[1] + (r[3] - w) / 2 - L.select_pad, r[2] + L.select_pad, w + L.select_pad * 2, r[4] - L.select_pad * 2, c.selection, layer + 2)
+	end
+
+	text(r[1], r[2], r[3], r[4], value, typing and c.text_bright or c.text, size, layer + 3)
+end
+
+local function trim_handle(x, mid, color, layer)
+	local L, c = B.L, B.COLORS
+
+	rect(x - L.handle_width / 2, mid - L.handle_height / 2, L.handle_width, L.handle_height, color, layer)
+	rect(x - L.handle_grip / 2, mid - L.handle_height / 4, L.handle_grip, L.handle_height / 2, c.knob, layer + 1)
+end
+
+function B.normal_track(g, duration, now, marks, track, line_y, track_mid, thick)
+	local L, c = B.L, B.COLORS
+	local st = B.state
+	local list = B.chapters(marks, duration)
+	local px = track[1] + math.max(0, math.min(1, now / duration)) * track[3]
+
+	for i = 1, #list do
+		local chapter = list[i]
+		local x0 = track[1] + chapter[1] / duration * track[3]
+		local x1 = track[1] + chapter[2] / duration * track[3]
+		local w = math.max(1, x1 - x0)
+		local part = math.max(0, math.min(1, (now - chapter[1]) / math.max(0.001, chapter[2] - chapter[1])))
+
+		rect(x0, line_y, w, thick, st.hover_chapter == chapter and c.rail_hover or c.rail, 3)
+
+		if part > 0 then
+			rect(x0, line_y, w * part, thick, c.gold, 4)
+		end
+
+		if i > 1 then
+			diamond(x0, track_mid, L.cut_size, c.gold, 6, x0 <= px and c.gold or nil)
+		end
+	end
+end
+
+function B.trim_track(g, duration, track, line_y, track_mid, thick)
+	local L, c = B.L, B.COLORS
+	local st = B.state
+	local trim = B.clip().trim
+	local from_x = track[1] + trim.from / duration * track[3]
+	local to_x = track[1] + trim.to / duration * track[3]
+	local band_w = math.max(1, to_x - from_x)
+	local band_y = line_y - L.band_pad
+	local band_h = thick + L.band_pad * 2
+
+	rect(from_x, band_y, band_w, band_h, c.trim_band, 5)
+	rect(from_x, band_y, band_w, L.band_edge, c.trim_edge, 6)
+	rect(from_x, band_y + band_h - L.band_edge, band_w, L.band_edge, c.trim_edge, 6)
+
+	local from_lit = st.hover == "handle_from" or st.dragging == "handle_from"
+	local to_lit = st.hover == "handle_to" or st.dragging == "handle_to"
+
+	trim_handle(from_x, track_mid, from_lit and c.text_bright or c.trim_edge, 6)
+	trim_handle(to_x, track_mid, to_lit and c.text_bright or c.trim_edge, 6)
+end
+
 function B.bar_model(g)
 	local L, c = B.L, B.COLORS
 	local st = B.state
@@ -1403,6 +1934,7 @@ function B.bar_model(g)
 	local play = B.play()
 	local items = begin_items(B.bar_items)
 	local bar = g.bar
+	local trimming = g.trimming
 
 	rect(bar[1], bar[2], bar[3], bar[4], c.background, 0)
 	tex("scanlines", bar[1], bar[2], bar[3], bar[4], c.scanlines, 1)
@@ -1412,7 +1944,6 @@ function B.bar_model(g)
 	local now = st.seek_frac and st.seek_frac * duration or M.current_time()
 	local track = g.track
 	local marks = M.marks()
-	local list = B.chapters(marks, duration)
 	local thick = L.line_height
 	local line_y = track[2] + (track[4] - thick) / 2
 	local track_mid = track[2] + track[4] / 2
@@ -1423,22 +1954,10 @@ function B.bar_model(g)
 	if duration > 0 then
 		local px = track[1] + math.max(0, math.min(1, now / duration)) * track[3]
 
-		for i = 1, #list do
-			local chapter = list[i]
-			local x0 = track[1] + chapter[1] / duration * track[3]
-			local x1 = track[1] + chapter[2] / duration * track[3]
-			local w = math.max(1, x1 - x0)
-			local part = math.max(0, math.min(1, (now - chapter[1]) / math.max(0.001, chapter[2] - chapter[1])))
+		B.normal_track(g, duration, now, marks, track, line_y, track_mid, thick)
 
-			rect(x0, line_y, w, thick, st.hover_chapter == chapter and c.rail_hover or c.rail, 3)
-
-			if part > 0 then
-				rect(x0, line_y, w * part, thick, c.gold, 4)
-			end
-
-			if i > 1 then
-				diamond(x0, track_mid, L.cut_size, c.gold, 6, x0 <= px and c.gold or nil)
-			end
+		if trimming then
+			B.trim_track(g, duration, track, line_y, track_mid, thick)
 		end
 
 		tex("diamond", px - L.playhead / 2, track_mid - L.playhead / 2, L.playhead, L.playhead, c.knob, 8)
@@ -1479,70 +1998,8 @@ function B.bar_model(g)
 	text(to[1] + B.text_width(#now_text, L.time_font_size) + L.total_gap, to[2], to[3], to[4], B.cached_text("total", B.whole_seconds(duration), total_text), c.dim, L.total_font_size, 4, "left")
 
 	for id, r in pairs(g.buttons) do
-		local hovered = st.hover == id
-		local held = hovered and st.pressed == id
-		local look = (held or B.lit(id) == true) and "lit" or hovered and "hover" or "idle"
-		local mx, my = r[1] + r[3] / 2, r[2] + r[4] / 2
-
-		if id == "pause" then
-			local b = L.play_bracket
-
-			tex("square", r[1], r[2], r[3], r[4], c.play, 4)
-			tex("grain", r[1], r[2], r[3], r[4], c.play_grain, 5)
-			tex("glow_up", r[1], r[2], r[3], r[4], hovered and c.play_glow_hover or c.play_glow, 5)
-			tex("frame", r[1], r[2], r[3], r[4], c.frame, 6)
-			tex("brackets", r[1] - b, r[2] - b, r[3] + b * 2, r[4] + b * 2, c.gold, 7)
-			play_glyph(play, mx, my, held and c.key or hovered and c.text_bright or c.gold)
-		elseif B.SKIP_BUTTONS[id] then
-			local color = look == "idle" and c.text or c.text_bright
-			local gy = my - L.skip_glyph_rise
-
-			button(r, look, 4)
-
-			if id == "back60" or id == "fwd60" then
-				arrow("double_arrow", id == "fwd60", mx, gy, L.double_arrow_width, L.double_arrow_height, color)
-			else
-				arrow("arrow", id == "back10", mx, gy, L.single_arrow_width, L.single_arrow_height, color)
-			end
-
-			text(r[1], my + L.skip_caption_drop, r[3], L.skip_caption_height, B.SKIP_TEXT[id], c.body, L.skip_font_size, 9)
-		elseif B.ICONS[id] then
-			local color = look == "idle" and c.body or c.text_bright
-			local x = r[1] + L.toggle_left
-
-			button(r, look, 4)
-
-			if st.icon_ok[id] then
-				icon(x, my - L.button_icon / 2, L.button_icon, L.button_icon, color, 9, B.ICONS[id])
-			end
-
-			x = x + L.button_icon + L.toggle_icon_gap
-
-			text(x, r[2], r[1] + r[3] - x, r[4], B.label_text(id, play), color, L.toggle_font_size, 9, "left")
-		else
-			local color = look == "idle" and c.text or c.text_bright
-
-			button(r, look, 4)
-
-			if id == "bm_toggle" then
-				local size = L.bookmark_icon
-
-				if M.state.icon_ok[M.BOOKMARK_KIND] then
-					icon(mx - size / 2, my - size / 2, size, size, color, 9, M.MARKER_ICONS[M.BOOKMARK_KIND])
-				else
-					text(r[1], r[2], r[3], r[4], "+", color, L.sign_font_size, 9)
-				end
-			elseif B.LABELS[id] then
-				text(r[1], r[2], r[3], r[4], B.LABELS[id], color, L.sign_font_size, 9)
-			else
-				arrow("arrow", B.BACK_ARROWS[id], mx, my, L.arrow_width, L.arrow_height, color)
-			end
-		end
-
-		local cap = g.caps[id]
-
-		if cap then
-			text(cap[1], cap[2], cap[3], cap[4], st.tags[id], c.key, L.small_font_size, 9, nil, B.KEY_FONT)
+		if r.on then
+			B.button_model(g, id, r, play)
 		end
 	end
 
@@ -1563,11 +2020,23 @@ function B.bar_model(g)
 	text(sl[1], sl[2], sl[3], sl[4], B.cached_text("speed", speed, speed_text), c.text, L.speed_font_size, 4, "left")
 	text(sc[1], sc[2], sc[3], sc[4], B.SPEED_CAPTION, c.dim, L.caption_font_size, 4, "left")
 
-	local view = g.view
+	if trimming then
+		local trim = B.clip().trim
 
-	tex("square", view[1], view[2], view[3], view[4], c.name_box, 4)
-	tex("frame", view[1], view[2], view[3], view[4], (st.picker or st.hover == "view") and c.frame_hover or c.frame, 5)
-	text(view[1] + L.name_padding, view[2], view[3] - L.name_padding * 2, view[4], B.view_name(play), c.text, L.name_font_size, 9, nil, B.NAME_FONT)
+		time_box(g.from_box, B.cached_text("from", B.whole_seconds(trim.from), clock_text), "from", st.hover == "from_box", 10)
+		time_box(g.to_box, B.cached_text("to", B.whole_seconds(trim.to), clock_text), "to", st.hover == "to_box", 10)
+	else
+		local jc = g.jump_caption
+
+		text(jc[1], jc[2], jc[3], jc[4], B.JUMP_CAPTION, c.dim, L.caption_font_size, 4)
+		time_box(g.jump_box, now_text, "jump", st.hover == "jump_box", 4)
+
+		local view = g.view
+
+		tex("square", view[1], view[2], view[3], view[4], c.name_box, 4)
+		tex("frame", view[1], view[2], view[3], view[4], (st.picker or st.hover == "view") and c.frame_hover or c.frame, 5)
+		text(view[1] + L.name_padding, view[2], view[3] - L.name_padding * 2, view[4], B.view_name(play), c.text, L.name_font_size, 9, nil, B.NAME_FONT)
+	end
 
 	if g.picks and play then
 		local watched = B.picked_eid(play)
@@ -1600,6 +2069,13 @@ function B.bar_model(g)
 		tip = st.tip_rich
 		tip_x = g.icons[1] + marker.t / duration * g.icons[3]
 		st.tip_plain = st.tip_marker_plain
+	elseif trimming and duration > 0 and (B.DRAG_HANDLES[st.dragging or ""] or B.DRAG_HANDLES[st.hover or ""]) then
+		local trim = B.clip().trim
+		local at = (st.dragging or st.hover) == "handle_from" and trim.from or trim.to
+
+		tip = B.cached_text("tip", B.whole_seconds(at), clock_text)
+		tip_x = track[1] + at / duration * track[3]
+		st.tip_plain = tip
 	elseif (st.hover == "track" or st.dragging == "seek") and st.hover_frac and duration > 0 then
 		tip = B.cached_text("tip", B.whole_seconds(st.hover_frac * duration), clock_text)
 		tip_x = track[1] + st.hover_frac * track[3]
@@ -1617,6 +2093,94 @@ function B.bar_model(g)
 	end
 
 	return items
+end
+
+function B.button_model(g, id, r, play)
+	local L, c = B.L, B.COLORS
+	local st = B.state
+	local M = B.menu()
+	local hovered = st.hover == id
+	local held = hovered and st.pressed == id
+	local look = (held or B.lit(id) == true) and "lit" or hovered and "hover" or "idle"
+	local mx, my = r[1] + r[3] / 2, r[2] + r[4] / 2
+
+	if id == "pause" then
+		local b = L.play_bracket
+
+		tex("square", r[1], r[2], r[3], r[4], c.play, 4)
+		tex("grain", r[1], r[2], r[3], r[4], c.play_grain, 5)
+		tex("glow_up", r[1], r[2], r[3], r[4], hovered and c.play_glow_hover or c.play_glow, 5)
+		tex("frame", r[1], r[2], r[3], r[4], c.frame, 6)
+		tex("brackets", r[1] - b, r[2] - b, r[3] + b * 2, r[4] + b * 2, c.gold, 7)
+		play_glyph(play, mx, my, held and c.key or hovered and c.text_bright or c.gold)
+	elseif B.SKIP_BUTTONS[id] then
+		local color = look == "idle" and c.text or c.text_bright
+		local gy = my - L.skip_glyph_rise
+
+		button(r, look, 4)
+
+		if id == "back60" or id == "fwd60" then
+			arrow("double_arrow", id == "fwd60", mx, gy, L.double_arrow_width, L.double_arrow_height, color)
+		else
+			arrow("arrow", id == "back10", mx, gy, L.single_arrow_width, L.single_arrow_height, color)
+		end
+
+		text(r[1], my + L.skip_caption_drop, r[3], L.skip_caption_height, B.SKIP_TEXT[id], c.body, L.skip_font_size, 9)
+	elseif B.ICONS[id] then
+		local color = look == "idle" and c.body or c.text_bright
+		local x = r[1] + L.toggle_left
+
+		button(r, look, 4)
+
+		if st.icon_ok[id] then
+			icon(x, my - L.button_icon / 2, L.button_icon, L.button_icon, color, 9, B.ICONS[id])
+		end
+
+		x = x + L.button_icon + L.toggle_icon_gap
+
+		text(x, r[2], r[1] + r[3] - x, r[4], B.label_text(id, play), color, L.toggle_font_size, 9, "left")
+	elseif B.TRIM_BUTTONS[id] then
+		local color = look == "idle" and c.body or c.text_bright
+		local label = id == "trim_from" and g.from_label or g.to_label
+
+		button(r, look, 4)
+
+		if st.trim_icon_ok then
+			icon(r[1] + L.trim_pad, my - L.trim_icon / 2, L.trim_icon, L.trim_icon, color, 9, B.TRIM_ICON)
+		end
+
+		text(label[1], label[2], label[3], label[4], B.TRIM_TEXT[id], color, L.trim_label_font_size, 9, "left")
+	elseif B.TRIM_ACTIONS[id] then
+		local ready = id ~= "trim_save" or B.clip().can_save()
+		local color = not ready and c.dim or (id == "trim_save" or look ~= "idle") and c.text_bright or c.text
+
+		button(r, ready and id == "trim_save" and "lit" or ready and look or "idle", 4)
+		text(r[1], r[2], r[3], r[4], B.LABELS[id], color, L.action_font_size, 9)
+	else
+		local color = look == "idle" and c.text or c.text_bright
+
+		button(r, look, 4)
+
+		if id == "bm_toggle" then
+			local size = L.bookmark_icon
+
+			if M.state.icon_ok[M.BOOKMARK_KIND] then
+				icon(mx - size / 2, my - size / 2, size, size, color, 9, M.MARKER_ICONS[M.BOOKMARK_KIND])
+			else
+				text(r[1], r[2], r[3], r[4], "+", color, L.sign_font_size, 9)
+			end
+		elseif B.LABELS[id] then
+			text(r[1], r[2], r[3], r[4], B.LABELS[id], color, L.sign_font_size, 9)
+		else
+			arrow("arrow", B.BACK_ARROWS[id], mx, my, L.arrow_width, L.arrow_height, color)
+		end
+	end
+
+	local cap = g.caps[id]
+
+	if cap then
+		text(cap[1], cap[2], cap[3], cap[4], st.tags[id], c.key, L.small_font_size, 9, nil, B.KEY_FONT)
+	end
 end
 
 function B.corner_model(g)
@@ -1718,7 +2282,12 @@ function B.element_frame(element, dt, ui_renderer, render_settings, input_servic
 		right_pressed = input_service:get("right_pressed")
 	end
 
+	B.type_input()
 	B.handle_input(dt, g, cx, cy, pressed, held, released, right_pressed)
+
+	if B.trimming() ~= g.trimming then
+		g = B.geometry(screen_w, screen_h)
+	end
 
 	st.bar_top = g.bar[2]
 	st.drawn_at = Application.time_since_launch()
@@ -1939,6 +2508,21 @@ function B.bind_jump_keys(dmf)
 	mod:set("jump_keys_done", true, false)
 end
 
+function B.bind_clip_key(dmf)
+	local setting_id, wanted, function_name = B.CLIP_KEY[1], B.CLIP_KEY[2], B.CLIP_KEY[3]
+	local current = mod:get(setting_id)
+
+	if type(current) ~= "table" or current[1] == nil then
+		local key = B.free_key(wanted, B.used_keys())
+
+		if key then
+			B.give_key(dmf, setting_id, key, function_name)
+		end
+	end
+
+	mod:set("clip_key_done", true, false)
+end
+
 function B.bind_auto_keys()
 	if B.state.keys_bound then
 		return false
@@ -1946,8 +2530,9 @@ function B.bind_auto_keys()
 
 	local auto_done = mod:get("auto_keys_done") == true
 	local jump_done = mod:get("jump_keys_done") == true
+	local clip_done = mod:get("clip_key_done") == true
 
-	if auto_done and jump_done then
+	if auto_done and jump_done and clip_done then
 		B.state.keys_bound = true
 
 		return false
@@ -1982,6 +2567,10 @@ function B.bind_auto_keys()
 		end
 
 		mod:set("auto_keys_done", true, false)
+	end
+
+	if not clip_done then
+		B.bind_clip_key(dmf)
 	end
 
 	B.state.keys_bound = true

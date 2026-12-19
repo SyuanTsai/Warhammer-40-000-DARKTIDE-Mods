@@ -573,18 +573,24 @@ function M.hit(g, cx, cy)
 	return nil
 end
 
+function M.offset()
+	local play = M.play()
+
+	return play and play.window_from or 0
+end
+
 function M.duration()
 	local play = M.play()
 	local reader = play and play.reader
 	local ticks = reader and reader.tick_count or 0
 
-	return ticks * (play and play.tick_period or 0)
+	return math.max(0, ticks * (play and play.tick_period or 0) - M.offset())
 end
 
 function M.current_time()
 	local play = M.play()
 
-	return play and play.time or 0
+	return play and math.max(0, play.time - M.offset()) or 0
 end
 
 function M.view_name()
@@ -642,7 +648,15 @@ function M.replay_file()
 		return nil, nil
 	end
 
-	return settings.dir, play.filename
+	return M.file_dir(play.path, play.filename) or settings.dir, play.filename
+end
+
+function M.file_dir(path, file)
+	if type(path) ~= "string" or type(file) ~= "string" or #path <= #file + 1 or string.sub(path, -#file) ~= file then
+		return nil
+	end
+
+	return string.sub(path, 1, #path - #file - 1)
 end
 
 function M.bookmark_list()
@@ -665,7 +679,7 @@ function M.toggle_bookmark()
 		return nil
 	end
 
-	local added = MK.toggle_bookmark(dir, file, M.current_time())
+	local added = MK.toggle_bookmark(dir, file, M.current_time() + M.offset())
 
 	M.state.marks = nil
 
@@ -680,7 +694,7 @@ function M.remove_bookmark(time)
 		return false
 	end
 
-	local removed = MK.remove_bookmark(dir, file, time)
+	local removed = MK.remove_bookmark(dir, file, time + M.offset())
 
 	M.state.marks = nil
 
@@ -696,7 +710,7 @@ function M.jump_bookmark(direction)
 	end
 
 	local list = M.bookmark_list()
-	local now = M.current_time()
+	local now = M.current_time() + M.offset()
 	local index = MK.bookmark_step(list, now, direction)
 
 	if not index then
@@ -733,25 +747,42 @@ function M.marks()
 
 	local shown = MK.shown()
 	local books = M.bookmark_list()
+	local offset = M.offset()
 
-	if st.marks and st.marks_shown == shown and st.marks_books == books and st.marks_count == #books then
+	if st.marks and st.marks_shown == shown and st.marks_books == books and st.marks_count == #books and st.marks_offset == offset then
 		return st.marks
 	end
 
 	local out = {}
 
 	for i = 1, #shown do
-		out[#out + 1] = shown[i]
+		local marker = shown[i]
+
+		if offset <= 0 then
+			out[#out + 1] = marker
+		elseif marker.t >= offset then
+			local moved = {}
+
+			for key, value in pairs(marker) do
+				moved[key] = value
+			end
+
+			moved.t = marker.t - offset
+			out[#out + 1] = moved
+		end
 	end
 
 	for i = 1, #books do
-		out[#out + 1] = { t = books[i], kind = MK.KIND.BOOKMARK }
+		if books[i] >= offset then
+			out[#out + 1] = { t = books[i] - offset, kind = MK.KIND.BOOKMARK }
+		end
 	end
 
 	st.marks = out
 	st.marks_shown = shown
 	st.marks_books = books
 	st.marks_count = #books
+	st.marks_offset = offset
 
 	return out
 end
@@ -981,9 +1012,12 @@ function M.refresh_icons(dt)
 	st.icon_wait = M.ICON_CHECK_EVERY
 
 	local ready = M.packages_ready()
+	local UI = mod.rec.ui
 
 	for kind = 1, #M.MARKER_ICONS do
-		st.icon_ok[kind] = ready and Application.can_get_resource("material", M.MARKER_ICONS[kind]) == true
+		local icon = M.MARKER_ICONS[kind]
+
+		st.icon_ok[kind] = ready and UI.picture_held(icon) and Application.can_get_resource("material", icon) == true
 	end
 end
 
@@ -1321,19 +1355,20 @@ function M.bookmark_label(now)
 		return mod:localize("bookmark_keybind")
 	end
 
-	local index = MK.bookmark_index(list, now)
+	local offset = M.offset()
+	local index = MK.bookmark_index(list, now + offset)
 
 	if index == 0 then
 		return string.format("%s - / %d", mod:localize("bookmark_keybind"), #list)
 	end
 
-	return string.format("%s %d / %d   %s", mod:localize("bookmark_keybind"), index, #list, M.format_time(list[index]))
+	return string.format("%s %d / %d   %s", mod:localize("bookmark_keybind"), index, #list, M.format_time(math.max(0, list[index] - offset)))
 end
 
 function M.on_bookmark(now)
 	local MK = M.markers()
 
-	return MK ~= nil and MK.bookmark_at(M.bookmark_list(), now) ~= nil
+	return MK ~= nil and MK.bookmark_at(M.bookmark_list(), now + M.offset()) ~= nil
 end
 
 function M.estimate_width(text, size)

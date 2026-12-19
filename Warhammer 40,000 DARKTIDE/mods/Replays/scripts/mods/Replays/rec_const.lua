@@ -4,7 +4,7 @@ C.MAGIC = "REPLAY\1\0"
 C.LEGACY_MAGIC = "RECOLL\1\0"
 C.FORMAT_VERSION = 2
 C.MIN_READABLE_VERSION = 1
-C.CAPTURE_VERSION = 61
+C.CAPTURE_VERSION = 62
 C.CLOUD_ENDLESS = 4294967295
 C.HEADER_SIZE = 32
 
@@ -118,6 +118,12 @@ C.OP = {
 	PLAYER_COHERENCY = 90,
 	ANIM_SNAP = 91,
 	BOSS_GRUDGE = 92,
+	WOUND = 93,
+}
+
+C.WOUND_FLAG = {
+	SHAPE_SCALING = 1,
+	DISSOLVE = 2,
 }
 
 C.PIECE_FLAG = {
@@ -423,6 +429,25 @@ C.GEV = {
 	ABILITY_FULL    = 31,
 	GOLDEN_HEALTH   = 32,
 	ABILITY_FAITH   = 33,
+	NOTIFY          = 34,
+	COMPANION_TYPE  = 35,
+}
+
+C.NOTIFY_SEP = "\31"
+C.NOTIFY_TYPES = {
+	currency = true,
+	player_assist = true,
+	player_assist_assisting_and_assisted = true,
+	collectible = true,
+	helped_collect_collectible = true,
+	destructible = true,
+	minion_loot_steal = true,
+	minion_loot_drop = true,
+	player_loot_drop = true,
+}
+C.NOTIFY_NEEDS = {
+	player_assist = { player = true },
+	player_assist_assisting_and_assisted = { player = true, other_player = true },
 }
 
 C.LOOK_MUTATOR_CLASS = "scripts/managers/mutator/mutators/mutator_minion_visual_override"
