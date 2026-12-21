@@ -10,7 +10,7 @@ local next = next
 local pairs = pairs
 
 local SETTINGS_SCHEMA_VERSION_ID = "settings_schema_version"
-local SETTINGS_SCHEMA_VERSION = 1
+local SETTINGS_SCHEMA_VERSION = 2
 
 -- The Blitz timer used to time the Hive Scum's Stimm as well, until the Stimm got settings of its own
 local STIMM_SETTINGS_FROM_BLITZ = {
@@ -22,7 +22,8 @@ local STIMM_SETTINGS_FROM_BLITZ = {
 }
 
 -- Settings a release moved are copied over once, so the HUD looks the same after updating. DMF has saved the new
--- settings' defaults by now, and the Stimm defaults match the Blitz ones, so a fresh install keeps its defaults.
+-- settings' defaults by now. The Stimm defaults match the Blitz ones and golden health text's default matches health
+-- text's, so a fresh install keeps its defaults.
 local function migrate_settings()
 	local schema_version = mod:get(SETTINGS_SCHEMA_VERSION_ID)
 
@@ -42,6 +43,15 @@ local function migrate_settings()
 		end
 	end
 
+	-- the team panels' golden health text came with the health text until it got a setting of its own
+	if schema_version < 2 then
+		local health_text = mod:get("health_text")
+
+		if health_text ~= nil then
+			mod:set("golden_health_text", health_text, false)
+		end
+	end
+
 	mod:set(SETTINGS_SCHEMA_VERSION_ID, SETTINGS_SCHEMA_VERSION, false)
 end
 
@@ -49,6 +59,7 @@ mod:io_dofile("NumericUI/scripts/mods/NumericUI/utils")
 
 migrate_settings()
 mod:io_dofile("NumericUI/scripts/mods/NumericUI/ImprovedDeployables")
+mod:io_dofile("NumericUI/scripts/mods/NumericUI/WhipIntoFrenzy")
 mod:io_dofile("NumericUI/scripts/mods/NumericUI/TeamPlayerPanel")
 mod:io_dofile("NumericUI/scripts/mods/NumericUI/PlayerAbility")
 mod:io_dofile("NumericUI/scripts/mods/NumericUI/PlayerWeapon")
@@ -99,7 +110,10 @@ mod:hook("UIHud", "init", function(func, self, elements, visibility_groups, para
 		end
 	end
 
-	return func(self, elements, visibility_groups, params)
+	func(self, elements, visibility_groups, params)
+
+	-- caught, since an error here would stop the HUD from being created
+	mod:pcall(mod.preload_pickup_stimm_icons, self)
 end)
 
 local function recreate_hud()
@@ -122,6 +136,9 @@ local function recreate_hud()
 	local visibility_groups = hud._visibility_groups
 
 	hud:destroy()
+	-- as UIManager.destroy_player_hud does: element inits in the new HUD that ask for the current HUD
+	-- (other mods' hooks) get nil, not the destroyed one, whose element lookups error
+	ui_manager._hud = nil
 	ui_manager:create_player_hud(peer_id, local_player_id, elements, visibility_groups)
 	return true
 end
@@ -135,16 +152,33 @@ local live_applied_settings = {
 	dodge_timer_height = true,
 }
 
+-- the pickup Stimm timer reads these every frame, and a rebuilt HUD would drop its recreated Stimm slot for a moment
+local pickup_stimm_live_settings = {
+	pickup_stimm_font_size = true,
+	pickup_stimm_x_offset = true,
+	pickup_stimm_y_offset = true,
+	pickup_stimm_combat_color = true,
+	pickup_stimm_celerity_color = true,
+	pickup_stimm_concentration_color = true,
+	pickup_stimm_med_color = true,
+}
+
 local RECREATE_HUD_DELAY = 0.25
 
 local initialized = false
 local recreate_hud_delay = 0
 -- the ability icons, one per slot, whose active timer PlayerAbility.lua has handed to the update
 local ability_active_timer_elements = mod._ability_active_timer_elements
+-- set while PlayerWeapon.lua times a pickup Stimm or shows a recreated Stimm slot
+local pickup_stimms = mod._pickup_stimms
 
 mod.update = function(dt)
 	if ability_active_timer_elements and next(ability_active_timer_elements) then
 		mod.update_ability_active_timer()
+	end
+
+	if pickup_stimms and pickup_stimms.active then
+		mod.update_pickup_stimms()
 	end
 
 	if initialized then
@@ -164,6 +198,8 @@ mod.on_all_mods_loaded = function()
 
 	initialized = false
 	recreate_hud_delay = 0
+	-- a reload during a pickup Stimm starts without it
+	mod.rescan_pickup_stimms()
 	if mod:get("show_medical_crate_radius") then
 		local package_name = "content/levels/training_grounds/missions/mission_tg_basic_combat_01"
 		Managers.package:load(package_name, "NumericUI")
@@ -178,8 +214,29 @@ mod.on_setting_changed = function(setting_id)
 		return
 	end
 
+	if pickup_stimm_live_settings[setting_id] then
+		return
+	end
+
+	-- turned on, it looks for the Stimms already running; turned off, it takes its timers and slot away
+	if setting_id == "show_pickup_stimm_active_timer" then
+		mod.rescan_pickup_stimms()
+	end
+
+	-- counts seen before are dropped either way, and turned on it starts tracking
+	if setting_id == "team_whip_into_frenzy_stacks" then
+		mod.on_whip_setting_changed()
+	end
+
 	initialized = false
 	recreate_hud_delay = RECREATE_HUD_DELAY
+end
+
+-- the hooks were off while NumericUI was turned off, so Stimms injected meanwhile are looked for, and whips that
+-- landed meanwhile were missed
+mod.on_enabled = function()
+	mod.rescan_pickup_stimms()
+	mod.reset_whip_tracker()
 end
 
 mod.on_game_state_changed = function(status, state)
@@ -190,5 +247,7 @@ mod.on_game_state_changed = function(status, state)
 		mod._pickup_preview_dirty = false
 		mod.clear_ammo_pickup_notifications()
 		mod.reset_improved_deployables()
+		mod.reset_pickup_stimms()
+		mod.reset_whip_tracker()
 	end
 end
