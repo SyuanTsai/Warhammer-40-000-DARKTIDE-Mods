@@ -1,13 +1,13 @@
 return {
     mod_name = { ["zh-tw"] = "寶箱預覽", en = "Chest Preview" },
     mod_description = {
-        ["zh-tw"] = "在未開啟的寶箱上方顯示一排物品圖示，預覽可能取得的物品。各圖示下方的標記表示預測的可信程度。",
-        en = "Shows what a closed chest will give: a row of item icons above it, each with a mark for how sure it is.",
+        ["zh-tw"] = "在未開啟的寶箱上方顯示一排物品圖示，預覽可能取得的物品。各圖示下方有一個彩色小方塊，表示預測的可信程度。",
+        en = "Shows what a closed chest will give: a row of item icons above it, each with a small coloured square under it for how sure it is.",
     },
     max_distance = { ["zh-tw"] = "圖示顯示距離（公尺）", en = "Icon distance (m)" },
     max_distance_tooltip = { ["zh-tw"] = "數值越大，越遠的寶箱也會顯示物品圖示。", en = "How far away chests show their icons. Larger values show chests further away." },
     marker_scale = { ["zh-tw"] = "圖示大小（%%）", en = "Icon size (%%)" },
-    marker_scale_tooltip = { ["zh-tw"] = "圖示及其下方標記的大小。", en = "Size of the icons and the marks under them." },
+    marker_scale_tooltip = { ["zh-tw"] = "圖示及其下方方塊的大小。", en = "Size of the icons and the squares under them." },
     items = { ["zh-tw"] = "物品", en = "Items" },
     show_ammo = { ["zh-tw"] = "彈藥", en = "Ammo" },
     show_ammo_tooltip = { ["zh-tw"] = "彈藥罐與彈藥庫。", en = "Small and large ammo pickups." },
