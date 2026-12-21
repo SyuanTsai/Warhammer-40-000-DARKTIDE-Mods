@@ -158,6 +158,7 @@ local game_palette = {
     light_salmon = {255, 160, 122},
     lime = {0, 255, 0},
     olive = {128, 128, 0},
+    terminal_corner_selected = {250, 189, 73},
     terminal_text_warning_light = {255, 170, 30},
     ui_red_light = {255, 54, 36},
     yellow_green = {154, 205, 50},
