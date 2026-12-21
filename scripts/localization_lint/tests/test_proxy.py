@@ -106,6 +106,29 @@ return {salmon={en=colored("light_salmon", "Buff")},
         self.assertEqual(kind, "proxy")
         self.assertIn("Color.not_a_game_color", provenance)
 
+    # Scenario: A notification highlights the text inside brackets in every locale.
+    # Purpose: Verify the real game color and detect loss of the formatted zh-tw message.
+    def test_InterT14_terminal_corner_color_formats_notifications(self):
+        source = '''local color = Color.terminal_corner_selected(255, true)
+local format = string.format("{#color(%d,%d,%d)}%%s{#reset()}", color[2], color[3], color[4])
+local function highlight(text)
+    return string.format(format, text)
+end
+local notification = {en="[Stimm] is ready! %s", ["zh-tw"]="[興奮劑]已就緒！ %s"}
+for language, text in pairs(notification) do
+    notification[language] = string.gsub(text, "%[(.-)%]", highlight)
+end
+return {notification=notification}'''
+        entries = load_localization(source.encode("utf-8"))
+        key = 'return["notification"]'
+        self.assertEqual(entries[key]['["en"]'],
+                         ("string", "{#color(250,189,73)}Stimm{#reset()} is ready! %s"))
+        self.assertEqual(entries[key]['["zh-tw"]'],
+                         ("string", "{#color(250,189,73)}興奮劑{#reset()}已就緒！ %s"))
+        with self.assertRaisesRegex(LocalizationValidationError, "notification"):
+            validate_survival(source.encode("utf-8"), source.replace(
+                ', ["zh-tw"]="[興奮劑]已就緒！ %s"', '').encode("utf-8"))
+
     # Scenario: Proxy strings pass through table.concat, and API calls create keys.
     # Purpose: Concatenation preserves provenance and distinct call inputs keep keys distinct.
     def test_InterT15_table_concat_and_call_arguments_preserve_sources(self):
