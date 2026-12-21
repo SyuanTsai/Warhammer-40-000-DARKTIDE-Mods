@@ -1,7 +1,7 @@
 local mod = get_mod("ChestPreview")
 
 local ROOT = "ChestPreview/scripts/mods/ChestPreview/"
-local VERSION = "1.1.3"
+local VERSION = "1.1.4"
 local BUDGET_MS, TEAM_PERIOD, NEAR = 1.0, 0.25, 3 * 3
 
 -- io_dofile logs a load error and returns false (DMF core/io.lua), which would surface later as "attempt to call".

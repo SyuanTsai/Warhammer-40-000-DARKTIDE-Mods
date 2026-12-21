@@ -1,7 +1,8 @@
--- Draws the rows modules/rows.lua finished: icons above each closed chest, a mark under each in the colour of how sure it is.
+-- Draws the rows modules/rows.lua finished: icons above each closed chest, a small square under each in the colour of how
+-- sure it is.
 local UIWidget = require("scripts/managers/ui/ui_widget")
 
-local TEMPLATE_NAME, MAX_ICONS, ICON_SIZE, BAR_HEIGHT = "ChestPreview_chest_contents", 4, 30, 4
+local TEMPLATE_NAME, MAX_ICONS, ICON_SIZE, PIP = "ChestPreview_chest_contents", 4, 30, 6
 -- Screen pixels from the marker node up to the bottom of the row, clear of the game's and LightweightMarkers' own marker
 -- there; a larger size grows the row upwards.
 local BOTTOM, STEP = -25, ICON_SIZE + 4
@@ -53,7 +54,7 @@ template.create_widget_defintion = function(_, scenegraph_id)
     local passes = {}
     for i = 1, MAX_ICONS do
         passes[#passes + 1] = { pass_type = "rect", style_id = MARK_IDS[i], style = { visible = false,
-            horizontal_alignment = "center", vertical_alignment = "center", size = { ICON_SIZE, BAR_HEIGHT },
+            horizontal_alignment = "center", vertical_alignment = "center", size = { PIP, PIP },
             offset = { 0, 0, 1 }, color = { 255, 255, 255, 255 } } }
         passes[#passes + 1] = { pass_type = "texture", style_id = ICON_IDS[i], value_id = ICON_IDS[i],
             value = ICONS[FILLER][1], style = { visible = false, horizontal_alignment = "center",
@@ -69,7 +70,7 @@ local function apply(widget, row, stale, ready)
     for j = 1, row.n do
         if n < MAX_ICONS and not hidden[row[j].icon] then n, shown[n + 1] = n + 1, row[j] end
     end
-    local size, bar = ICON_SIZE * scale, BAR_HEIGHT * scale
+    local size, pip = ICON_SIZE * scale, PIP * scale
     for i = 1, MAX_ICONS do
         local icon_style, mark_style, item = style[ICON_IDS[i]], style[MARK_IDS[i]], shown[i]
         icon_style.visible, mark_style.visible = i <= n, i <= n
@@ -80,9 +81,9 @@ local function apply(widget, row, stale, ready)
             content[ICON_IDS[i]] = index == LARGE_CLIP and ready and PRESET_ICON or ICONS[index][1]
             color[1], color[2], color[3], color[4] = alpha, tint[2], tint[3], tint[4]
             mark_color[1], mark_color[2], mark_color[3], mark_color[4] = alpha, mark[1], mark[2], mark[3]
-            icon_style.size[1], icon_style.size[2], mark_style.size[1], mark_style.size[2] = size, size, size, bar
-            icon_style.offset[1], icon_style.offset[2] = (i - (n + 1) * 0.5) * STEP * scale, BOTTOM - 1.5 * bar - size * 0.5
-            mark_style.offset[1], mark_style.offset[2] = icon_style.offset[1], BOTTOM - 0.5 * bar
+            icon_style.size[1], icon_style.size[2], mark_style.size[1], mark_style.size[2] = size, size, pip, pip
+            icon_style.offset[1], icon_style.offset[2] = (i - (n + 1) * 0.5) * STEP * scale, BOTTOM - pip - size * 0.5
+            mark_style.offset[1], mark_style.offset[2] = icon_style.offset[1], BOTTOM - 0.5 * pip
         end
     end
 end
