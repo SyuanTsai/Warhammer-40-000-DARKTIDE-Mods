@@ -16,3 +16,6 @@ main_file_uploaded_at_utc=2026-11-29T17:19:54Z
 acquisition_method=drive-intake
 drive_intake_md5=b5921f7cf5d355c1194226b8c011a5fd
 repo_directory=LoadoutMonitor
+private_fix=true
+private_fix_commit=1b79e06619adbefa3285e954c2996a695db4567a
+private_fix_paths=scripts/mods/LoadoutMonitor/LoadoutMonitor_localization_zh-tw.lua

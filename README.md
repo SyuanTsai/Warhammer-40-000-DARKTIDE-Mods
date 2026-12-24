@@ -268,6 +268,7 @@
 - MOD 版本：1.9.7
 - MOD 檔案名稱：LoadoutMonitor 160 1.9.7 2026-11-29T17-19Z eM9bJMYXQ
 - 手動維護最後下載日期：2026-12-10
+- 私人修正（非官方）：（待補說明）
 
 ### [Quick Look Card](https://www.nexusmods.com/warhammer40kdarktide/mods/142)
     快速資訊卡 可以快速取得武器的五維
