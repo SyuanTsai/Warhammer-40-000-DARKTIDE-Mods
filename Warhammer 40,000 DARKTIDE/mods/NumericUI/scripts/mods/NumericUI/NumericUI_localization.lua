@@ -1,5 +1,8 @@
 local InputUtils = require("scripts/managers/input/input_utils")
 
+--- Turns a name like "ui_hud_green" into "Ui Hud Green".
+-- string: text name with underscores
+-- treturn: string
 local function readable(text)
 	local readable_string = ""
 	local tokens = string.split(text, "_")
@@ -471,7 +474,7 @@ local loc = {
 		ja = "\n各味方の「狂乱の鞭」のスタック数を効果のアイコンと共に表示します。味方のスタックは自分のゲームに届かないため、NumericUIは味方に命中するのを確認した鞭を数え、ゲームと同じようにスタックを失効させます。この数は推定値で、「~」が付きます。自分のゲームがミッションをホストしている場合（SoloPlayなど）は正確な数を表示します。「?」はスタックが漏れている可能性を示します。NumericUIが数え始める前のスタック（進行中のミッションへの参加、このオプションの有効化、MODの再読み込みの後など）や、どの味方に当たったか特定できなかった鞭のスタックが該当します",
 		ko = "\n각 팀원의 광란의 채찍질 중첩 수를 효과 아이콘과 함께 표시합니다. 팀원의 중첩 정보는 내 게임에 전달되지 않으므로 NumericUI가 팀원에게 적중하는 것을 확인한 채찍을 세고, 게임과 같은 방식으로 중첩을 만료시킵니다. 이 수는 추정치이며 \"~\"로 표시됩니다. 내 게임이 임무를 호스트할 때(예: SoloPlay)는 정확한 수를 표시합니다. \"?\"는 중첩이 누락되었을 수 있음을 뜻합니다. NumericUI가 세기 시작하기 전의 중첩(진행 중인 임무에 참가하거나, 이 옵션을 켜거나, 모드를 다시 불러온 후 등)이나, 어느 팀원에게 맞았는지 특정할 수 없었던 채찍의 중첩이 해당됩니다",
 		["zh-cn"] = "\n显示每名队友的鞭策狂怒层数，并附带效果图标。队友的层数不会发送到你的游戏，因此 NumericUI 会统计它看到命中队友的鞭击，并按游戏的规则让层数到期。该数值是估算值，带有“~”标记。由你自己的游戏担任任务主机时（例如使用 SoloPlay），数值是准确的。“?”表示可能遗漏了层数：NumericUI 开始统计之前产生的层数（例如中途加入任务、开启此选项或重新加载模组之后），或无法确定命中了哪名队友的鞭击所产生的层数",
-		["zh-tw"] = "\n顯示每名隊友的鞭笞狂潮層數與增益圖示。隊友的層數資料不會傳到你的遊戲，因此 NumericUI 會根據觀察到的鞭擊命中次數估算層數，並依遊戲規則計算層數何時消失。估算值以「~」標示。由你的遊戲主持任務時（例如使用 SoloPlay），會顯示確切層數。「?」表示可能有層數未計入，例如中途加入任務、開啟此選項或重新載入 MOD 前已獲得的層數，或是無法判定命中哪名隊友的鞭擊所增加的層數",
+		["zh-tw"] = "\n顯示每名隊友的鞭笞狂潮層數，並附上效果圖示。隊友的層數不會傳送到你的遊戲，因此 NumericUI 會統計它看到命中隊友的鞭擊，並依遊戲的規則讓層數到期。該數值為估算值，帶有「~」標記。由你自己的遊戲擔任任務主機時（例如使用 SoloPlay），數值是準確的。「?」表示可能遺漏了層數：NumericUI 開始統計之前產生的層數（例如中途加入任務、開啟此選項或重新載入模組之後），或無法確定命中哪名隊友的鞭擊所產生的層數",
 		ru = "\nПоказывает со значком эффекта, сколько зарядов «Кнута исступления» у каждого союзника. Их заряды не передаются в вашу игру, поэтому NumericUI считает замеченные удары кнутом по ним и снимает заряды по истечении времени, как это делает игра. Это число — оценка, отмеченная «~». Если миссию проводит ваша собственная игра, как в SoloPlay, число точное. «?» означает, что заряды могут быть не учтены: полученные до начала подсчёта, например после присоединения к идущей миссии, включения этой настройки или перезагрузки модов, или от удара кнутом, который не удалось отнести к одному союзнику",
 		fr = "\nAffiche avec l'icône de l'effet combien de cumuls de Fouet de frénésie possède chaque coéquipier. Leurs cumuls ne parviennent jamais à votre jeu : NumericUI compte donc les coups de fouet qu'il voit les toucher et fait expirer les cumuls comme le jeu. Ce nombre est une estimation, signalée par « ~ ». Lorsque votre propre jeu héberge la mission, comme avec SoloPlay, le nombre est exact. « ? » signifie que des cumuls peuvent manquer : ceux d'avant le début du décompte, par exemple après avoir rejoint une mission en cours, activé cette option ou rechargé les mods, ou ceux d'un coup de fouet qui n'a pu être attribué à un seul coéquipier",
 	},
@@ -2323,6 +2326,34 @@ local loc = {
 		ru = "Цвет текста активного блица",
 		fr = "Couleur du texte du Blitz actif",
 	},
+	blitz_purgator_text_color = {
+		en = "Purgator Servo-Skull text colour",
+		de = "Textfarbe des Läuterer-Servoschädels",
+		it = "Colore del testo del Servoteschio puratore",
+		es = "Color del texto del Servocráneo purgador",
+		pl = "Kolor tekstu Oczyszczającej Serwoczaszki",
+		["pt-br"] = "Cor do texto do Servocrânio Purgador",
+		ja = "煉獄のサーボスカルのテキストの色",
+		ko = "연옥 서보 스컬 텍스트 색상",
+		["zh-cn"] = "洗罪者伺服头骨文本颜色",
+		["zh-tw"] = "滌罪伺服頭骨文字顏色",
+		ru = "Цвет текста сервочерепа-чистильщика",
+		fr = "Couleur du texte du Servocrâne purgateur",
+	},
+	blitz_medicae_text_color = {
+		en = "Medicae Servo-Skull text colour",
+		de = "Textfarbe des Medicae-Servoschädels",
+		it = "Colore del testo del Servoteschio medico",
+		es = "Color del texto del Servocráneo medicae",
+		pl = "Kolor tekstu Medycznej Serwoczaszki",
+		["pt-br"] = "Cor do texto do Servocrânio Medicinal",
+		ja = "メディケアのサーボスカルのテキストの色",
+		ko = "약 서보 스컬 텍스트 색상",
+		["zh-cn"] = "医疗伺服头骨文本颜色",
+		["zh-tw"] = "醫療伺服頭骨文字顏色",
+		ru = "Цвет текста сервочерепа-медика",
+		fr = "Couleur du texte du Servocrâne de soins",
+	},
 	blitz_cooldown_text_color = {
 		en = "Blitz cooldown text colour",
 		de = "Textfarbe der Blitz-Abklingzeit",
@@ -2712,13 +2743,15 @@ for _, color_name in ipairs(color_names) do
 	}
 end
 
--- The ammo pickup notifications colour the words in [brackets], which name the pickups, the ammo and the Blitzes, the
--- way the combat feed colours an elite or specialist enemy in a kill message
+--- Colour of the words in [brackets] in the ammo pickup notifications, as for elites in a kill message.
 local highlight_color =
 	require("scripts/ui/hud/elements/combat_feed/hud_element_combat_feed_settings").colors_by_enemy_type.elite
 local highlight_format =
 	string.format("{#color(%d,%d,%d)}%%s{#reset()}", highlight_color[2], highlight_color[3], highlight_color[4])
 
+--- Returns a text in the ammo pickup notifications' highlight colour.
+-- string: text text to colour
+-- treturn: string
 local function highlight(text)
 	return string.format(highlight_format, text)
 end
@@ -2731,11 +2764,13 @@ for key, texts in pairs(loc) do
 	end
 end
 
--- The Stimm ready notification colours the Cartel Special in [brackets] the way the notification feed colours what a
--- player found
+--- Colour of the Cartel Special in [brackets] in the Stimm ready notification, as for something a player found.
 local found_color = Color.terminal_corner_selected(255, true)
 local found_format = string.format("{#color(%d,%d,%d)}%%s{#reset()}", found_color[2], found_color[3], found_color[4])
 
+--- Returns a text in the Stimm ready notification's colour.
+-- string: text text to colour
+-- treturn: string
 local function highlight_found(text)
 	return string.format(found_format, text)
 end
