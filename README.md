@@ -303,20 +303,20 @@
 
 ### [Numeric UI](https://www.nexusmods.com/warhammer40kdarktide/mods/14)
     UI改善
-- MOD 網站最後更新日期：2026-12-21 06:21:30（臺灣時間）
-- MOD 版本：26.12.20
-- MOD 檔案名稱：NumericUI 14 26.12.20 2026-12-20T22-21Z ufCjsf4su.zip
-- 手動維護最後下載日期：2026-12-21
+- MOD 網站最後更新日期：2026-12-23 03:33:21（臺灣時間）
+- MOD 版本：26.12.22
+- MOD 檔案名稱：NumericUI 14 26.12.22 2026-12-22T19-33Z eM9bJMYtW.zip
+- 手動維護最後下載日期：2026-12-24
 - Nexus MOD ID: 14
 - Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/14
-- Nexus page version: 26.12.20
-- Nexus last updated: 2026-12-20T22:21:30.0000000+00:00
-- Main file ID: 11109
-- Main file version: 26.12.20
-- Main file uploaded at UTC: 2026-12-20T22:21:30.0000000+00:00
-- Archive filename: NumericUI 14 26.12.20 2026-12-20T22-21Z ufCjsf4su.zip
-- Archive size bytes: 132152
-- Archive SHA-256: d7b8d87c5f07a9d7b5e5eec5d8b77d065d8ca8fdb1670a11544e41749024f5b4
+- Nexus page version: 26.12.22
+- Nexus last updated: 2026-12-22T19:33:21.0000000+00:00
+- Main file ID: 11181
+- Main file version: 26.12.22
+- Main file uploaded at UTC: 2026-12-22T19:33:21.0000000+00:00
+- Archive filename: NumericUI 14 26.12.22 2026-12-22T19-33Z eM9bJMYtW.zip
+- Archive size bytes: 128889
+- Archive SHA-256: 39062a3d476679f3414e7635a7ca0260246a39d0e7a89ca2d0f7b78659153778
 - Acquisition method: manual-queue
 
 ### [Spidey Sense](https://www.nexusmods.com/warhammer40kdarktide/mods/268)
