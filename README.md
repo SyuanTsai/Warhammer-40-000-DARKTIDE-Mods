@@ -1012,10 +1012,10 @@
 
 ### [NoBrainer](https://www.nexusmods.com/warhammer40kdarktide/mods/896)
     小遊戲助手（繁中名稱：免動腦）
-- 作者正式發布頁：[GitHub Release](https://github.com/Vansinnet/NoBrainer/releases/tag/v4.3.0)
-- MOD 版本：4.3.0
+- 作者正式發布頁：[GitHub Release](https://github.com/Vansinnet/NoBrainer/releases/tag/v4.4.1)
+- MOD 版本：4.4.1
 - MOD 檔案名稱：NoBrainer.zip
-- 手動維護最後下載日期：2026-12-17
+- 手動維護最後下載日期：2026-12-24
 
 
 ### [Simple Assets](https://www.nexusmods.com/warhammer40kdarktide/mods/1008)
