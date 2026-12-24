@@ -165,7 +165,7 @@ mod.player_career = function(profile)
 end
 local player_career = mod.player_career
 
-local function check_talent(player_talents,list,none,display_mode)
+local function check_talent(player_talents,list,none,display_mode,ignor_list)
 	local selected_feat = none or "X"
 	local mode = display_mode or maingame_intel_setting.display.player_Feats_display_type
 	for i = 1,#list do
@@ -175,8 +175,13 @@ local function check_talent(player_talents,list,none,display_mode)
 			elseif mode == "number" then
 				selected_feat = tostring(i)
 			end
-			break
+			if not ignor_list or not ignor_list[selected_feat] then
+				break
+			end
 		end
+	end
+	if ignor_list and ignor_list[selected_feat] then
+		selected_feat = none or "X"
 	end
 	return selected_feat
 end
@@ -199,25 +204,30 @@ mod.check_selected_feat = function(player_talents,archetype,feat_type,empty,disp
 			if feat_dog ~= empty_symbol then
 				talent = talent .. "-" .. feat_dog
 			end
-		end		
+		elseif archetype == "dauntless" and feat_type == "Ability" then
+			local secend_ability = check_talent(player_talents,feat_list,empty_symbol,display_mode,{[talent] = true})
+			talent = talent .. "-" .. secend_ability
+		end
+		return talent
 	end
-	return talent
 end
 
 mod.get_player_feats = function(profile,empty,display_mode,display_order)	
 	local archetype = profile.archetype.name
 	local talents = profile.talents
 	
-	local slots = 0
+	local slots = 1
 	local feats,order = {},{}
 	if talents_index[archetype] then
 		for i = 1,#default_feats_order do
 			local feat_slot = player_Feats_order[i]
 			if feat_slot ~= "Disable" then
-				slots = slots + 1
 				feats[slots] = mod.check_selected_feat(talents,archetype,feat_slot,empty,display_mode)
-				if not feat_is_default_order then
-					order[slots] = feats_symbol[feat_slot]
+				if feats[slots] then
+					if not feat_is_default_order then
+						order[slots] = feats_symbol[feat_slot]
+					end
+					slots = slots + 1
 				end
 			end
 		end

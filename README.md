@@ -264,10 +264,10 @@
 
 ### [Loadout Monitor](https://www.nexusmods.com/warhammer40kdarktide/mods/160)
     載入中顯示隊友武器
-- MOD 網站最後更新日期：Last updated 30 November 2026, 01:19AM
-- MOD 版本：1.9.7
-- MOD 檔案名稱：LoadoutMonitor 160 1.9.7 2026-11-29T17-19Z eM9bJMYXQ
-- 手動維護最後下載日期：2026-12-10
+- MOD 網站最後更新日期：Last updated 21 December 2026, 08:51PM
+- MOD 版本：1.9.8
+- MOD 檔案名稱：LoadoutMonitor 160 1.9.8 2026-12-21T12-51Z L8cAq8o3X
+- 手動維護最後下載日期：2026-12-24
 
 ### [Quick Look Card](https://www.nexusmods.com/warhammer40kdarktide/mods/142)
     快速資訊卡 可以快速取得武器的五維
