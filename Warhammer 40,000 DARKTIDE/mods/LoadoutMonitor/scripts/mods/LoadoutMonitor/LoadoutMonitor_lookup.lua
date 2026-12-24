@@ -15,7 +15,7 @@ local feats_symbol = {
 	Aura = "player_Feats_symbol_Aura",
 	Keystone = "player_Feats_symbol_Keystone",
 }
-local class_index = {"veteran","zealot","psyker","ogryn","adamant","broker","cryptic"}
+local class_index = {"veteran","zealot","psyker","ogryn","adamant","broker","cryptic","dauntless"}
 local feats_index = {"Ability","Blitz","Aura","Keystone"}
 local talents = {
 	veteran = {
@@ -61,6 +61,11 @@ local talents = {
 		Aura = {"cryptic_coherency_regen_aura_improved","cryptic_aura_weapon_improved","cryptic_ammo_aura"},
 		Keystone = {"cryptic_redline","cryptic_dissector","cryptic_overload_keystone"},
 	},
+	dauntless = {
+		Ability = {"dauntless_ability_holy_grenade","dauntless_ability_whip","dauntless_ability_banner",
+			"dauntless_ability_buff_drone","dauntless_ability_prayer","dauntless_ability_syringe"},
+		Keystone = {"dauntless_keystone_spell_slinger","dauntless_keystone_radiance","dauntless_keystone_auto_chastise"},
+	},
 }
 local noteworthy_talents = {
 	veteran = {
@@ -77,8 +82,10 @@ local noteworthy_talents = {
 			"cryptic_servo_skull_inject_ally",{200,77,255,46},
 		},	
 	},
+	dauntless = {
+		{"dauntless_ability_holy_grenade_smoke",{200,114, 168, 209}},
+	},
 }
-
 local trait_offsets = {
 	bless = {280,},
 	perk = {370,},

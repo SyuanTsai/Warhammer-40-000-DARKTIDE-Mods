@@ -54,7 +54,7 @@ local lobby_loadout = function(self,dt)
 					local archetype = profile.archetype and profile.archetype.name
 					local talents = profile.talents
 					if archetype and talents then
-						panel_content.loadout_intel_Keystone = check_selected_feat(talents,archetype,"Keystone","X")
+						panel_content.loadout_intel_Keystone = check_selected_feat(talents,archetype,"Keystone","X") or ""
 						panel_style.loadout_intel_Keystone.offset[1] = offset_Key[1]
 						panel_style.loadout_intel_Keystone.offset[2] = offset_Key[2]
 						panel_style.loadout_intel_Keystone.font_size = font_size_Key

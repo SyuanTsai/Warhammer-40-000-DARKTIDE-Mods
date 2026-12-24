@@ -96,7 +96,7 @@ local function GO(name)
 		}
 	end
 end
-local function GCC(class,ft,reset)
+local function GCC(class,ft,reset)	-- class chara	feat
 	local dv = {}
 	local str = mod:get(string.format("feat_custom_char_%s_%s",class,ft))
 	if reset then str = nil end
@@ -104,9 +104,12 @@ local function GCC(class,ft,reset)
 		if ft == "sphere_shield" then
 			dv[1] = mod:localize("def_psyker_sphere_shield") or "?"
 		else
-			for i = 1,#talents_index[class][ft] do
-				local t_name = talents_index[class][ft][i]
-				dv[i] = mod:localize("def_"..t_name) or "?"
+			local ft_t = talents_index[class][ft]
+			if ft_t then
+				for i = 1,#ft_t do
+					local t_name = ft_t[i]
+					dv[i] = mod:localize("def_"..t_name) or "?"
+				end
 			end
 		end
 		dv = table.concat(dv,",")
@@ -130,12 +133,19 @@ end
 for i = 1,#class_index do
 	local str = "feat_custom_char_"..class_index[i]
 	local index = next_other_index()
-	setting_other.sub_widgets[index] = GW({str.."_drop","game_class_name_"..class_index[i],"tooltip_expandcollapseswitch"},{cb = true},{
-		GW({str.."_Ability","custom_char_Ability"},{txt = GCC(class_index[i],"Ability")}),
-		GW({str.."_Blitz","custom_char_Blitz"},{txt = GCC(class_index[i],"Blitz")}),
-		GW({str.."_Aura","custom_char_Aura"},{txt = GCC(class_index[i],"Aura")}),
-		GW({str.."_Keystone","custom_char_Keystone"},{txt = GCC(class_index[i],"Keystone")}),
-	})
+	if class_index[i] == "dauntless" then
+		setting_other.sub_widgets[index] = GW({str.."_drop","game_class_name_"..class_index[i],"tooltip_expandcollapseswitch"},{cb = true},{
+			GW({str.."_Ability","custom_char_Ability"},{txt = GCC(class_index[i],"Ability")}),
+			GW({str.."_Keystone","custom_char_Keystone"},{txt = GCC(class_index[i],"Keystone")}),
+		})
+	else
+		setting_other.sub_widgets[index] = GW({str.."_drop","game_class_name_"..class_index[i],"tooltip_expandcollapseswitch"},{cb = true},{
+			GW({str.."_Ability","custom_char_Ability"},{txt = GCC(class_index[i],"Ability")}),
+			GW({str.."_Blitz","custom_char_Blitz"},{txt = GCC(class_index[i],"Blitz")}),
+			GW({str.."_Aura","custom_char_Aura"},{txt = GCC(class_index[i],"Aura")}),
+			GW({str.."_Keystone","custom_char_Keystone"},{txt = GCC(class_index[i],"Keystone")}),
+		})
+	end
 	if class_index[i] == "adamant" then
 		setting_other.sub_widgets[index].sub_widgets[5] = GW({str.."_Keystone_dog","custom_char_Keystone_dog"},{txt = GCC(class_index[i],"Keystone_dog")})
 	elseif class_index[i] == "psyker" then
@@ -146,7 +156,9 @@ setting_other.sub_widgets[next_other_index()] = GW({"id_reset_abb","setting_rese
 mod.reset_all_abbreviations = function()
 	for i = 1,#class_index do
 		for o = 1,#feats_index do
-			mod:set(string.format("feat_custom_char_%s_%s",class_index[i],feats_index[o]),GCC(class_index[i],feats_index[o],true))
+			if talents_index[class_index[i]][feats_index[o]] then
+				mod:set(string.format("feat_custom_char_%s_%s",class_index[i],feats_index[o]),GCC(class_index[i],feats_index[o],true))
+			end
 		end
 		if class_index[i] == "adamant" then
 			mod:set(string.format("feat_custom_char_%s_%s",class_index[i],"Keystone_dog"),GCC(class_index[i],"Keystone_dog",true))
