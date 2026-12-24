@@ -772,6 +772,13 @@
 - MOD 檔案名稱：ChestPreview 1736 1.1.4 2026-12-20T01-03Z oudzUuqUH
 - 手動維護最後下載日期：2026-12-21
 
+### [Havoc Faction Breed](https://www.nexusmods.com/warhammer40kdarktide/mods/973)
+    在浩劫終端機的地圖名稱旁顯示下一項任務的敵方陣營（血痂、渣滓或混合）。
+- MOD 網站最後更新日期：Last updated 28 June 2026, 08:33PM
+- MOD 版本：1
+- MOD 檔案名稱：HavocFaction 973 1 2026-06-28T12-31Z PhaYKhWov
+- 手動維護最後下載日期：2026-12-24
+
 # 遊戲內操作相關MOD
 
 ### [Compact Talent Tree](https://www.nexusmods.com/warhammer40kdarktide/mods/1774)
