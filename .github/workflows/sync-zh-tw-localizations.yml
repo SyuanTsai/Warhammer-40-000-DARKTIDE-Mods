@@ -86,10 +86,10 @@ jobs:
 
       - name: Configure cross-repo push access
         env:
-          SYNC_PAT: ${{ secrets.SYNC_PAT }}
+          SYNC_PAT: ${{ secrets.GH_DARKTIDE_MODS_ZHTW_SYNC_ACTIONS_PAT }}
         run: |
           if [ "$DRY_RUN" != "true" ] && [ -z "$SYNC_PAT" ]; then
-            echo "SYNC_PAT is required for non-dry-run cross-repo pushes."
+            echo "GH_DARKTIDE_MODS_ZHTW_SYNC_ACTIONS_PAT is required for non-dry-run cross-repo pushes."
             exit 1
           fi
 

@@ -43,5 +43,5 @@ jobs:
         shell: bash
         working-directory: skill/packages/claude-runner
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_DARKTIDE_MODS_AUTOMATION_ACTIONS_API_KEY }}
         run: python -B -m claude_runner.smoke --live

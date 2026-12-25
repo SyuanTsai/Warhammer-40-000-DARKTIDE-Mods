@@ -114,7 +114,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GOOGLE_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
           GDRIVE_PROCESSED_FOLDER_ID: ${{ vars.GDRIVE_PROCESSED_FOLDER_ID }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_DARKTIDE_MODS_AUTOMATION_ACTIONS_API_KEY }}
           SKILL_ROOT: ${{ github.workspace }}/.skill
           MOD_UPDATE_REVIEW_MODE: ${{ vars.MOD_UPDATE_REVIEW_MODE }}
           REVIEW_INPUT: ${{ inputs.review_mode }}

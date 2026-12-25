@@ -50,7 +50,7 @@ jobs:
         env:
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
-          NEXUS_API_KEY: ${{ secrets.NEXUS_API_KEY }}
+          NEXUS_API_KEY: ${{ secrets.NEXUSMODS_DARKTIDE_MODS_UPDATE_ACTIONS_API_KEY }}
           GDRIVE_UPLOAD_FOLDER_ID: ${{ vars.GDRIVE_UPLOAD_FOLDER_ID }}
           GDRIVE_PROCESSED_FOLDER_ID: ${{ vars.GDRIVE_PROCESSED_FOLDER_ID }}
           GDRIVE_UNRECOGNIZED_FOLDER_ID: ${{ vars.GDRIVE_UNRECOGNIZED_FOLDER_ID }}
@@ -92,7 +92,7 @@ jobs:
         shell: bash
         env:
           GOOGLE_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
-          NEXUS_API_KEY: ${{ secrets.NEXUS_API_KEY }}
+          NEXUS_API_KEY: ${{ secrets.NEXUSMODS_DARKTIDE_MODS_UPDATE_ACTIONS_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           MOD_UPDATE_ASSIGNEE: ${{ github.repository_owner }}
           GDRIVE_UPLOAD_FOLDER_ID: ${{ vars.GDRIVE_UPLOAD_FOLDER_ID }}

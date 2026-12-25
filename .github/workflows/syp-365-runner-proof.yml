@@ -138,7 +138,7 @@ jobs:
         id: formal
         if: steps.drill_gate.outcome == 'success'
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_DARKTIDE_MODS_AUTOMATION_ACTIONS_API_KEY }}
         working-directory: source
         run: |
           python -B "$MODS_DIR/scripts/syp365_proof_audit.py" source-guard
