@@ -92,6 +92,7 @@ local MODULE_PATH = "controlled_chaos/scripts/mods/controlled_chaos/modules/"
 local MODULE_NAMES = {
 	"havoc",
 	"enemy_buffs",
+	"blight_marks",
 	"visual_override",
 	"session",
 	"terminal_picker",
@@ -139,6 +140,7 @@ end
 mod.on_all_mods_loaded = function()
 	cc.guard("havoc label", cc.havoc.setup)
 	cc.guard("enemy buffs", cc.enemy_buffs.setup)
+	cc.guard("blight marks", cc.blight_marks.setup)
 end
 
 mod.update = function(dt)
@@ -152,6 +154,8 @@ mod.on_setting_changed = function(setting_id)
 		cc.guard("havoc difficulty", cc.session.refresh_havoc)
 	elseif cc.enemy_buffs.is_buff_setting(setting_id) then
 		cc.enemy_buffs.enforce_exclusive(setting_id)
+	elseif cc.blight_marks.is_mark_setting(setting_id) then
+		cc.guard("blight marks", cc.blight_marks.setup)
 	end
 end
 
