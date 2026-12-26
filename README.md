@@ -827,10 +827,10 @@
 
 ### [Solo Play (Havoc Update)](https://www.nexusmods.com/warhammer40kdarktide/mods/176)
     單人遊戲 - 支援浩劫模式
-- MOD 網站最後更新日期：Last updated 13 December 2026, 04:58PM
-- MOD 版本：2.7.4
-- MOD 檔案名稱：SoloPlay 176 2.7.4 2026-12-13T08-58Z X0p3C0wJ2.zip
-- 手動維護最後下載日期：2026-12-13
+- MOD 網站最後更新日期：Last updated 26 December 2026, 03:35AM
+- MOD 版本：2.8.0
+- MOD 檔案名稱：SoloPlay 176 2.8.0 2026-12-25T19-35Z IP0ifPbG1
+- 手動維護最後下載日期：2026-12-27
 - Nexus MOD ID: 176
 - Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/176
 - Nexus page version: 2.7.4
