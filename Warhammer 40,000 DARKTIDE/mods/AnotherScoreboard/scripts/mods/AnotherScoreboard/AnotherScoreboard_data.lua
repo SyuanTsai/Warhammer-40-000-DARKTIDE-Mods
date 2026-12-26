@@ -83,7 +83,7 @@ local function scoreboard_stat_widgets(section)
         local stat = scoreboard_stats[i]
         if stat.section == section then
             local definition = checkbox("show_scoreboard_stat_" .. stat.id, stat.id ~= "lesser_enemies_killed",
-                "scoreboard_stat_visibility_tooltip")
+                stat.tooltip or "scoreboard_stat_visibility_tooltip")
             definition.title = stat.label
             widgets[#widgets + 1] = definition
 

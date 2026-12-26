@@ -2,6 +2,7 @@ return {
     { key = "damage", stat_id = "damage_dealt", option = "live_stat_damage", header = "live_header_damage", format = "short" },
     { key = "kills", stat_id = "total_kills", option = "live_stat_kills", header = "live_header_kills", format = "count" },
     { key = "hp_lost", stat_id = "damage_taken", option = "live_stat_hp_lost", header = "live_header_hp_lost", format = "short", lower_better = true },
+    { key = "melee_attacks_blocked", stat_id = "melee_attacks_blocked", option = "live_stat_melee_attacks_blocked", header = "live_header_melee_attacks_blocked", format = "count" },
     { key = "lesser_kills", stat_id = "lesser_enemies_killed", option = "live_stat_lesser_kills", header = "live_header_lesser_kills", format = "count" },
     { key = "specials", stat_id = "specials_killed", option = "live_stat_specials", header = "live_header_specials", format = "count" },
     { key = "elites", stat_id = "elites_killed", option = "live_stat_elites", header = "live_header_elites", format = "count" },

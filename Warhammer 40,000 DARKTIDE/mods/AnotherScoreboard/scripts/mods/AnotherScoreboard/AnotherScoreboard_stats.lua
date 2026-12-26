@@ -148,6 +148,74 @@ local MELEE_PROFILES = {
     dauntless_holy_stun = true,
 }
 
+local FIXED_MELEE_ZONE = { id = "fixed_zone_melee", kind = "melee", accum = "add", ranked = false, hidden = true, sparse = true }
+local FIXED_ZONE = { id = "fixed_zone_ranged", kind = "ranged", accum = "add", ranked = false, hidden = true, sparse = true }
+local FIXED_MELEE_CRIT = { id = "fixed_crit_melee", kind = "melee", accum = "add", ranked = false, hidden = true, sparse = true }
+local FIXED_RANGED_CRIT = { id = "fixed_crit_ranged", kind = "ranged", accum = "add", ranked = false, hidden = true, sparse = true }
+local BOTH_RANGED = { kind = "ranged", both = true }
+local BOTH_MELEE = { kind = "melee", both = true }
+
+-- Movement impacts and automatic hits still deal damage and can set Highest hit.
+local EXCLUDE_FROM_HIT_RATES = {
+    ogryn_charge_impact = true,
+    ogryn_charge_impact_damage = true,
+    adamant_charge_impact = true,
+    zealot_dash_impact = true,
+    slide_knockdown = true,
+    ogryn_dodge_impact = true,
+    dauntless_whip = true,
+    dauntless_whip_flay = true,
+    maul_2h_p1_m1_special_shout = true,
+    dauntless_holy_stun = true,
+    psyker_smite_kill = true,
+    force_sword_push_followup_fling = true,
+    psyker_protectorate_channel_chain_lightning_activated = true,
+    psyker_protectorate_spread_chain_lightning_interval = true,
+    default_chain_lighting_interval = true,
+    -- Keep counts for targeting, shock ticks, dodge pushes and grenade contacts.
+    psyker_smite_stagger = BOTH_RANGED,
+    psyker_heavy_swings_shock = BOTH_RANGED,
+    -- Follow-up damage reuses the original contact. The game flags most of it sticky_attack
+    -- (see Stats.handle_attack), but not these.
+    sticky_dodge_push = BOTH_MELEE,
+    chordclaw_sticky = BOTH_MELEE,
+    chordclaw_sticky_dodge = BOTH_MELEE,
+    light_shovel_sticky = BOTH_MELEE,
+    heavy_shovel_sticky = BOTH_MELEE,
+    light_crowbar_sticky = BOTH_MELEE,
+    heavy_crowbar_sticky = BOTH_MELEE,
+    -- Opening hits that carry the flag.
+    light_chainaxe_active = false,
+    heavy_force_sword_flat = false,
+    frag_grenade_impact = BOTH_RANGED,
+    fire_grenade_impact = BOTH_RANGED,
+    krak_grenade_impact = BOTH_RANGED,
+    adamant_grenade_impact = BOTH_RANGED,
+    broker_flash_grenade_impact = BOTH_RANGED,
+    expedition_artillery_strike_grenade_impact = BOTH_RANGED,
+    ogryn_grenade_impact = BOTH_RANGED,
+    -- These profiles exclude just one rate. Keep both hit counts.
+    default_flamer_assault = FIXED_ZONE,
+    default_flamer_assault_burst = FIXED_ZONE,
+    default_flamer_pistol_assault = FIXED_ZONE,
+    default_flamer_pistol_assault_double = FIXED_ZONE,
+    default_flamer_pistol_assault_burst = FIXED_ZONE,
+    default_flamer_pistol_assault_burst_double = FIXED_ZONE,
+    default_warpfire_assault = FIXED_ZONE,
+    default_warpfire_assault_burst = FIXED_ZONE,
+    default_chain_lighting_attack = FIXED_ZONE,
+    forcesword_force_slash_low = FIXED_ZONE,
+    forcesword_force_slash_middle = FIXED_ZONE,
+    forcesword_force_slash_high = FIXED_ZONE,
+    chordclaw_main = FIXED_MELEE_CRIT,
+    chordclaw_stab_bleed = FIXED_MELEE_CRIT,
+    chordclaw_horizontal = FIXED_MELEE_CRIT,
+    ogryn_friendly_rock_impact = FIXED_RANGED_CRIT,
+    ogryn_grenade_box_impact = FIXED_RANGED_CRIT,
+    ogryn_grenade_box_cluster_impact = FIXED_RANGED_CRIT,
+    broker_missile_launcher_impact = FIXED_RANGED_CRIT,
+}
+
 local function _reported_attack_type(damage_profile, attack_type)
     local profile_name = damage_profile and damage_profile.name
     if profile_name and MELEE_PROFILES[profile_name] then
@@ -188,6 +256,18 @@ local NON_HIT_ATTACK_RESULTS = {
     dodged = true,
     blocked = true,
     shield_blocked = true,
+    -- A Vanguard's shield; a Bulwark's reports shield_blocked.
+    shield_absorbed = true,
+    redirected = true,
+}
+
+-- Results that take health without telling whether the enemy survived. A hit that breaks a Vanguard's
+-- shield at once also deals half the shield's health to the Vanguard, and is reported as absorbed even
+-- when that kills (damage_taken_calculation.lua, shield_breaker). "redirected" is the mod's own: the
+-- damage a Grudge Mark moved to another enemy (AnotherScoreboard_sourceless.lua).
+local UNCONFIRMED_HEALTH_RESULTS = {
+    shield_absorbed = true,
+    redirected = true,
 }
 
 local TOUGHNESS_ATTACK_RESULTS = {
@@ -474,22 +554,24 @@ local STAT_DEFS = {
 
     { id = "combat_utility",       label = "row_utility",              cat = "combat",       dir = "asc",  accum = "set", style = "main", no_values = true },
     { id = "headshots",            label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", style = "sub" },
-    { id = "headshots_melee",      label = "row_hits_melee",           cat = "combat",       dir = "asc",  accum = "add", parent = "headshots", style = "sub" },
-    { id = "headshots_ranged",     label = "row_hits_ranged",          cat = "combat",       dir = "asc",  accum = "add", parent = "headshots", style = "sub" },
-    { id = "weakspot_ratio_hits",  label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub" },
+    { id = "headshots_melee",      label = "row_hits_melee",           cat = "combat",       dir = "asc",  accum = "add", parent = "headshots", style = "sub", exclude = { FIXED_MELEE_ZONE } },
+    { id = "headshots_ranged",     label = "row_hits_ranged",          cat = "combat",       dir = "asc",  accum = "add", parent = "headshots", style = "sub", exclude = { FIXED_ZONE } },
+    { id = "weakspot_ratio_hits",  label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub", exclude = { FIXED_MELEE_ZONE, FIXED_ZONE } },
     { id = "melee_ranged_hits",    label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub" },
     { id = "critical_hits",        label = "row_critical_hits",        cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", style = "sub" },
-    { id = "critical_hits_melee",  label = "row_hits_melee",           cat = "combat",       dir = "asc",  accum = "add", parent = "critical_hits", style = "sub" },
-    { id = "critical_hits_ranged", label = "row_hits_ranged",          cat = "combat",       dir = "asc",  accum = "add", parent = "critical_hits", style = "sub" },
+    { id = "critical_hits_melee",  label = "row_hits_melee",           cat = "combat",       dir = "asc",  accum = "add", parent = "critical_hits", style = "sub", exclude = { FIXED_MELEE_CRIT } },
+    { id = "critical_hits_ranged", label = "row_hits_ranged",          cat = "combat",       dir = "asc",  accum = "add", parent = "critical_hits", style = "sub", exclude = { FIXED_RANGED_CRIT } },
     { id = "melee_hits",           label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub" },
     { id = "ranged_hits",          label = "row_headshots",            cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub" },
-    { id = "critical_ratio_hits",  label = "row_critical_hits",        cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub" },
+    { id = "critical_ratio_hits",  label = "row_critical_hits",        cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, ranked = false, style = "sub", exclude = { FIXED_MELEE_CRIT, FIXED_RANGED_CRIT } },
+    FIXED_MELEE_ZONE, FIXED_ZONE, FIXED_MELEE_CRIT, FIXED_RANGED_CRIT,
     { id = "enemies_staggered",    label = "row_enemies_staggered",    cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", style = "sub" },
     { id = "debuffs_applied",      label = "row_debuffs_applied",      cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", style = "sub" },
     { id = "enemies_staggered_weighted", label = "row_enemies_staggered", cat = "combat",       dir = "asc",  accum = "add", parent = "combat_utility", hidden = true, style = "sub" },
 
     { id = "survivability",        label = "row_survivability",        cat = "survival",     dir = "asc",  accum = "set", style = "main", no_values = true },
     { id = "damage_taken",         label = "row_damage_taken",         cat = "survival",     dir = "desc", accum = "diff", parent = "survivability", style = "sub" },
+    { id = "melee_attacks_blocked", label = "row_melee_attacks_blocked", cat = "survival",   dir = "asc",  accum = "add",  parent = "survivability", style = "sub" },
     { id = "downs_and_deaths",     label = "row_downs_and_deaths",     cat = "survival",     dir = "desc", accum = "add",  parent = "survivability", style = "sub" },
     { id = "downs",                label = "row_downs",                 cat = "survival",     dir = "desc", accum = "add",  parent = "downs_and_deaths", style = "sub" },
     { id = "deaths",               label = "row_deaths",                cat = "survival",     dir = "desc", accum = "add",  parent = "downs_and_deaths", style = "sub" },
@@ -779,9 +861,11 @@ end
 
 function Stats.ensure_entries(account_ids)
     for _, def in ipairs(STAT_DEFS) do
-        local d = _data[def.id]
-        for aid in pairs(account_ids) do
-            if not d[aid] then d[aid] = { value = 0, score = 0 } end
+        if not def.sparse then
+            local d = _data[def.id]
+            for aid in pairs(account_ids) do
+                if not d[aid] then d[aid] = { value = 0, score = 0 } end
+            end
         end
     end
 end
@@ -1095,6 +1179,20 @@ function Stats.kill_damage_values(stat_id)
     return values
 end
 
+function Stats.hit_percentage(numerator_id, denominator_id, aid)
+    local numerator, denominator = _data[numerator_id][aid], _data[denominator_id][aid]
+    if not numerator or not denominator or numerator.score == 0 then return 0 end
+    local matches, hits = numerator.score, denominator.score
+    local excluded = _def_by_id[numerator_id].exclude
+    if excluded then
+        for i = 1, #excluded do
+            local entry = _data[excluded[i].id][aid]
+            if entry then hits, matches = hits - entry.value, matches - entry.score end
+        end
+    end
+    return hits > 0 and matches / hits * 100 or 0
+end
+
 function Stats.hit_percentage_values(stat_id)
     local detail = HIT_DETAIL_STATS[stat_id]
     local numerator_id = detail and stat_id or stat_id == "headshots" and "weakspot_ratio_hits"
@@ -1104,14 +1202,9 @@ function Stats.hit_percentage_values(stat_id)
     end
 
     local values = {}
-    local numerator = _data[numerator_id]
-    local denominator = _data[detail and detail.denominator or "melee_ranged_hits"]
-
-    for aid, denominator_entry in pairs(denominator) do
-        local hits = denominator_entry.score or 0
-        local numerator_entry = numerator[aid]
-        local matching_hits = numerator_entry and numerator_entry.score or 0
-        values[aid] = hits > 0 and matching_hits / hits * 100 or 0
+    local denominator_id = detail and detail.denominator or "melee_ranged_hits"
+    for aid in pairs(_data[denominator_id]) do
+        values[aid] = Stats.hit_percentage(numerator_id, denominator_id, aid)
     end
 
     return values
@@ -1322,7 +1415,8 @@ end
 -- Returns the damage that came off the unit's health. Non-player hits also call this.
 function Stats.apply_enemy_damage(attacked_unit, damage, attack_result, enemy_health, breed)
     local actual = damage or 0
-    if attack_result ~= "damaged" and attack_result ~= "died" then
+    if attack_result ~= "damaged" and attack_result ~= "died"
+        and not (actual > 0 and UNCONFIRMED_HEALTH_RESULTS[attack_result]) then
         return actual
     end
 
@@ -1365,6 +1459,15 @@ function Stats.apply_enemy_damage(attacked_unit, damage, attack_result, enemy_he
     return actual
 end
 
+-- Only these hidden pairs use value for excluded attempts and score for excluded successes.
+local function _exclude_from_rate(def, aid, matched)
+    local data = _data[def.id]
+    local entry = data[aid] or { value = 0, score = 0 }
+    entry.value = entry.value + 1
+    if matched then entry.score = entry.score + 1 end
+    data[aid] = entry
+end
+
 -- known_breed: the attacked unit's breed when the caller already read it.
 function Stats.handle_attack(aid, damage_profile, attacked_unit, hit_weakspot, damage, attack_result, attack_type, enemy_health, is_critical_strike, known_breed)
     if not attacked_unit then
@@ -1373,7 +1476,12 @@ function Stats.handle_attack(aid, damage_profile, attacked_unit, hit_weakspot, d
 
     attack_type = _reported_attack_type(damage_profile, attack_type)
 
-    if hit_weakspot then
+    -- Haymaker and Hyper-Critical report a second hit for the enemy's full health.
+    -- Keep its damage and kill credit. Hyper-Critical shares the default profile.
+    local profile_name = damage_profile and damage_profile.name
+    local execute = attack_type == "melee" and (profile_name == "killing_blow"
+        or (profile_name == "default" and is_critical_strike and attack_result == "died"))
+    if hit_weakspot and not execute then
         Stats.record("headshots", aid, 1)
     end
 
@@ -1390,11 +1498,18 @@ function Stats.handle_attack(aid, damage_profile, attacked_unit, hit_weakspot, d
     -- damage, not as the player's own ranged hits.
     local companion_attack = is_companion_attack(damage_profile, attack_type)
     local melee_or_ranged = not companion_attack and (attack_type == "melee" or attack_type == "ranged")
-    if melee_or_ranged and (damage or 0) > 0 then
+    local weapon_hit = melee_or_ranged and not execute
+    if weapon_hit and (damage or 0) > 0 and attack_result ~= "redirected" then
         -- The reported damage, overkill included.
         Stats.record("highest_hit", aid, damage)
     end
-    if melee_or_ranged and not NON_HIT_ATTACK_RESULTS[attack_result] then
+    local eligible = weapon_hit and not NON_HIT_ATTACK_RESULTS[attack_result]
+    ---@type table|boolean|nil
+    local skipped = eligible and EXCLUDE_FROM_HIT_RATES[profile_name]
+    if skipped == nil and damage_profile and damage_profile.sticky_attack then
+        skipped = BOTH_MELEE
+    end
+    if eligible and skipped ~= true then
         local melee = attack_type == "melee"
         Stats.record("melee_ranged_hits", aid, 1)
         Stats.record(melee and "melee_hits" or "ranged_hits", aid, 1)
@@ -1402,13 +1517,22 @@ function Stats.handle_attack(aid, damage_profile, attacked_unit, hit_weakspot, d
             Stats.record("weakspot_ratio_hits", aid, 1)
             Stats.record(melee and "headshots_melee" or "headshots_ranged", aid, 1)
         end
-        if is_critical_strike and (damage or 0) > 0 then
+        local crit = is_critical_strike and (damage or 0) > 0
+        if crit then
             Stats.record("critical_ratio_hits", aid, 1)
             Stats.record(melee and "critical_hits_melee" or "critical_hits_ranged", aid, 1)
         end
+        if skipped and skipped.kind == attack_type then
+            if skipped == FIXED_ZONE or skipped.both then
+                _exclude_from_rate(melee and FIXED_MELEE_ZONE or FIXED_ZONE, aid, hit_weakspot)
+            end
+            if skipped ~= FIXED_ZONE then
+                _exclude_from_rate(melee and FIXED_MELEE_CRIT or FIXED_RANGED_CRIT, aid, crit)
+            end
+        end
     end
 
-    if is_critical_strike and (damage or 0) > 0 then
+    if is_critical_strike and not execute and (damage or 0) > 0 then
         Stats.record("critical_hits", aid, 1)
     end
 
@@ -1421,7 +1545,7 @@ function Stats.handle_attack(aid, damage_profile, attacked_unit, hit_weakspot, d
     local actual = Stats.apply_enemy_damage(attacked_unit, damage, attack_result, enemy_health, breed)
 
     local boss_result = nil
-    local dot_stat_id = damage_profile and DOT_PROFILES[damage_profile.name]
+    local dot_stat_id = DOT_PROFILES[profile_name]
     Stats.record("damage_dealt", aid, actual)
     if melee_or_ranged and attack_type == "ranged" then
         Stats.record("ranged_damage", aid, actual)
