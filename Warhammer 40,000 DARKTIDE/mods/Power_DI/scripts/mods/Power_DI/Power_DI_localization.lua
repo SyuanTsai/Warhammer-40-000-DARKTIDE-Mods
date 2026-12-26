@@ -181,6 +181,26 @@ return {
 		["zh-cn"] = "强制 Power DI 跳过缓存，从零开始生成报告",
 		["zh-tw"] = "強制 Power DI 跳過快取，從頭開始生成報告",
 	},
+	auto_expand_report_title = {
+		en = "Auto expand first report level",
+		["zh-cn"] = "自动展开报告的第一层",
+		["zh-tw"] = "自動展開報表的第一層",
+	},
+	auto_expand_report_tooltip = {
+		en = "Expand the first level under each visible value when a report loads.",
+		["zh-cn"] = "加载报告时，展开每个可见数值下的第一层。",
+		["zh-tw"] = "載入報表時，展開每個可見數值下的第一層。",
+	},
+	auto_expand_report_single = {
+		en = "Single-value reports",
+		["zh-cn"] = "单数值报告",
+		["zh-tw"] = "單數值報表",
+	},
+	auto_expand_report_all = {
+		en = "All reports",
+		["zh-cn"] = "所有报告",
+		["zh-tw"] = "所有報表",
+	},
 	open_ui_on_end_screen_title = {
 		en = "Open Power DI on end screen",
 		["zh-cn"] = "在结算界面打开 Power DI",
@@ -383,6 +403,11 @@ return {
 		["zh-cn"] = "数字",
 		["zh-tw"] = "數字",
 	},
+	mloc_edit_item_format_duration = {
+		en = "Duration",
+		["zh-cn"] = "时长",
+		["zh-tw"] = "時長",
+	},
 	mloc_edit_item_format_percent = {
 		en = "Percent",
 		["zh-cn"] = "百分比",
@@ -437,6 +462,11 @@ return {
 		en = "Count",
 		["zh-cn"] = "计数",
 		["zh-tw"] = "計數",
+	},
+	mloc_edit_item_type_max = {
+		en = "Maximum",
+		["zh-cn"] = "最大值",
+		["zh-tw"] = "最大值",
 	},
 	mloc_edit_item_formula = {
 		en = "Formula:",
@@ -500,15 +530,20 @@ return {
 		["zh-cn"] = "玩家技能报告",
 		["zh-tw"] = "玩家技能報告",
 	},
+	mloc_dataset_player_ability_preview = {
+		en = "Observed player abilities",
+		["zh-cn"] = "观测到的玩家技能",
+		["zh-tw"] = "觀測到的玩家技能",
+	},
 	mloc_player_buffs_report = {
 		en = "Player buffs report",
 		["zh-cn"] = "玩家状态效果报告",
 		["zh-tw"] = "玩家 Buff 報告",
 	},
 	mloc_player_shots_blocked_report = {
-		en = "Player shots blocked report",
-		["zh-cn"] = "玩家射击受阻报告",
-		["zh-tw"] = "玩家射擊阻擋報告",
+		en = "Friendly-fire shot contacts",
+		["zh-cn"] = "友军射击命中",
+		["zh-tw"] = "友軍誤擊命中",
 	},
 
 	--Dataset template names
@@ -556,6 +591,11 @@ return {
 		en = "Player buffs",
 		["zh-cn"] = "玩家状态效果",
 		["zh-tw"] = "玩家狀態效果",
+	},
+	mloc_dataset_player_buff_uptime = {
+		en = "Player buff uptime",
+		["zh-cn"] = "玩家状态效果覆盖率",
+		["zh-tw"] = "玩家狀態效果覆蓋率",
 	},
 
 	--Custom lookup table values
@@ -819,25 +859,160 @@ return {
 		["zh-cn"] = "状态",
 		["zh-tw"] = "狀態",
 	},
+	mloc_observed_state_time = {
+		en = "Observed state time",
+		["zh-cn"] = "观测到的状态时长",
+		["zh-tw"] = "觀測到的狀態時長",
+	},
+	state_entries = {
+		en = "State entries",
+		["zh-cn"] = "进入状态次数",
+		["zh-tw"] = "進入狀態次數",
+	},
+	observed_state_seconds = {
+		en = "Observed state seconds",
+		["zh-cn"] = "观测到的状态秒数",
+		["zh-tw"] = "觀測到的狀態秒數",
+	},
 	mloc_interactions = {
 		en = "Interactions",
 		["zh-cn"] = "交互",
 		["zh-tw"] = "互動",
+	},
+	mloc_successful_interactions = {
+		en = "Successful interactions",
+		["zh-cn"] = "成功交互",
+		["zh-tw"] = "成功互動",
+	},
+	mloc_interaction_assistance = {
+		en = "Teammate assistance",
+		["zh-cn"] = "协助队友",
+		["zh-tw"] = "協助隊友",
+	},
+	mloc_interaction_objectives = {
+		en = "Mission objectives",
+		["zh-cn"] = "任务目标",
+		["zh-tw"] = "任務目標",
+	},
+	mloc_interaction_other = {
+		en = "Other interactions",
+		["zh-cn"] = "其他交互",
+		["zh-tw"] = "其他互動",
+	},
+	mloc_interaction_unknown_teammate = {
+		en = "Unknown teammate",
+		["zh-cn"] = "未知队友",
+		["zh-tw"] = "未知隊友",
+	},
+	mloc_interaction_unknown_object = {
+		en = "Unknown objective object",
+		["zh-cn"] = "未知任务物体",
+		["zh-tw"] = "未知任務物件",
 	},
 	mloc_total_tags = {
 		en = "Total tags",
 		["zh-cn"] = "总标记",
 		["zh-tw"] = "總標記次數",
 	},
+	tags_placed = {
+		en = "Tags placed",
+		["zh-cn"] = "发出的标记",
+		["zh-tw"] = "發出的標記",
+	},
+	tag_replies_received = {
+		en = "Replies received",
+		["zh-cn"] = "收到的回复",
+		["zh-tw"] = "收到的回覆",
+	},
+	target_kind = {
+		en = "Target kind",
+		["zh-cn"] = "标记目标类别",
+		["zh-tw"] = "標記目標類別",
+	},
+	mloc_tag_position = {
+		en = "Position pings",
+		["zh-cn"] = "地点标记",
+		["zh-tw"] = "地點標記",
+	},
+	mloc_tag_known_target = {
+		en = "Known targets",
+		["zh-cn"] = "已识别目标",
+		["zh-tw"] = "已識別目標",
+	},
+	mloc_tag_unresolved_target = {
+		en = "Unresolved targets",
+		["zh-cn"] = "未识别目标",
+		["zh-tw"] = "未識別目標",
+	},
 	mloc_suppression = {
 		en = "Suppression",
 		["zh-cn"] = "压制",
 		["zh-tw"] = "壓制",
 	},
+	mloc_observed_suppression = {
+		en = "Observed suppression effects",
+		["zh-cn"] = "观测到的压制效果",
+		["zh-tw"] = "觀測到的壓制效果",
+	},
+	mloc_suppression_low = {
+		en = "Low",
+		["zh-cn"] = "低",
+		["zh-tw"] = "低",
+	},
+	mloc_suppression_high = {
+		en = "High",
+		["zh-cn"] = "高",
+		["zh-tw"] = "高",
+	},
+	mloc_suppression_authority = {
+		en = "New effects (host)",
+		["zh-cn"] = "新效果（主机）",
+		["zh-tw"] = "新效果（主機）",
+	},
+	mloc_suppression_network = {
+		en = "Received effects (may include join sync)",
+		["zh-cn"] = "接收到的效果（可能包含加入同步）",
+		["zh-tw"] = "接收到的效果（可能包含加入同步）",
+	},
+	mloc_suppression_legacy = {
+		en = "Older recording (source unknown)",
+		["zh-cn"] = "旧记录（来源未知）",
+		["zh-tw"] = "舊記錄（來源未知）",
+	},
 	mloc_blocked_attacks = {
 		en = "Blocked attacks",
 		["zh-cn"] = "格挡攻击",
 		["zh-tw"] = "格擋攻擊",
+	},
+	mloc_block_outcome_held = {
+		en = "Blocks held",
+		["zh-cn"] = "格挡成功",
+		["zh-tw"] = "格擋成功",
+	},
+	mloc_block_outcome_broken = {
+		en = "Guard breaks",
+		["zh-cn"] = "格挡被破",
+		["zh-tw"] = "格擋被破",
+	},
+	mloc_block_outcome_unknown = {
+		en = "Unknown outcome",
+		["zh-cn"] = "未知结果",
+		["zh-tw"] = "未知結果",
+	},
+	mloc_block_attack_melee = {
+		en = "Melee",
+		["zh-cn"] = "近战",
+		["zh-tw"] = "近戰",
+	},
+	mloc_block_attack_ranged = {
+		en = "Ranged",
+		["zh-cn"] = "远程",
+		["zh-tw"] = "遠程",
+	},
+	mloc_observed_slot_time = {
+		en = "Observed time held",
+		["zh-cn"] = "观测到的持用时长",
+		["zh-tw"] = "觀測到的持用時長",
 	},
 	mloc_slot_changes = {
 		en = "Slot changes",
@@ -849,15 +1024,185 @@ return {
 		["zh-cn"] = "玩家技能",
 		["zh-tw"] = "玩家技能",
 	},
+	mloc_ability_observed_uses = {
+		en = "Observed uses",
+		["zh-cn"] = "观测到的使用次数",
+		["zh-tw"] = "觀測到的使用次數",
+	},
+	mloc_ability_charges_spent = {
+		en = "Charges spent",
+		["zh-cn"] = "消耗的技能次数",
+		["zh-tw"] = "消耗的技能次數",
+	},
+	mloc_ability_legacy_events = {
+		en = "Legacy ability observations",
+		["zh-cn"] = "旧版技能观测记录",
+		["zh-tw"] = "舊版技能觀測記錄",
+	},
+	mloc_ability_unknown = {
+		en = "Ability unknown",
+		["zh-cn"] = "技能未知",
+		["zh-tw"] = "技能未知",
+	},
+	mloc_ability_variant_overhand = {
+		en = "Overhand",
+		["zh-cn"] = "高抛",
+		["zh-tw"] = "高拋投擲",
+	},
+	mloc_ability_variant_underhand = {
+		en = "Underhand",
+		["zh-cn"] = "低抛",
+		["zh-tw"] = "低拋投擲",
+	},
+	mloc_ability_variant_left = {
+		en = "Left",
+		["zh-cn"] = "左侧",
+		["zh-tw"] = "左側",
+	},
+	mloc_ability_variant_right = {
+		en = "Right",
+		["zh-cn"] = "右侧",
+		["zh-tw"] = "右側",
+	},
+	mloc_ability_variant_instant = {
+		en = "Instant",
+		["zh-cn"] = "瞬发",
+		["zh-tw"] = "瞬發",
+	},
+	mloc_ability_variant_charged = {
+		en = "Charged",
+		["zh-cn"] = "蓄力",
+		["zh-tw"] = "蓄力",
+	},
+	mloc_ability_variant_uncharged = {
+		en = "Uncharged",
+		["zh-cn"] = "未蓄力",
+		["zh-tw"] = "未蓄力",
+	},
+	mloc_ability_variant_aimed = {
+		en = "Aimed",
+		["zh-cn"] = "瞄准",
+		["zh-tw"] = "瞄準",
+	},
+	mloc_ability_variant_zoomed = {
+		en = "Zoomed",
+		["zh-cn"] = "放大瞄准",
+		["zh-tw"] = "放大瞄準",
+	},
+	mloc_ability_variant_flamethrower = {
+		en = "Flamethrower (mode unknown)",
+		["zh-cn"] = "喷火（模式未知）",
+		["zh-tw"] = "火焰噴射器（模式未知）",
+	},
+	mloc_ability_variant_flame_cone = {
+		en = "Cone flame",
+		["zh-cn"] = "锥形喷火",
+		["zh-tw"] = "錐形噴火",
+	},
+	mloc_ability_variant_flame_circle = {
+		en = "Circular flame",
+		["zh-cn"] = "环形喷火",
+		["zh-tw"] = "環形噴火",
+	},
+	mloc_ability_variant_injection_close = {
+		en = "Close-range injection",
+		["zh-cn"] = "近距离注射",
+		["zh-tw"] = "近距離注射",
+	},
+	mloc_ability_variant_injection_lunge = {
+		en = "Lunging injection",
+		["zh-cn"] = "突进注射",
+		["zh-tw"] = "突進注射",
+	},
+	mloc_ability_variant_inject_ally = {
+		en = "Ally injection",
+		["zh-cn"] = "为队友注射",
+		["zh-tw"] = "為隊友注射",
+	},
+	mloc_ability_variant_target_first = {
+		en = "Primary (target first)",
+		["zh-cn"] = "主要（先锁定）",
+		["zh-tw"] = "主要（先鎖定目標）",
+	},
+	mloc_ability_variant_charge_first = {
+		en = "Secondary (charge first)",
+		["zh-cn"] = "次要（先蓄力）",
+		["zh-tw"] = "次要（先蓄力）",
+	},
+	mloc_ability_variant_unknown = {
+		en = "Variant unknown",
+		["zh-cn"] = "使用方式未知",
+		["zh-tw"] = "使用方式未知",
+	},
 	mloc_buff_events = {
 		en = "Buff events",
 		["zh-cn"] = "状态效果事件",
 		["zh-tw"] = "狀態效果事件",
 	},
+	mloc_buff_events_legacy = {
+		en = "Buff events (legacy recording)",
+		["zh-cn"] = "状态效果事件（旧版记录）",
+		["zh-tw"] = "增益事件（舊版記錄）",
+	},
+	mloc_buff_observed_uptime = {
+		en = "Buff uptime (%% of observed gameplay)",
+		["zh-cn"] = "状态效果覆盖率（占已观测游戏时间的百分比）",
+		["zh-tw"] = "增益覆蓋率（占已觀測遊戲時間的 %%）",
+	},
+	mloc_buff_stack_threshold = {
+		en = "Stack %d+",
+		["zh-cn"] = "%d 层及以上",
+		["zh-tw"] = "%d 層以上",
+	},
+	mloc_buff_no_uptime = {
+		en = "No buff uptime observed",
+		["zh-cn"] = "未观测到状态效果",
+		["zh-tw"] = "未觀測到增益效果",
+	},
+	Talent = {
+		en = "Talent",
+		["zh-cn"] = "天赋",
+		["zh-tw"] = "天賦",
+	},
+	Generic = {
+		en = "Generic",
+		["zh-cn"] = "通用",
+		["zh-tw"] = "通用",
+	},
+	buff_activity_type = {
+		en = "Activity type",
+		["zh-cn"] = "激活类型",
+		["zh-tw"] = "啟用類型",
+	},
+	mloc_buff_activity_passive = {
+		en = "Passive",
+		["zh-cn"] = "被动常驻",
+		["zh-tw"] = "被動常駐",
+	},
+	mloc_buff_activity_timed_or_proc = {
+		en = "Timed / proc",
+		["zh-cn"] = "限时／触发",
+		["zh-tw"] = "限時／觸發",
+	},
+	mloc_buff_activity_conditional = {
+		en = "Conditional",
+		["zh-cn"] = "条件激活",
+		["zh-tw"] = "條件啟用",
+	},
+	mloc_buff_activity_unknown = {
+		en = "Unknown",
+		["zh-cn"] = "未知",
+		["zh-tw"] = "未知",
+	},
+	stack_level = {
+		en = "Stack level",
+		["zh-cn"] = "叠加层数",
+		["zh-tw"] = "疊加層數",
+	},
 	mloc_player_shots_blocked = {
-		en = "Player shots blocked",
-		["zh-cn"] = "玩家射击受阻",
-		["zh-tw"] = "玩家射擊受阻",
+		en = "Friendly-fire shot contacts",
+		["zh-cn"] = "友军射击命中",
+		["zh-tw"] = "友軍射擊接觸",
 	},
 	--Dataset field labels
 	attacker_player = {
@@ -869,6 +1214,41 @@ return {
 		en = "Defending player",
 		["zh-cn"] = "防御者玩家",
 		["zh-tw"] = "防禦者玩家",
+	},
+	defender_state = {
+		en = "Defender state",
+		["zh-cn"] = "防御者状态",
+		["zh-tw"] = "防禦者狀態",
+	},
+	defender_state_category = {
+		en = "Defender state category",
+		["zh-cn"] = "防御者状态分类",
+		["zh-tw"] = "防禦者狀態分類",
+	},
+	defender_state_source = {
+		en = "State capture timing",
+		["zh-cn"] = "状态采集时机",
+		["zh-tw"] = "狀態擷取時機",
+	},
+	mloc_defender_state_before_damage = {
+		en = "Before damage",
+		["zh-cn"] = "受伤前",
+		["zh-tw"] = "傷害前",
+	},
+	mloc_defender_state_observed = {
+		en = "Observed on report receipt",
+		["zh-cn"] = "收到攻击报告时",
+		["zh-tw"] = "收到報告時觀測",
+	},
+	mloc_defender_state_unknown = {
+		en = "Unknown",
+		["zh-cn"] = "未知",
+		["zh-tw"] = "未知",
+	},
+	mloc_defender_state_knocked_down = {
+		en = "Downed",
+		["zh-cn"] = "倒地",
+		["zh-tw"] = "倒地",
 	},
 	damage_efficiency = {
 		en = "Damage efficiency",
@@ -1035,6 +1415,11 @@ return {
 		["zh-cn"] = "交互物玩家",
 		["zh-tw"] = "交互物玩家",
 	},
+	interaction_category = {
+		en = "Interaction category",
+		["zh-cn"] = "交互类别",
+		["zh-tw"] = "互動類別",
+	},
 	interaction_type = {
 		en = "Interaction type",
 		["zh-cn"] = "交互类型",
@@ -1091,6 +1476,11 @@ return {
 		["zh-cn"] = "敌人名称",
 		["zh-tw"] = "敵人名稱",
 	},
+	block_outcome = {
+		en = "Block outcome",
+		["zh-cn"] = "格挡结果",
+		["zh-tw"] = "格擋結果",
+	},
 	enemy_attack_type = {
 		en = "Enemy attack type",
 		["zh-cn"] = "敌人攻击类型",
@@ -1130,6 +1520,16 @@ return {
 		en = "Ability type",
 		["zh-cn"] = "技能类型",
 		["zh-tw"] = "技能類型",
+	},
+	ability_name = {
+		en = "Ability",
+		["zh-cn"] = "技能",
+		["zh-tw"] = "技能",
+	},
+	use_variant = {
+		en = "Use variant",
+		["zh-cn"] = "使用方式",
+		["zh-tw"] = "使用方式",
 	},
 	charge_delta = {
 		en = "Charge delta",

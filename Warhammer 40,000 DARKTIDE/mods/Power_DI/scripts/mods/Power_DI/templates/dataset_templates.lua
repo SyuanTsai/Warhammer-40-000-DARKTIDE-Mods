@@ -1,6 +1,7 @@
 local ItemUtils = require("scripts/utilities/items")
 local mod = get_mod("Power_DI")
 local new_attack_hp_estimate = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\modules\attack_hp_estimate]])
+local player_ability_preview = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\modules\player_ability_preview]])
 
 local dataset_templates
 
@@ -31,6 +32,7 @@ local attack_reports = function(data)
     local combatants, categories = {}, {}
     local minion_categories = data.lookup_proxies.minion_categories
     local damage_categories = data.lookup_proxies.damage_categories
+    local player_state_categories = data.lookup_proxies.player_state_categories
 
     local function combatant(uuid)
         if not uuid then return end
@@ -86,6 +88,12 @@ local attack_reports = function(data)
         if defender and defender.profiled then
             row.defender_player, row.defender_name = defender.character_id, defender.name
         end
+        if row.defender_state then
+            row.defender_state_category = player_state_categories and player_state_categories[row.defender_state] or "mloc_other"
+        elseif defender and defender.player then
+            row.defender_state, row.defender_state_source = "unknown", "unknown"
+            row.defender_state_category = "mloc_defender_state_unknown"
+        end
         row.attacker_is_local_player = local_character_id ~= nil and row.attacker_player == local_character_id and 1 or 0
         row.defender_is_local_player = local_character_id ~= nil and row.defender_player == local_character_id and 1 or 0
         row.killed = raw.attack_result == "died" and 1 or 0
@@ -118,42 +126,50 @@ local attack_reports = function(data)
     return build()
 end
 
-local player_status = function(data)
-    local PlayerProfiles = {}
-    local player_state_categories = data.lookup_proxies.player_state_categories
-    return data:append_dataset("PlayerUnitStatus")
-    :next(
-        function()
-            return data:iterate_datasource("PlayerProfiles",
-            function(k,v)
-                PlayerProfiles[k] = v
-            end
-        )
-        end
-    )
-    :next(
-        function()
-            return data:iterate_dataset(
-                function(k,v)
-                    local player_profile_lookup = PlayerProfiles[v.player_unit_uuid]
-                    v.player_name = player_profile_lookup and player_profile_lookup.name
-                    v.player = player_profile_lookup and player_profile_lookup.character_id
-                    
-                    local state_name = v.state_name
-                    v.state_category = player_state_categories[state_name] or "mloc_other"
-                    v.state_name = string.gsub(state_name,"_", " ")
-                    v.player_unit_uuid = nil
-                    v.player_unit_position = nil
+local function player_status(data)
+    local profiles = data.datasources.PlayerProfiles or {}
+    local categories = data.lookup_proxies.player_state_categories
+    local last_by_unit = {}
+
+    return data:append_dataset("PlayerUnitStatus"):next(function()
+        return data:iterate_dataset(function(_, row)
+            local unit, state, time = row.player_unit_uuid, row.state_name, row.time
+            local profile = profiles[unit]
+            row.player_name = profile and profile.name
+            row.player = profile and profile.character_id
+            row.state_entries = 0
+
+            local named = type(state) == "string" and state ~= "" and state ~= "dummy"
+            if unit then
+                if named and type(time) == "number" and time >= 0 and time < math.huge then
+                    local last = last_by_unit[unit]
+                    -- First observations (including new recording segments) only set a baseline.
+                    if last and row.previous_state_name == last.state and state ~= last.state and time >= last.row.time then
+                        last.row.observed_state_seconds = time - last.row.time
+                        row.state_entries = 1
+                    end
+                    if not last then
+                        last = {}
+                        last_by_unit[unit] = last
+                    end
+                    last.state, last.row = state, row
+                else
+                    last_by_unit[unit] = nil
                 end
-            )
-        end
-    )
-    :next(
-        function()
-            data:complete_dataset()
-        end
-    )
+            end
+
+            row.state_category = categories and categories[state] or "mloc_other"
+            if type(state) == "string" then row.state_name = state:gsub("_", " ") end
+            row.player_unit_uuid, row.player_unit_position = nil, nil
+        end)
+    end):next(function() data:complete_dataset() end)
 end
+
+local teammate_interactions = {revive = true, rescue = true, remove_net = true, pull_up = true}
+local objective_interactions = {
+    decoding = true, setup_decoding = true, scanning = true, servo_skull = true, servo_skull_activator = true,
+    setup_breach_charge = true, luggable_socket = true, door_control_panel = true, expedition_loot_converter = true,
+}
 
 local player_interactions = function(data)
     local PlayerProfiles = {}
@@ -172,29 +188,32 @@ local player_interactions = function(data)
         return data:iterate_dataset(
             function(k,v)
                 local interactor_profile_lookup = PlayerProfiles[v.interactor_unit_uuid]
-                local interaction_type = v.interaction_type and string.gsub(v.interaction_type,"_"," ")
+                local kind = v.interaction_type
+                local assistance = teammate_interactions[kind]
+                local objective = objective_interactions[kind]
+                v.interaction_category = assistance and "mloc_interaction_assistance"
+                    or objective and "mloc_interaction_objectives" or "mloc_interaction_other"
                 v.interactor_name = interactor_profile_lookup and interactor_profile_lookup.name
                 v.interactor_player = interactor_profile_lookup and interactor_profile_lookup.character_id
 
                 local interactee_unit_uuid = v.interactee_unit_uuid
                 local interactee_lookup = UnitSpawnerManager[interactee_unit_uuid]
-                if interactee_lookup then
-                    local interactee_player_profile_lookup = PlayerProfiles[interactee_unit_uuid]
-                    if interactee_player_profile_lookup then
-                        v.interactee_name = interactee_player_profile_lookup.name
-                        v.interactee_player = interactee_player_profile_lookup.character_id
-                    else
-                        local unit_name = interactee_lookup.unit_name
-                        v.interactee_name = unit_name and string.gsub(unit_name,"_"," ")
-                    end
-                else
-                    v.interactee_name = interaction_type or "Level unit"
+                local target_profile = PlayerProfiles[interactee_unit_uuid]
+                local unit_name = interactee_lookup and interactee_lookup.unit_name
+                v.interaction_type = kind and kind:gsub("_", " ")
+                if target_profile then
+                    v.interactee_player = target_profile.character_id
+                    v.interactee_name = target_profile.name
                 end
-                v.interaction_type = interaction_type
+                if not v.interactee_name or v.interactee_name == "" then
+                    v.interactee_name = assistance and "mloc_interaction_unknown_teammate"
+                        or unit_name and unit_name:gsub("_", " ")
+                        or objective and "mloc_interaction_unknown_object"
+                        or v.interaction_type or "Level unit"
+                end
 
                 v.interactor_unit_uuid = nil
                 v.interactor_unit_position = nil
-                v.interactor_unit_uuid = nil
                 v.interactee_unit_position = nil
             end
         )
@@ -227,14 +246,29 @@ local tagging = function(data)
                 local tagger_profile_lookup = PlayerProfiles[v.tagger_unit_uuid]
                 v.player_name = tagger_profile_lookup and tagger_profile_lookup.name
                 v.player = tagger_profile_lookup and tagger_profile_lookup.character_id
+                local replier = PlayerProfiles[v.replier_unit_uuid]
+                v.replier_player = replier and replier.character_id
+                v.replier_name = replier and replier.name
+                v.tags_placed = v.event == "set_smart_tag" and 1 or 0
+                -- Hot-join rows contain a reply snapshot, not new reply callbacks.
+                v.tag_replies_received = v.event == "smart_tag_reply" and v.replier_unit_uuid ~= nil
+                    and v.replier_unit_uuid ~= v.tagger_unit_uuid
+                    and (not v.replier_player or v.replier_player ~= v.player) and 1 or 0
                 
                 v.tagger_unit_uuid = nil
                 v.tagger_unit_position = nil
 
                 local target_lookup = UnitSpawnerManager[v.target_unit_uuid]
-                if target_lookup then
-                    local unit_name = target_lookup.unit_name
-                    local minion_lookup = unit_name and minion_categories[unit_name]
+                local target_profile = PlayerProfiles[v.target_unit_uuid]
+                local unit_name = target_lookup and target_lookup.unit_name
+                if v.template_name == "location_ping" or (not v.target_unit_uuid and v.target_location) then
+                    v.target_kind = "mloc_tag_position"
+                elseif target_profile and target_profile.name then
+                    v.target_kind = "mloc_tag_known_target"
+                    v.target_name = target_profile.name
+                elseif unit_name and unit_name ~= "" then
+                    v.target_kind = "mloc_tag_known_target"
+                    local minion_lookup = minion_categories and minion_categories[unit_name]
                     if minion_lookup then
                         v.target_name = minion_lookup.display_name
                         v.target_type = minion_lookup.type
@@ -246,9 +280,7 @@ local tagging = function(data)
                         v.target_class = target_name
                     end
                 else
-                    v.target_name = "Level unit"
-                    v.target_type = "Level unit"
-                    v.target_class = "Level unit"
+                    v.target_kind = "mloc_tag_unresolved_target"
                 end
                 
                 v.target_unit_uuid = nil
@@ -291,6 +323,8 @@ local player_suppression = function(data)
                 v.player_name = profile and profile.name
                 v.player = profile and profile.character_id
                 v.suppression_type = string.gsub(v.mood_type, "_", " ")
+                v.suppression_severity = v.mood_type == "suppression_low" and "low" or "high"
+                v.suppression_source = v.suppression_source or "legacy"
                 v.player_unit_uuid = nil
                 v.player_unit_position = nil
                 v.mood_type = nil
@@ -323,6 +357,14 @@ local blocked_attacks = function(data)
                 v.player_name = player_profile_lookup and player_profile_lookup.name
                 v.player = player_profile_lookup and player_profile_lookup.character_id
 
+                if v.block_broken == true then
+                    v.block_outcome = "broken"
+                elseif v.block_broken == false then
+                    v.block_outcome = "held"
+                else
+                    v.block_outcome = "unknown"
+                end
+
                 local enemy_lookup = UnitSpawnerManager[v.attacking_unit_uuid]
                 if enemy_lookup then
                     local enemy_name = enemy_lookup.unit_name
@@ -353,40 +395,48 @@ local blocked_attacks = function(data)
 end
 
 local slots = function(data)
-    local PlayerProfiles = {}
-    return data:append_dataset("VisualLoadoutSystem")
-    :next(
-        function()
-            return data:iterate_datasource("PlayerProfiles",
-            function(k,v)
-                PlayerProfiles[k] = v
-            end
-        )
-        end
-    )
-    :next(function()
-        return data:iterate_dataset(
-            function(k,v)
-                local player_profile_lookup = PlayerProfiles[v.player_unit_uuid]
-                v.player_name = player_profile_lookup and player_profile_lookup.name
-                v.player = player_profile_lookup and player_profile_lookup.character_id
+    local profiles = data.datasources.PlayerProfiles or {}
+    local by_unit = {}
+    return data:append_dataset("VisualLoadoutSystem"):next(function()
+        return data:iterate_dataset(function(_, row)
+            local unit, event, slot, time = row.player_unit_uuid, row.event, row.slot_name, row.time
+            local profile = profiles[unit]
+            row.player_name = profile and profile.name
+            row.player = profile and profile.character_id
 
-                local event = v.event
-                v.event = event and string.gsub(event,"_"," ")
-                local slot_name = v.slot_name
-                v.slot_name = slot_name and string.gsub(slot_name,"_"," ")
-
-                v.player_unit_uuid = nil
-                v.player_unit_position = nil
+            local wield = event == "player_wield_slot" or event == "player_wield_slot_local"
+            local unwield = event == "player_unwield_slot" or event == "player_unwield_slot_local"
+            if unit and (wield or unwield) then
+                local state = by_unit[unit]
+                if type(slot) ~= "string" or slot == "" or type(time) ~= "number"
+                    or not (time >= 0 and time < math.huge) then
+                    by_unit[unit] = nil
+                else
+                    if not state or time < state.last_time then
+                        state = {}
+                        by_unit[unit] = state
+                    end
+                    local held = state.held
+                    if held and (wield or slot == state.slot) then
+                        -- Only credit an interval bounded by slot observations.
+                        held.observed_slot_seconds = time - held.time
+                        state.held = nil
+                    end
+                    if wield then
+                        -- The first wield can be join sync, not a switch. Unwield does
+                        -- not erase the previous wielded slot or count as a switch.
+                        row.slot_changes = state.slot and state.slot ~= slot and 1 or 0
+                        state.slot, state.held = slot, row
+                    end
+                    state.last_time = time
+                end
             end
-        )
-    end
-    )
-    :next(
-        function()
-            data:complete_dataset()
-        end
-    )
+
+            row.event = event and event:gsub("_", " ")
+            row.slot_name = type(slot) == "string" and slot:gsub("_", " ") or nil
+            row.player_unit_uuid, row.player_unit_position = nil, nil
+        end)
+    end):next(function() data:complete_dataset() end)
 end
 
 local player_abilities = function(data)
@@ -410,9 +460,11 @@ local player_abilities = function(data)
                 v.player = player_profile_lookup and player_profile_lookup.character_id
 
                 local event_type
-                if v.charge_delta > 0 then
+                local delta = v.charge_delta
+                -- Experimental cast rows do not carry a charge delta.
+                if delta and delta > 0 then
                     event_type = "mloc_ability_charge_gained"
-                elseif v.charge_delta < 0 then
+                elseif delta and delta < 0 then
                     event_type = "mloc_ability_charge_used"
                 end
                 v.event_type = event_type
@@ -431,12 +483,22 @@ local player_abilities = function(data)
     )
 end
 
+local buff_item_slots = {"slot_primary", "slot_secondary", "slot_attachment_1", "slot_attachment_2", "slot_attachment_3"}
+local buff_item_types = {WEAPON_MELEE = "mloc_melee_weapon", WEAPON_RANGED = "mloc_ranged_weapon", GADGET = "mloc_curio"}
+
+local function visit_item_buffs(lookups, item, entries, visit, kind)
+    local master_items, traits, templates = lookups.MasterItems, lookups.weapon_trait_templates, lookups.BuffTemplates
+    for _, entry in ipairs(entries or {}) do
+        local definition = master_items and master_items[entry.id]
+        local trait = definition and definition.trait and traits[definition.trait]
+        local id = trait and trait.buffs and next(trait.buffs)
+        local buff = id and templates[id]
+        if buff and buff.name then visit(buff, item, definition, entry, kind) end
+    end
+end
+
 local player_buffs = function(data)
     local profiles, player_items = {}, {}
-    local slots = {"slot_primary", "slot_secondary", "slot_attachment_1", "slot_attachment_2", "slot_attachment_3"}
-    local types = {WEAPON_MELEE = "mloc_melee_weapon", WEAPON_RANGED = "mloc_ranged_weapon", GADGET = "mloc_curio"}
-    local master_items = data.lookup_proxies.MasterItems
-    local traits = data.lookup_proxies.weapon_trait_templates
     local templates = data.lookup_proxies.BuffTemplates
     local talents = data.lookup_proxies.buff_to_talent
     local talent_sources = data.lookup_proxies.talent_sources
@@ -455,35 +517,24 @@ local player_buffs = function(data)
             profiles[key] = profile
             local slot_items, unique_items = {}, {}
             player_items[key] = {slots = slot_items, unique = unique_items}
-            for _, slot_name in ipairs(slots) do
+            for _, slot_name in ipairs(buff_item_slots) do
                 local slot = profile.loadout and profile.loadout[slot_name]
                 local item = slot and slot.__master_item
                 if item then
                     local by_slot = {}
                     slot_items[slot_name] = by_slot
-                    local function add(entries, kind)
-                        for _, entry in ipairs(entries or {}) do
-                            local definition = master_items and master_items[entry.id]
-                            local trait = definition and definition.trait and traits[definition.trait]
-                            local id = trait and trait.buffs and next(trait.buffs)
-                            local buff = id and templates[id]
-                            if buff and buff.name then
-                                local display = kind == "Perk"
-                                    and ItemUtils.trait_description(definition, entry.rarity, entry.value)
-                                    or ItemUtils.display_name(definition)
-                                if kind == "Perk" then display = string.gsub(display, "%%", " percent") end
-                                local value = {item_type = types[item.item_type], item_display_name = item.display_name,
-                                    type = kind, display_name = display, icon = definition.icon}
-                                record_item(by_slot, unique_items, buff.name, value)
-                                local child = buff.child_buff_template
-                                if child and child ~= buff.name then
-                                    record_item(by_slot, unique_items, child, value)
-                                end
-                            end
-                        end
+                    local function add(buff, item, definition, entry, kind)
+                        local display = kind == "Perk" and ItemUtils.trait_description(definition, entry.rarity, entry.value)
+                            or ItemUtils.display_name(definition)
+                        if kind == "Perk" then display = string.gsub(display, "%%", " percent") end
+                        local value = {item_type = buff_item_types[item.item_type], item_display_name = item.display_name,
+                            type = kind, display_name = display, icon = definition.icon}
+                        record_item(by_slot, unique_items, buff.name, value)
+                        local child = buff.child_buff_template
+                        if child and child ~= buff.name then record_item(by_slot, unique_items, child, value) end
                     end
-                    add(item.perks, "Perk")
-                    add(item.traits, "Blessing")
+                    visit_item_buffs(data.lookup_proxies, item, item.perks, add, "Perk")
+                    visit_item_buffs(data.lookup_proxies, item, item.traits, add, "Blessing")
                 end
             end
         end)
@@ -545,6 +596,106 @@ local player_buffs = function(data)
     end):next(function() data:complete_dataset() end)
 end
 
+local function player_buff_uptime(data)
+    local source = data.datasources.PlayerBuffUptime
+    local prefix = source and #source or 0
+    return data:run_builtin(function(data, must_yield)
+        local function positive_finite(value)
+            return type(value) == "number" and value > 0 and value < math.huge
+        end
+        local function nonempty(value)
+            return type(value) == "string" and value ~= ""
+        end
+        local players = {}
+        for i = 1, prefix do
+            if must_yield() then coroutine.yield() end
+            local block = source[i]
+            if block.kind == "block" and nonempty(block.player) and positive_finite(block.observed_seconds) then
+                local player = players[block.player]
+                if not player then
+                    player = {observed = 0, buffs = {}}
+                    players[block.player] = player
+                end
+                player.observed = player.observed + block.observed_seconds
+                if nonempty(block.player_name) then player.name = block.player_name end
+                for template_name, histogram in pairs(block.buffs) do
+                    if must_yield() then coroutine.yield() end
+                    local totals = player.buffs[template_name]
+                    for key, seconds in pairs(histogram) do
+                        if must_yield() then coroutine.yield() end
+                        local level = tonumber(key)
+                        if level and level > 0 and level % 1 == 0 and positive_finite(seconds) then
+                            if not totals then
+                                totals = {highest = 0}
+                                player.buffs[template_name] = totals
+                            end
+                            totals[level] = (totals[level] or 0) + seconds
+                            if level > totals.highest then totals.highest = level end
+                        end
+                    end
+                end
+            end
+        end
+        local lookups, output = data.lookup_proxies, data.dataset
+        local templates, talents, activity_types = lookups.BuffTemplates, lookups.buff_to_talent, lookups.buff_activity_types
+        if next(players) and lookups.MasterItems then
+            local categories
+            local function record(name, category)
+                local previous = categories[name]
+                categories[name] = (previous == nil or previous == category) and category or false
+            end
+            local function add(buff, item)
+                local category = buff_item_types[item.item_type]
+                if not category then return end
+                record(buff.name, category)
+                if buff.child_buff_template then record(buff.child_buff_template, category) end
+            end
+            for _, profile in pairs(data.datasources.PlayerProfiles or {}) do
+                if must_yield() then coroutine.yield() end
+                local player = players[profile.character_id]
+                if player and profile.loadout then
+                    categories = player.item_categories or {}
+                    player.item_categories = categories
+                    for _, slot_name in ipairs(buff_item_slots) do
+                        local slot = profile.loadout[slot_name]
+                        local item = slot and slot.__master_item
+                        if item then
+                            visit_item_buffs(lookups, item, item.perks, add)
+                            visit_item_buffs(lookups, item, item.traits, add)
+                        end
+                    end
+                end
+            end
+        end
+        for id, player in pairs(players) do
+            if must_yield() then coroutine.yield() end
+            for name, bins in pairs(player.buffs) do
+                local template = templates and templates[name]
+                local label = template and template.display_title
+                if not nonempty(label) then label = template and template.title end
+                if not nonempty(label) then label = name:gsub("_", " ") end
+                local gear = player.item_categories and player.item_categories[name]
+                local talent = (talents and talents[name]) or (template and template.buff_category == "talents")
+                local activity_type = activity_types and activity_types[name] or "unknown"
+                -- Uptime merges same-template stacks; conflicting sources cannot be split afterwards.
+                local category = gear == nil and talent and "Talent" or gear and not talent and gear or "Generic"
+                local active = 0
+                for level = bins.highest, 1, -1 do
+                    if must_yield() then coroutine.yield() end
+                    active = active + (bins[level] or 0)
+                    output[#output + 1] = {
+                        player = id, player_name = player.name, template_name = name, buff_label = label,
+                        source_category = category,
+                        buff_activity_type = activity_type,
+                        stack_level = level, active_seconds = active, observed_seconds = player.observed,
+                        uptime = math.min(active / player.observed, 1),
+                    }
+                end
+            end
+        end
+    end):next(function() data:complete_dataset() end)
+end
+
 dataset_templates = {
     attack_reports = {
         name = "mloc_dataset_attack_reports",
@@ -563,6 +714,9 @@ dataset_templates = {
             defender_player = "player",
             attacker_is_local_player = "number",
             defender_is_local_player = "number",
+            defender_state = "string",
+            defender_state_source = "string",
+            defender_state_category = "string",
             damage_efficiency = "string",
             weakspot_hit = "number",
             defender_faction = "string",
@@ -609,6 +763,8 @@ dataset_templates = {
             state_name = "string",
             previous_state_name = "string",
             time = "number",
+            state_entries = "number",
+            observed_state_seconds = "number",
         },
     },
     player_interactions = {
@@ -624,6 +780,7 @@ dataset_templates = {
             interactee_name = "string",
             interactor_player = "player",
             interactee_player = "player",
+            interaction_category = "string",
             interaction_type = "string",
             event = "string",
             result = "string",
@@ -646,8 +803,14 @@ dataset_templates = {
             target_name = "string",
             target_type = "string",
             target_class = "string",
+            target_kind = "string",
             event = "string",
             tag_type = "string",
+            tags_placed = "number",
+            tag_replies_received = "number",
+            replier_player = "player",
+            replier_name = "string",
+            reply_name = "string",
             reason = "string",
             time = "number",
             tag_id = "number",
@@ -664,6 +827,8 @@ dataset_templates = {
             player_name = "string",
             player = "player",
             suppression_type = "string",
+            suppression_severity = "string",
+            suppression_source = "string",
             time = "number",
         }
     },
@@ -679,6 +844,8 @@ dataset_templates = {
         legend = {
             player_name = "string",
             player = "player",
+            block_outcome = "string",
+            attack_type = "string",
             enemy_name = "string",
             enemy_attack_type = "string",
             enemy_faction = "string",
@@ -701,6 +868,8 @@ dataset_templates = {
             player = "player",
             event = "string",
             slot_name = "string",
+            slot_changes = "number",
+            observed_slot_seconds = "number",
             time = "number",
         }
     },
@@ -719,6 +888,30 @@ dataset_templates = {
             event_type = "string",
             time = "number",
         }
+    },
+    player_ability_preview = {
+        name = "mloc_dataset_player_ability_preview",
+        dataset_function = player_ability_preview,
+        uses_game_build = true,
+        required_datasources = {"PlayerAbilities", "PlayerAbilityCoverage", "PlayerProfiles"},
+        legend = {
+            player = "player",
+            player_name = "string",
+            ability_type = "string",
+            ability_name = "string",
+            ability_label = "string",
+            use_variant = "string",
+            observed_uses = "number",
+            charges_spent = "number",
+            legacy_ability_events = "number",
+            capture_source = "string",
+            evidence_kind = "string",
+            action_name = "string",
+            previous_action_name = "string",
+            skull_order_mode = "string",
+            detector_template = "string",
+            time = "number",
+        },
     },
     player_buffs = {
         name = "mloc_dataset_player_buffs",
@@ -749,6 +942,25 @@ dataset_templates = {
             event = "string",
             time = "number",
         }
+    },
+    player_buff_uptime = {
+        name = "mloc_dataset_player_buff_uptime",
+        dataset_function = player_buff_uptime,
+        uses_game_build = true,
+        uses_master_items = true,
+        required_datasources = {"PlayerBuffUptime", "PlayerProfiles"},
+        legend = {
+            player = "player",
+            player_name = "string",
+            template_name = "string",
+            buff_label = "string",
+            source_category = "string",
+            buff_activity_type = "string",
+            stack_level = "number",
+            active_seconds = "number",
+            observed_seconds = "number",
+            uptime = "number",
+        },
     },
 }
 

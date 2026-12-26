@@ -1,4 +1,5 @@
 local mod = get_mod("Power_DI")
+local stock_buff_report = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\modules\stock_buff_report]])
 
 local report_templates
 
@@ -71,19 +72,12 @@ report_templates = {
         dataset_name = "mloc_dataset_attack_reports",
         report_type = "pivot_table",
         columns = {"defender_player"},
-        rows = {"attacker_type", "attacker_class"},
+        rows = {"defender_state_category", "defender_state", "attacker_type", "attacker_class"},
         values = {
             {
                 field_name = "damage",
                 type = "sum",
                 label = "mloc_reported_damage",
-                visible = true,
-                format = "number"
-            },
-            {
-                field_name = "health_damage",
-                type = "sum",
-                label = "mloc_confirmed_hp_loss",
                 visible = true,
                 format = "number"
             },
@@ -102,7 +96,7 @@ report_templates = {
             {
                 field_name = "defender_name",
                 type = "count",
-                label = mod:localize("mloc_player_shots_blocked"),
+                label = "mloc_player_shots_blocked",
                 visible = true,
                 format = "number"
             },
@@ -118,31 +112,25 @@ report_templates = {
         dataset_name = "mloc_dataset_player_status", 
         report_type = "pivot_table",
         columns = {"player"},
-        rows = {"state_category", "state_name",},
+        rows = {"state_category", "state_name"},
         values = {
-            {
-                field_name = "state_name",
-                type = "count",
-                label = mod:localize("mloc_states"),
-                visible = true,
-                format = "number"
-            },
+            {field_name = "observed_state_seconds", type = "sum", label = "mloc_observed_state_time",
+                visible = true, format = "duration"},
+            {field_name = "state_entries", type = "sum", label = "state_entries", visible = true, format = "number"},
         },
-        filters = {
-            "player ~ nil"
-        },
+        filters = {'arg1.player ~ nil and arg1.state_name ~ nil and arg1.state_name ~ "" and arg1.state_name ~ "dummy"'},
     },
     player_interactions_report = {
         name = "mloc_player_interactions_report",
         dataset_name = "mloc_dataset_player_interactions",
         report_type = "pivot_table",
         columns = {"interactor_player"},
-        rows = {"interaction_type", "interactee_name"},
+        rows = {"interaction_category", "interaction_type", "interactee_name"},
         values = {
             {
                 field_name = "interaction_type",
                 type = "count",
-                label = mod:localize("mloc_interactions"),
+                label = "mloc_successful_interactions",
                 visible = true,
                 format = "number"
             },
@@ -156,31 +144,24 @@ report_templates = {
         dataset_name = "mloc_dataset_tagging",
         report_type = "pivot_table",
         columns = {"player"},
-        rows = {"tag_type", "target_type", "target_class", "target_name"},
+        rows = {"target_kind", "tag_type", "target_type", "target_class", "target_name"},
         values = {
-            {
-                field_name = "target_name",
-                type = "count",
-                label = mod:localize("mloc_total_tags"),
-                visible = true,
-                format = "number"
-            },
+            {field_name = "tags_placed", type = "sum", label = "tags_placed", visible = true, format = "number"},
+            {field_name = "tag_replies_received", type = "sum", label = "tag_replies_received", visible = true, format = "number"},
         },
-        filters = {
-            "event = \"set smart tag\" and player ~ nil"
-        },
+        filters = {"arg1.player ~ nil and (arg1.tags_placed = 1 or arg1.tag_replies_received = 1)"},
     },
     player_suppression_report = {
         name = "mloc_player_suppression_report",
         dataset_name = "mloc_dataset_player_supression",
         report_type = "pivot_table",
         columns = {"player"},
-        rows = {"suppression_type"},
+        rows = {"suppression_severity"},
         values = {
             {
                 field_name = "player",
                 type = "count",
-                label = mod:localize("mloc_suppression"),
+                label = "mloc_observed_suppression",
                 visible = true,
                 format = "number"
             },
@@ -192,12 +173,12 @@ report_templates = {
         dataset_name = "mloc_dataset_blocked_attacks",
         report_type = "pivot_table",
         columns = {"player"},
-        rows = {"enemy_type", "enemy_class", "enemy_name"},
+        rows = {"block_outcome", "attack_type", "enemy_type", "enemy_class", "enemy_name"},
         values = {
             {
                 field_name = "player",
                 type = "count",
-                label = mod:localize("mloc_blocked_attacks"),
+                label = "mloc_blocked_attacks",
                 visible = true,
                 format = "number"
             },
@@ -209,53 +190,27 @@ report_templates = {
         dataset_name = "mloc_dataset_slot_events",
         report_type = "pivot_table",
         columns = {"player"},
-        rows = {"slot_name", "event"},
+        rows = {"slot_name"},
         values = {
-            {
-                field_name = "player",
-                type = "count",
-                label = mod:localize("mloc_slot_changes"),
-                visible = true,
-                format = "number"
-            },
+            {field_name = "slot_changes", type = "sum", label = "mloc_slot_changes", visible = true, format = "number"},
+            {field_name = "observed_slot_seconds", type = "sum", label = "mloc_observed_slot_time",
+                visible = true, format = "duration"},
         },
-        filters = {"player ~ nil"},
+        filters = {"arg1.player ~ nil and arg1.slot_changes ~ nil"},
     },
     player_abilities_report = {
         name = "mloc_player_abilities_report",
-        dataset_name = "mloc_dataset_player_abilities",
+        dataset_name = "mloc_dataset_player_ability_preview",
         report_type = "pivot_table",
         columns = {"player"},
-        rows = {"ability_type"},
+        rows = {"ability_type", "ability_name", "use_variant"},
         values = {
-            {
-                field_name = "player",
-                type = "count",
-                label = mod:localize("mloc_player_abilities"),
-                visible = true,
-                format = "number"
-            },
+            {field_name = "observed_uses", type = "sum", label = "mloc_ability_observed_uses", visible = true, format = "number"},
+            {field_name = "legacy_ability_events", type = "sum", label = "mloc_ability_legacy_events", visible = true, format = "number"},
         },
-        filters = {'arg1.event_type = "mloc_ability_charge_used" and arg1.player ~ nil'},
+        filters = {"arg1.player ~ nil"},
     },
-    player_buffs_report = {
-        name = "mloc_player_buffs_report",
-        --label = "Player buffs report",
-        dataset_name = "mloc_dataset_player_buffs",
-        report_type = "pivot_table",
-        columns = {"player"},
-        rows = {"source_category", "source_name", "event", "template_name"},
-        values = {
-            {
-                field_name = "player",
-                type = "count",
-                label = mod:localize("mloc_buff_events"),
-                visible = true,
-                format = "number"
-            },
-        },
-        filters = {"player ~ nil"},
-    },
+    player_buffs_report = stock_buff_report.uptime,
 }
 
 return report_templates
