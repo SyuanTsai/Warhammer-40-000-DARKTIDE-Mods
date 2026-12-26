@@ -140,6 +140,7 @@ local _enemy_aggro_targets = setmetatable({}, { __mode = "k" })
 local _aggro_baseline_pending = false
 local _aggro_sequence_order = 0
 local _unit_to_player = setmetatable({}, { __mode = "k" })
+local _departed_owners = setmetatable({}, { __mode = "k" })
 
 local _boss_popup_queue = {}
 local _boss_popup_active = nil
@@ -505,6 +506,7 @@ local function _clear_unit_runtime_caches()
     table_clear(mod.current_ammo)
     table_clear(mod.pending_ammo_pickups)
     table_clear(_unit_to_player)
+    table_clear(_departed_owners)
     _Sourceless.reset()
     table_clear(_enemy_aggro_targets)
 end
@@ -686,19 +688,22 @@ end
 local function _player_from_unit(unit)
     if not unit then return nil end
     local cached = _unit_to_player[unit]
-    if cached then return cached end
+    if cached and not rawget(cached, "__deleted") then return cached end
     -- The game passes the Player itself as a debuff's owner_unit in places (Purifying Flame,
     -- dauntless_buff_templates: `local player_unit = template_context.player`). The host sees it
     -- on the debuff and as the attacker of its ticks; a client gets neither (Sourceless).
-    if type(unit) == "table" and type(unit.account_id) == "function" then return unit end
+    if type(unit) == "table" then
+        if rawget(unit, "__deleted") then return _departed_owners[unit] end
+        if type(unit.account_id) == "function" then return unit end
+    end
 
     local player_unit_spawn = Managers.state and Managers.state.player_unit_spawn
     local owner = player_unit_spawn and player_unit_spawn:owner(unit)
-    if owner then
+    if owner and not rawget(owner, "__deleted") then
         _unit_to_player[unit] = owner
         return owner
     end
-    return nil
+    return _departed_owners[unit]
 end
 
 local function _account_id(player)
@@ -958,10 +963,10 @@ local function _gameplay_time()
     return time_manager and time_manager:has_timer("gameplay") and time_manager:time("gameplay") or nil
 end
 
-local function _player_archetype_name(player)
-    local profile = player and player:profile()
+local function _report_archetype_and_talents(player)
+    local profile = player:profile()
 
-    return profile and profile.archetype and profile.archetype.name or nil
+    return profile and profile.archetype and profile.archetype.name, profile and profile.talents
 end
 
 local function _buff_owner_unit(...)
@@ -1670,7 +1675,7 @@ local ALPHABETICAL_ROW_PARENTS = {
 local SCOREBOARD_HEADING_CHILDREN = {
     damage_details = { "dot_damage", "damage_to_bosses" },
     combat_utility = { "headshots", "critical_hits", "enemies_staggered", "debuffs_applied" },
-    survivability = { "damage_taken", "downs_and_deaths", "times_disabled", "healthstation_uses" },
+    survivability = { "damage_taken", "melee_attacks_blocked", "downs_and_deaths", "times_disabled", "healthstation_uses" },
     survival_utility = { "combat_ability_uses", "enemies_aggroed", "coherency_uptime" },
 }
 
@@ -2128,13 +2133,7 @@ function mod.get_live_scoreboard_rows(out)
                 local elapsed = mod.get_scoreboard_duration()
                 value = elapsed > 0 and (entry and entry.score or 0) / (elapsed / 60) or 0
             elseif stat.numerator_stat_id and stat.denominator_stat_id then
-                local numerator_data = _Stats.data_for(stat.numerator_stat_id)
-                local denominator_data = _Stats.data_for(stat.denominator_stat_id)
-                local numerator_entry = numerator_data and numerator_data[aid]
-                local denominator_entry = denominator_data and denominator_data[aid]
-                local numerator = numerator_entry and numerator_entry.score or 0
-                local denominator = denominator_entry and denominator_entry.score or 0
-                value = denominator > 0 and numerator / denominator * 100 or 0
+                value = _Stats.hit_percentage(stat.numerator_stat_id, stat.denominator_stat_id, aid)
             else
                 local coherency_time = _coherency_time[aid] or 0
                 local eligible_time = _coherency_eligible_time[aid] or 0
@@ -2985,6 +2984,9 @@ local function _hook_minion_buff_extension(MinionBuffExtension)
             -- Its ticks lose their attacker when the owner unit is destroyed before the debuff ends.
             _Sourceless.on_dot_created(self._unit, template_name, aid)
         end
+        if index then
+            _Sourceless.on_minion_buff(self._unit, template_name, owner_unit, _gameplay_time())
+        end
 
         if not group and (aid or sourceless) then
             group = _debuff_group_for_template(template, true)
@@ -3010,7 +3012,33 @@ _Sourceless.set_recorder(function(stat_id, aid, value)
     end
 end)
 
+-- Damage a Grudge Mark moved from the boss a player hit. A kill by it is reported by the death manager only.
+_Sourceless.set_redirector(function(aid, target, amount, damage_profile, attack_type)
+    if _Stats and HEALTH_ALIVE[target] then
+        mod._last_hitter_account_id[target] = aid
+        _Stats.handle_attack(aid, damage_profile, target, false, amount, "redirected", attack_type, mod._enemy_health)
+    end
+end)
+
 mod:hook_require("scripts/extension_systems/buff/minion_buff_extension", _hook_minion_buff_extension)
+
+-- Both the server and WeaponSystem.rpc_player_blocked_attack call this once per block.
+do
+    local Block = mod:original_require("scripts/utilities/attack/block")
+    local WeaponTemplate = mod:original_require("scripts/utilities/weapon/weapon_template")
+
+    mod:hook_safe(Block, "player_blocked_attack", function(target_unit, _attacker, _position, block_broken, weapon_template, attack_type)
+        if attack_type ~= "melee" or block_broken or not weapon_template or not WeaponTemplate.is_melee(weapon_template) then
+            return
+        end
+
+        local player = _player_from_unit(target_unit)
+        local aid = player and _account_id(player)
+        if aid then
+            mod.record_stat("melee_attacks_blocked", aid, 1)
+        end
+    end)
+end
 
 mod:hook(CLASS.AttackReportManager, "add_attack_result",
 function(func, self, damage_profile, attacked_unit, attacking_unit,
@@ -3019,9 +3047,10 @@ function(func, self, damage_profile, attacked_unit, attacking_unit,
     local player = _player_from_unit(attacking_unit)
     local aid = player and _account_id(player)
     if attacked_unit and player then
-        local archetype_name = _player_archetype_name(player)
+        local archetype_name, talents = _report_archetype_and_talents(player)
         if _Sourceless.tracks_archetype(archetype_name) then
-            _Sourceless.on_attack(attacked_unit, aid, archetype_name, player, _gameplay_time())
+            _Sourceless.on_attack(attacked_unit, aid, archetype_name, talents, _gameplay_time(),
+                attack_result ~= "died" and attack_type or nil)
         end
     end
     local attacked_data = attacked_unit and ScriptUnit.has_extension(attacked_unit, "unit_data_system")
@@ -3039,6 +3068,10 @@ function(func, self, damage_profile, attacked_unit, attacking_unit,
             _boss_popup_queue[#_boss_popup_queue + 1] = boss_result
             _pump_boss_popup_queue()
         end
+        if attacked_breed and attacked_breed.is_boss and (damage or 0) > 0 then
+            _Sourceless.on_boss_hit(attacked_unit, attacked_breed, aid, damage, damage_profile, attack_type,
+                _gameplay_time())
+        end
     elseif _Stats and attacked_unit and Breed.is_minion(attacked_breed) then
         -- Poxburster blasts and other non-player hits still take health off the balance.
         _Stats.apply_enemy_damage(attacked_unit, damage, attack_result, mod._enemy_health, attacked_breed)
@@ -3046,9 +3079,9 @@ function(func, self, damage_profile, attacked_unit, attacking_unit,
     local attacked_player = Breed.is_player(attacked_breed) and _player_from_unit(attacked_unit) or nil
     if attacked_player and attacking_unit and not player then
         -- A talent can put a debuff with no owner on the enemy that hits its player.
-        local archetype_name = _player_archetype_name(attacked_player)
+        local archetype_name, talents = _report_archetype_and_talents(attacked_player)
         if _Sourceless.tracks_victim(archetype_name) then
-            _Sourceless.on_victim(attacking_unit, _account_id(attacked_player), archetype_name, attacked_player,
+            _Sourceless.on_victim(attacking_unit, _account_id(attacked_player), archetype_name, talents,
                 _gameplay_time())
         end
     end
@@ -3435,9 +3468,29 @@ end)
 mod:hook("PlayerManager", "remove_player",
 function(func, self, peer_id, local_player_id)
     local time_manager = Managers.time
-    if not _end_player_snapshot and _is_in_mission() and time_manager and time_manager:has_timer("main") then
-        local player = self:player(peer_id, local_player_id)
-        if player and player:is_human_controlled() then
+    local player = self:player(peer_id, local_player_id)
+    if player and _is_in_mission() then
+        -- Late reports need the same account and talent checks, even for a grenade cloud.
+        -- Keep only those facts. The game deletes the player inside remove_player.
+        local aid = _account_id(player)
+        local archetype, talents = _report_archetype_and_talents(player)
+        local profile = { archetype = { name = archetype }, talents = {} }
+        for talent in pairs(talents or {}) do profile.talents[talent] = true end
+        local owner = {
+            account_id = function() return aid end,
+            profile = function() return profile end,
+        }
+        _departed_owners[player] = owner
+        -- A projectile may not have reported its first hit yet.
+        for unit in pairs(player.owned_units) do _departed_owners[unit] = owner end
+        for unit, cached in pairs(_unit_to_player) do
+            if cached == player then
+                _unit_to_player[unit] = nil
+                _departed_owners[unit] = owner
+            end
+        end
+
+        if not _end_player_snapshot and time_manager and time_manager:has_timer("main") and player:is_human_controlled() then
             local snapshot = _player_snapshot(player)
             mod._late_players.remember(mod._late_departures, snapshot, time_manager:time("main"))
             if snapshot then
@@ -3526,8 +3579,8 @@ mod.update = function(dt)
     if not _is_hub() then
         local players = player_mgr:human_players() or {}
         mod._sync_player_roster(players)
-        _sample_combat_ability_uses(players)
         mod._forced_assist.set_players(players)
+        _sample_combat_ability_uses(players)
         mod._forced_assist.update()
 
         _aggro_sample_timer = _aggro_sample_timer + dt

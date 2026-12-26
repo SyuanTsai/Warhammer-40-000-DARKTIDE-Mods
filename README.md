@@ -728,22 +728,22 @@
 
 ### [Another Scoreboard](https://www.nexusmods.com/warhammer40kdarktide/mods/1203)
     新型記分板
-- MOD 網站最後更新日期：Last updated 16 December 2026, 05:00PM
-- MOD 版本：2.8.1
-- MOD 檔案名稱：AnotherScoreboard 1203 2.8.1 2026-12-16T09-00Z amZIYmeuF
-- 手動維護最後下載日期：2026-12-17
+- MOD 網站最後更新日期：Last updated 26 December 2026, 06:08PM
+- MOD 版本：2.9.0
+- MOD 檔案名稱：AnotherScoreboard 1203 2.9.0 2026-12-26T10-08Z L8cAq8oTM
+- 手動維護最後下載日期：2026-12-27
 - Nexus MOD ID: 1203
 - Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1203
-- Nexus page version: 2.8.0
-- Nexus last updated: 2026-12-14T19:26:28.0000000+00:00
-- Main file ID: 10869
-- Main file version: 2.8.0
-- Main file uploaded at UTC: 2026-12-14T19:26:28.0000000+00:00
-- Archive filename: AnotherScoreboard 1203 2.8.0 2026-12-14T19-26Z 29Sw89OQj.zip
-- Archive size bytes: 149368
-- Archive SHA-256: 23bb835e93f02b9d38e9b3a415b0cdd3f59dfb39b191158e131f752a518e8502
-- Acquisition method: manual-queue
-- 私人修正（非官方）：保留 `AnotherScoreboard_enemies.lua` 的 15 筆特殊與精英敵人舊譯，並由 `AnotherScoreboard_localization.lua` 載入。2.4.1 更新移除了這兩處繁中欄位。兩個檔案以相對 MOD 根目錄的路徑登記在 `.hash/AnotherScoreboard.hash` 的 `private_fix_paths`。更新候選若改動或移除任一登記檔案，編排會暫停，並在更新 Issue 列出檔案供人工覆核。
+- Nexus page version: 2.9.0
+- Nexus last updated: 2026-12-26T10:08:24Z
+- Main file ID: 11309
+- Main file version: 2.9.0
+- Main file uploaded at UTC: 2026-12-26T10:08:24Z
+- Archive filename: AnotherScoreboard 1203 2.9.0 2026-12-26T10-08Z L8cAq8oTM.zip
+- Archive size bytes: 156405
+- Archive SHA-256: 4b56d1a2b7d1e38b12e5a9e710f34c738c856a0f13a094f71e3602d70ef920ea
+- Acquisition method: drive-intake
+- 私人修正（非官方）：保留 `AnotherScoreboard_enemies.lua` 的 16 筆特殊與精英敵人繁中譯名，並由 `AnotherScoreboard_localization.lua` 載入。2.4.1 更新移除了這兩處繁中欄位。兩個檔案以相對 MOD 根目錄的路徑登記在 `.hash/AnotherScoreboard.hash` 的 `private_fix_paths`。更新候選若改動或移除任一登記檔案，編排會暫停，並在更新 Issue 列出檔案供人工覆核。
 
 ---
 ### [Replays](https://www.nexusmods.com/warhammer40kdarktide/mods/1365)

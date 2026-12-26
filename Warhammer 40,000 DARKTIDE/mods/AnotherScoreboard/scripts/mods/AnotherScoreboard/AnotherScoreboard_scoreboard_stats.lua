@@ -15,6 +15,7 @@ return {
     { id = "enemies_staggered", label = "row_enemies_staggered", section = "combat" },
     { id = "debuffs_applied", label = "row_debuffs_applied", section = "combat" },
     { id = "damage_taken", label = "row_damage_taken", section = "survival" },
+    { id = "melee_attacks_blocked", label = "row_melee_attacks_blocked", section = "survival", tooltip = "melee_attacks_blocked_tooltip" },
     { id = "downs_and_deaths", label = "row_downs_and_deaths", section = "survival" },
     { id = "times_disabled", label = "row_times_disabled", section = "survival" },
     { id = "healthstation_uses", label = "row_healthstation_uses", section = "survival" },

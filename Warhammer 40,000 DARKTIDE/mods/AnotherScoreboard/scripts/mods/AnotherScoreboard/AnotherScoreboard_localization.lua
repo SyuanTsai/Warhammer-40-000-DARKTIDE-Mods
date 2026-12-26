@@ -753,6 +753,11 @@ local localization = {
 	    ["zh-cn"] = "生命值损失",
 	    ["zh-tw"] = "損失生命值",
 	},
+	live_stat_melee_attacks_blocked = {
+	    en = "Melee Attacks Blocked",
+	    ["zh-cn"] = "格挡的近战攻击",
+	    ["zh-tw"] = "格擋次數（近戰）",
+	},
 	live_stat_lesser_kills = {
 	    en = "Lesser enemies killed",
 	    ["zh-cn"] = "普通敌人击杀",
@@ -1074,6 +1079,11 @@ local localization = {
 	    en = "HP Lost",
 	    ["zh-cn"] = "生命损失",
 	    ["zh-tw"] = "損失生命值",
+	},
+	live_header_melee_attacks_blocked = {
+	    en = "Melee Blocks",
+	    ["zh-cn"] = "近战格挡",
+	    ["zh-tw"] = "近戰格擋",
 	},
 	live_header_lesser_kills = {
 	    en = "Lesser",
@@ -1466,6 +1476,11 @@ local localization = {
 	    ["zh-cn"] = "在 Tab、任务结束和记分板历史视图中显示此统计项。追踪和保存的数据不受影响。",
 	    ["zh-tw"] = "在 Tab、任務結算和記分板歷史紀錄中顯示這項統計，不會影響統計記錄或已儲存的資料。",
 	},
+	melee_attacks_blocked_tooltip = {
+	    en = "Counts melee attacks blocked with a melee weapon, including automatic blocks. Shots and attacks that break your guard do not count. Hiding this row keeps tracking active.",
+	    ["zh-cn"] = "统计使用近战武器格挡的近战攻击次数，包括自动格挡。射击和破防攻击不计入。隐藏此行后仍会继续统计。",
+	    ["zh-tw"] = "統計以近戰武器格擋近戰攻擊的次數，包含自動格擋。射擊與破防攻擊不計入。隱藏此列後仍會繼續統計。",
+	},
 	show_scoreboard_weakspot_percentage = {
 	    en = "Show Weakspot hit percentage",
 	    ["zh-cn"] = "显示弱点命中率",
@@ -1485,9 +1500,9 @@ local localization = {
 	    ["zh-tw"] = "在各玩家對一般敵人、專家敵人、精英敵人及各類敵人的擊殺數旁，顯示對應的傷害量，例如 12 (3.4K)。傷害也包含打在其他玩家擊殺的敵人，以及尚未死亡的敵人身上的部分。只有開啟這個選項時，才會記錄這些傷害。",
 	},
 	scoreboard_hit_percentage_tooltip = {
-	    en = "Show the percentage of valid melee and ranged hits beside each player's hit count.",
-	    ["zh-cn"] = "在每名玩家的命中数旁显示有效近战和远程命中百分比。",
-	    ["zh-tw"] = "在各玩家的命中次數旁，顯示該類命中占所有有效近戰與遠程命中的百分比。",
+	    en = "Show the percentage of eligible hits that struck a weakspot or dealt critical damage. Each rate is calculated separately. Repeated damage from the same contact and attacks with fixed outcomes are excluded from the relevant rate. Hit counts may include additional damage instances.",
+	    ["zh-cn"] = "显示有效命中中击中弱点或造成暴击伤害的百分比。两项比率分别计算。同一次接触造成的重复伤害以及结果固定的攻击不计入相应的比率。命中数可能包含额外的伤害次数。",
+	    ["zh-tw"] = "以符合條件的命中為基準，顯示擊中弱點與造成暴擊的比例。兩種比例分開計算。同一次接觸造成的重複傷害，以及結果固定的攻擊，不計入對應的比例。命中次數可能包含額外的傷害判定。",
 	},
 
 	cat_combat = {
@@ -1798,6 +1813,11 @@ local localization = {
 	    en = "HP Lost",
 	    ["zh-cn"] = "生命值损失",
 	    ["zh-tw"] = "損失生命值",
+	},
+	row_melee_attacks_blocked = {
+	    en = "Melee Attacks Blocked",
+	    ["zh-cn"] = "格挡的近战攻击",
+	    ["zh-tw"] = "格擋次數（近戰）",
 	},
 	row_downs_and_deaths = {
 	    en = "Downs & Deaths",

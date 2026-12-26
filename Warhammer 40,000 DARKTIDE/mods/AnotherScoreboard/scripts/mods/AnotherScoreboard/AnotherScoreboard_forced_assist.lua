@@ -63,7 +63,8 @@ local function _now()
 end
 
 local function _account_id(player)
-    return player and (player:account_id() or player:name()) or nil
+    if not player or rawget(player, "__deleted") then return nil end
+    return player:account_id() or player:name()
 end
 
 local function _position(unit)
@@ -86,13 +87,41 @@ local function _player_from_unit(unit)
     return spawn and spawn:owner(unit) or nil
 end
 
-local function _has_talent(player, talent_name)
-    local profile = player and player:profile()
-    local talents = profile and profile.talents
+local function _has_talent(talents, talent_name)
     return talents and talents[talent_name] ~= nil and talents[talent_name] ~= 0 or false
 end
 
+-- A helper can disconnect before recovery or during FINISH_DELAY. Keep the last
+-- valid distance and talent checks, never the player object.
+local function _remember_helpers(episode, only_aid)
+    for _, player in pairs(_players) do
+        local aid = _account_id(player)
+        if aid and (not only_aid or only_aid == aid) then
+            local distance = _distance(player.player_unit, episode.unit)
+            if distance < math_huge then
+                local profile = player:profile()
+                local talents = profile and profile.talents
+                local helper = episode.helpers[aid] or {}
+                helper.distance = distance
+                helper.shout = _has_talent(talents, VETERAN_REVIVE_TALENT)
+                helper.prayer = _has_talent(talents, PRAYER_REVIVE_TALENT)
+                helper.passive = _has_talent(talents, PASSIVE_SAVE_TALENT)
+                episode.helpers[aid] = helper
+            end
+        end
+    end
+end
+
+local function _remember_use(uses, aid, t)
+    if not aid or not t then return end
+    uses[aid] = t
+    for _, episode in pairs(_episodes) do
+        _remember_helpers(episode, aid)
+    end
+end
+
 function Observer.reset()
+    _players = {}
     table.clear(_episodes)
     table.clear(_pending)
     table.clear(_skull_claims)
@@ -111,22 +140,16 @@ function Observer.set_recorder(recorder)
 end
 
 function Observer.on_ability_used(_, aid, t)
-    if aid and t then
-        _ability_uses[aid] = t
-    end
+    _remember_use(_ability_uses, aid, t)
 end
 
 function Observer.on_syringe_used(aid, t)
-    if aid and t then
-        _syringe_uses[aid] = t
-    end
+    _remember_use(_syringe_uses, aid, t)
 end
 
 -- A player completed a revive, net removal or ledge pull-up (the game's "saved" assists).
 function Observer.on_save_done(aid, t)
-    if aid and t then
-        _save_uses[aid] = t
-    end
+    _remember_use(_save_uses, aid, t)
 end
 
 function Observer.on_interaction_success(target_unit)
@@ -175,15 +198,15 @@ local function _in_trigger_window(episode, t, used_t)
     return used_t >= t - SHOUT_BEFORE_COMPLETION and used_t <= t
 end
 
--- uses: account id -> trigger time; accepts(player, used_t) -> whether this player's trigger
+-- uses: account id -> trigger time; accepts(helper, used_t, aid) -> whether this player's trigger
 -- could have assisted the episode. The trigger closest to the episode's progress start wins.
 local function _helper_for(episode, t, uses, accepts)
     local best_aid, best_gap
     local reference_t = episode.progress_start_t or t
     for aid, used_t in pairs(uses) do
         if _in_trigger_window(episode, t, used_t) then
-            local player = episode.players[aid]
-            if player and accepts(player, used_t) then
+            local helper = episode.helpers[aid]
+            if helper and accepts(helper, used_t, aid) then
                 local gap = math.abs(reference_t - used_t)
                 if not best_gap or gap < best_gap then
                     best_aid, best_gap = aid, gap
@@ -195,27 +218,25 @@ local function _helper_for(episode, t, uses, accepts)
 end
 
 local function _ability_helper_for(episode, t)
-    return _helper_for(episode, t, _ability_uses, function(player, used_t)
-        local distance = _distance(player.player_unit, episode.unit)
-        if _has_talent(player, VETERAN_REVIVE_TALENT) and distance <= SHOUT_RADIUS then
+    return _helper_for(episode, t, _ability_uses, function(helper, used_t)
+        if helper.shout and helper.distance <= SHOUT_RADIUS then
             return true
         end
-        return _has_talent(player, PRAYER_REVIVE_TALENT) and distance <= PRAYER_RADIUS
+        return helper.prayer and helper.distance <= PRAYER_RADIUS
             and episode.start_t ~= nil
             and episode.start_t >= used_t - PRAYER_REVIVE_WINDOW - PRAYER_REVIVE_SLACK
     end)
 end
 
 local function _syringe_helper_for(episode, t, aid)
-    return _helper_for(episode, t, _syringe_uses, function(player)
-        return _account_id(player) ~= aid and _distance(player.player_unit, episode.unit) <= SYRINGE_RADIUS
+    return _helper_for(episode, t, _syringe_uses, function(helper, _, helper_aid)
+        return helper_aid ~= aid and helper.distance <= SYRINGE_RADIUS
     end)
 end
 
 local function _save_helper_for(episode, t, aid)
-    return _helper_for(episode, t, _save_uses, function(player)
-        return _account_id(player) ~= aid and _has_talent(player, PASSIVE_SAVE_TALENT)
-            and _distance(player.player_unit, episode.unit) <= PASSIVE_SAVE_RADIUS
+    return _helper_for(episode, t, _save_uses, function(helper, _, helper_aid)
+        return helper_aid ~= aid and helper.passive and helper.distance <= PASSIVE_SAVE_RADIUS
     end)
 end
 
@@ -238,6 +259,8 @@ local function _finish_episode(aid, episode, new_state, t)
     if claim and t - claim.t <= SKULL_MATCH_WINDOW then
         helper_aid = claim.owner_aid
     else
+        -- Use current positions for helpers still present, as before.
+        _remember_helpers(episode)
         helper_aid = _syringe_helper_for(episode, t, aid)
         if not helper_aid and episode.state == "knocked_down" then
             helper_aid = _ability_helper_for(episode, t)
@@ -279,15 +302,9 @@ function Observer.sample(unit, player, state_name, unit_data_extension, known_ai
         end
 
         if not episode or episode.state ~= state_name then
-            episode = { unit = unit, state = state_name, players = {}, start_t = t }
+            episode = { unit = unit, state = state_name, helpers = {}, start_t = t }
             _episodes[aid] = episode
-        end
-
-        for _, other in pairs(_players) do
-            local other_aid = _account_id(other)
-            if other_aid then
-                episode.players[other_aid] = other
-            end
+            _remember_helpers(episode)
         end
 
         if unit_data_extension and unit_data_extension:has_component("assisted_state_input") then
@@ -302,6 +319,7 @@ function Observer.sample(unit, player, state_name, unit_data_extension, known_ai
         _episodes[aid] = nil
         local t = _now()
         if t then
+            _remember_helpers(episode)
             episode.end_t = t
             episode.new_state = state_name
             _pending[aid] = episode
