@@ -1,5 +1,6 @@
 local mod = get_mod("Power_DI")
 local migrate_stock_reports = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\modules\stock_report_migration]])
+local stock_buff_report = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\modules\stock_buff_report]])
 local time_since_launch = Application.time_since_launch
 local PDI, user_reports
 local report_manager = {}
@@ -109,6 +110,13 @@ local formatters = {
         if value ~= value or value == math.huge or value == -math.huge then value = 0 end
         return string.format("%.1f%%", value * 100)
     end,
+    duration = function(value)
+        local magnitude = math.abs(value)
+        if not (magnitude < math.huge) then return "—" end
+        local tenths = math.floor(magnitude * 10 + 0.5)
+        return string.format("%s%d:%02d.%d", value < 0 and "-" or "",
+            math.floor(tenths / 600), math.floor(tenths / 10) % 60, tenths % 10)
+    end,
 }
 
 local function generate_field_format_functions(template)
@@ -163,7 +171,27 @@ local function group_less(a, b)
     return a.key < b.key
 end
 
-local function accumulate(column, measures, item, combat)
+local function mark_unavailable(column, index)
+    local unavailable = column.unavailable
+    if not unavailable then
+        unavailable = {}
+        column.unavailable = unavailable
+    end
+    unavailable[index] = true
+end
+
+local sum_availability = {
+    mloc_dataset_attack_reports = {health_damage = "complete"},
+    mloc_dataset_player_status = {observed_state_seconds = "observed"},
+    mloc_dataset_slot_events = {observed_slot_seconds = "observed"},
+    mloc_dataset_player_ability_preview = {
+        observed_uses = "observed",
+        charges_spent = "complete",
+        legacy_ability_events = "observed",
+    },
+}
+
+local function accumulate(column, measures, item, availability)
     local values = column.values
     if not values then
         values = {}
@@ -172,18 +200,24 @@ local function accumulate(column, measures, item, combat)
     for index, measure in ipairs(measures) do
         if measure.type == "sum" then
             local operand = item[measure.field_name]
-            if combat and measure.field_name == "health_damage" and operand == nil then
-                local unavailable = column.unavailable
-                if not unavailable then
-                    unavailable = {}
-                    column.unavailable = unavailable
-                end
-                unavailable[index] = true
+            local policy = availability and availability[measure.field_name]
+            if operand == nil and policy then
+                if policy == "complete" or values[index] == nil then mark_unavailable(column, index) end
             else
                 values[index] = (values[index] or 0) + (operand or 0)
+                if policy == "observed" and column.unavailable then column.unavailable[index] = nil end
             end
         elseif measure.type == "count" then
             values[index] = (values[index] or 0) + 1
+        elseif measure.type == "max" then
+            local operand = item[measure.field_name]
+            local maximum = values[index]
+            if type(operand) == "number" and operand == operand then
+                if maximum == nil or operand > maximum then values[index] = operand end
+                if column.unavailable then column.unavailable[index] = nil end
+            elseif maximum == nil then
+                mark_unavailable(column, index)
+            end
         end
     end
 end
@@ -204,10 +238,46 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
     report_output.columns = {}
     report_output.template = PDI.utilities.safe_clone(template)
 
-    local output_data =  report_output.data
+    local output_data = report_output.data
     local combat = template.dataset_name == "mloc_dataset_attack_reports"
+    local availability = sum_availability[template.dataset_name]
+    local uptime = template.dataset_name == stock_buff_report.uptime.dataset_name
+    local blocks = template.dataset_name == "mloc_dataset_blocked_attacks"
+    local suppression = template.dataset_name == "mloc_dataset_player_supression"
+    local ability_preview = template.dataset_name == "mloc_dataset_player_ability_preview"
+    local has_legacy_abilities, has_observed_abilities
+    local stock_uptime = uptime and stock_buff_report.matches_uptime(template)
+    local first_stack = stock_uptime and group_key(1)
     local function group(item, field)
+        if uptime and field == "template_name" then return item.template_name end
         return group_key(item[field], combat and unknown_actor_fields[field])
+    end
+
+    local function describe(field, key)
+        local entry = describe_group(key)
+        if uptime and field == "buff_activity_type" and key ~= missing_group then
+            entry.name = mod:localize("mloc_buff_activity_" .. key)
+        elseif blocks and key ~= missing_group then
+            if field == "block_outcome" then
+                entry.name = mod:localize("mloc_block_outcome_" .. key)
+            elseif field == "attack_type" and (key == "melee" or key == "ranged") then
+                entry.name = mod:localize("mloc_block_attack_" .. key)
+            end
+        elseif suppression and key ~= missing_group
+            and (field == "suppression_severity" or field == "suppression_source") then
+            entry.name = mod:localize("mloc_suppression_" .. key)
+        elseif combat and key ~= missing_group then
+            if field == "defender_state_source" then
+                entry.name = mod:localize("mloc_defender_state_" .. entry.name)
+            elseif field == "defender_state" then
+                if key == "unknown" or key == "knocked_down" then
+                    entry.name = mod:localize("mloc_defender_state_" .. key)
+                else
+                    entry.name = entry.name:gsub("_", " ")
+                end
+            end
+        end
+        return entry
     end
 
     PDI.debug("generate_pivot_table_report_coroutine", "group data start")
@@ -217,6 +287,13 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
             if not current() then return end
         end
         if filter_function(item) then
+            if ability_preview then
+                if item.legacy_ability_events ~= nil then
+                    has_legacy_abilities = true
+                elseif item.evidence_kind ~= "unavailable" then
+                    has_observed_abilities = true
+                end
+            end
 
             local current_totals_output = output_data
 
@@ -226,29 +303,46 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
                 current_totals_output = current_totals_output["child_columns"]
                 current_totals_output[column_value] = current_totals_output[column_value]  or {}
                 current_totals_output = current_totals_output[column_value]
+                if (uptime or ability_preview) and column_name == "player" and not current_totals_output.player_name then
+                    current_totals_output.player_name = item.player_name
+                end
 
-                accumulate(current_totals_output, template.values, item, combat)
+                accumulate(current_totals_output, template.values, item, availability)
             end
 
             local current_row_output = output_data
 
-            for _, row_name in ipairs(template.rows) do
+            for depth, row_name in ipairs(template.rows) do
+                if ability_preview and row_name == "use_variant" and depth == #template.rows and item.use_variant == nil then
+                    break
+                end
                 local row_value = group(item, row_name)
                 current_row_output["child_rows"] = current_row_output["child_rows"] or {}
                 current_row_output = current_row_output["child_rows"]
                 current_row_output[row_value] = current_row_output[row_value] or {}
                 current_row_output = current_row_output[row_value]
+                if uptime and row_name == "template_name" and not current_row_output.buff_label then
+                    current_row_output.buff_label = item.buff_label
+                end
+                if ability_preview and row_name == "ability_name" and not current_row_output.ability_label then
+                    current_row_output.ability_label = item.ability_label
+                end
 
-                local current_column_output = current_row_output
-
-                for _, column_name in ipairs(template.columns) do
-                    local column_value = group(item, column_name)
-                    current_column_output["child_columns"] = current_column_output["child_columns"] or {}
-                    current_column_output = current_column_output["child_columns"]
-                    current_column_output[column_value] = current_column_output[column_value]  or {}
-                    current_column_output = current_column_output[column_value]
-
-                    accumulate(current_column_output, template.values, item, combat)
+                if not stock_uptime or row_name == "template_name" or row_name == "stack_level" then
+                    for _, column_name in ipairs(template.columns) do
+                        local column_value = group(item, column_name)
+                        local columns = current_row_output.child_columns
+                        if not columns then
+                            columns = {}
+                            current_row_output.child_columns = columns
+                        end
+                        local column = columns[column_value]
+                        if not column then
+                            column = {}
+                            columns[column_value] = column
+                        end
+                        accumulate(column, template.values, item, availability)
+                    end
                 end
             end
         end
@@ -314,8 +408,11 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
         end
     end
     finish_cells(output_data)
+    if stock_uptime and output_data.child_columns then
+        for _, column in pairs(output_data.child_columns) do column.values[1] = nil end
+    end
 
-    local function generate_rows_structure(input_table, output_table)
+    local function generate_rows_structure(input_table, output_table, depth)
         local rows_table = input_table.child_rows
         if rows_table then
             for row_name, row_table in pairs(rows_table) do
@@ -324,12 +421,26 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
                     coroutine:yield()
                 end
 
-                local output_row_table = describe_group(row_name)
+                local output_row_table
+                if row_table.buff_label then
+                    output_row_table = {key = row_name, name = row_table.buff_label}
+                elseif row_table.ability_label then
+                    output_row_table = {key = row_name, name = PDI.utilities.localize(row_table.ability_label)}
+                else
+                    output_row_table = describe(template.rows[depth], row_name)
+                    if uptime and template.rows[depth] == "stack_level" and output_row_table.number then
+                        output_row_table.name = mod:localize("mloc_buff_stack_threshold", output_row_table.number)
+                    end
+                end
                 output_table[#output_table + 1] = output_row_table
 
-                if row_table.child_rows then
-                    output_row_table.children = {}
-                    generate_rows_structure(row_table, output_row_table.children)
+                local children = row_table.child_rows
+                if children then
+                    local first_child = next(children)
+                    if not (stock_uptime and first_child == first_stack and next(children, first_child) == nil) then
+                        output_row_table.children = {}
+                        generate_rows_structure(row_table, output_row_table.children, depth + 1)
+                    end
                 end
             end
             table.sort(output_table, group_less)
@@ -337,10 +448,10 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
     end
 
     PDI.debug("generate_pivot_table_report_coroutine", "row structure start")
-    generate_rows_structure(report_output.data, report_output.rows)
+    generate_rows_structure(output_data, report_output.rows, 1)
     PDI.debug("generate_pivot_table_report_coroutine", "row structure end")
 
-    local function generate_columns_structure(input_table, output_table)
+    local function generate_columns_structure(input_table, output_table, depth)
         local columns_table = input_table.child_columns
         if columns_table then
             for column_name, column_table in pairs(columns_table) do
@@ -349,13 +460,14 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
                     coroutine:yield()
                 end
 
-                local output_column_table = describe_group(column_name)
+                local output_column_table = describe(template.columns[depth], column_name)
                 output_table[#output_table + 1] = output_column_table
                 output_column_table.type = column_type
+                output_column_table.player_name = column_table.player_name
 
                 if column_table.child_columns then
                     output_column_table.children = {}
-                    generate_columns_structure(column_table, output_column_table.children)
+                    generate_columns_structure(column_table, output_column_table.children, depth + 1)
                 end
             end
             table.sort(output_table, group_less)
@@ -363,7 +475,7 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
     end
     
     PDI.debug("generate_pivot_table_report_coroutine", "column structure start")
-    generate_columns_structure(report_output.data, report_output.columns)
+    generate_columns_structure(report_output.data, report_output.columns, 1)
     PDI.debug("generate_pivot_table_report_coroutine", "column structure end")
 
     local function generate_values_structure_columns(source_table, output_table, columns_array, measure_index)
@@ -390,7 +502,9 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
         indexed_array.values = {}
         local values_array = indexed_array.values
 
-        generate_values_structure_columns(source_table, values_array, indexed_columns_array, measure_index)
+        if not stock_uptime or source_table ~= output_data then
+            generate_values_structure_columns(source_table, values_array, indexed_columns_array, measure_index)
+        end
         
         local indexed_child_rows = indexed_array.children
         if indexed_child_rows then
@@ -403,8 +517,18 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
 
     PDI.debug("generate_pivot_table_report_coroutine", "values structure start")
     for index, measure in ipairs(template.values) do
-        if measure.visible then
-            local row = {name = measure.label, children = table.clone(report_output.rows)}
+        local visible = measure.visible
+        if visible and ability_preview then
+            local field = measure.field_name
+            if field == "legacy_ability_events" then
+                visible = has_legacy_abilities
+            elseif field == "observed_uses" or field == "charges_spent" then
+                visible = has_observed_abilities or not has_legacy_abilities
+            end
+        end
+        if visible then
+            local label = uptime and #report_output.rows == 0 and "mloc_buff_no_uptime" or measure.label
+            local row = {name = label, children = table.clone(report_output.rows)}
             report_output.values_as_rows[#report_output.values_as_rows + 1] = row
             generate_values_structure(report_output.data, row, report_output.columns, index)
         end
@@ -478,6 +602,20 @@ report_manager.delete_user_report = function(report_id)
     PDI.save_manager.save_user_data()
 end
 
+local function seed_user_report(report_template)
+    local uuid = PDI.utilities.uuid()
+    local report = PDI.utilities.safe_clone(report_template)
+    if string.sub(report_template.name, 1, 5) == "mloc_" then
+        report.name = mod:localize(report_template.name)
+    end
+    report.id, report.template_name = uuid, report_template.name
+    report.stock_filter_migration = 1
+    if report.template_name == "mloc_attack_report" then
+        report.stock_hp_loss_migration = 1
+    end
+    user_reports[uuid] = report
+end
+
 report_manager.get_user_reports = function()
     if user_reports then
         return user_reports
@@ -489,20 +627,7 @@ report_manager.get_user_reports = function()
     end
     local changed
     if not next(user_reports) then
-        for _, report_template in pairs(report_manager.registered_reports) do
-            local uuid = PDI.utilities.uuid()
-            local user_report_template = PDI.utilities.safe_clone(report_template)
-            if string.sub(report_template.name,1,5) == "mloc_" then
-                user_report_template.name = mod:localize(user_report_template.name)
-            end
-            user_report_template.id = uuid
-            user_report_template.template_name = report_template.name
-            user_report_template.stock_filter_migration = 1
-            if user_report_template.template_name == "mloc_attack_report" then
-                user_report_template.stock_hp_loss_migration = 1
-            end
-            user_reports[uuid] = user_report_template
-        end
+        for _, report_template in pairs(report_manager.registered_reports) do seed_user_report(report_template) end
         changed = true
     else
         changed = migrate_stock_reports(user_reports, report_manager.report_templates, PDI.utilities.safe_clone)
@@ -553,7 +678,28 @@ report_manager.check_report_template_hash = function(session, template, fingerpr
             == report_cache_key(revision, template, fingerprint or report_manager.locale_fingerprint())
 end
 
+report_manager.effective_template = function(session, template)
+    if session and stock_buff_report.matches_uptime(template) then
+        local source = session.datasources.PlayerBuffUptime
+        if not source or #source == 0 then
+            local legacy = PDI.utilities.safe_clone(stock_buff_report.legacy)
+            legacy.id, legacy.name, legacy.template_name = template.id, template.name, template.template_name
+            legacy.values[1].label = "mloc_buff_events_legacy"
+            return legacy
+        end
+    end
+    return template
+end
+
 report_manager.generate_report = function(session, template, force, timing, requested)
+    template = report_manager.effective_template(session, template)
+    if template.dataset_name == stock_buff_report.uptime.dataset_name then
+        local capture = PDI.datasource_manager.player_buff_uptime_capture
+        if capture.is_active(session) then
+            capture.flush(session)
+            force = true
+        end
+    end
     local manager = PDI.dataset_manager
     local state = manager.publication_state(session)
     local dataset_timing = timing and timing.dataset
