@@ -390,10 +390,10 @@
 
 ### [Chat Block](https://www.nexusmods.com/warhammer40kdarktide/mods/68)
     2對話時自動防禦
-- MOD 網站最後更新日期：Last updated 21 November 2026, 07:04PM
-- MOD 版本：26.11.21
-- MOD 檔案名稱：ChatBlock 68 26.11.21 2026-11-21T11-04Z l24cL23PX
-- 手動維護最後下載日期：2026-11-26
+- MOD 網站最後更新日期：Last updated 26 December 2026, 08:02AM
+- MOD 版本：26.12.25
+- MOD 檔案名稱：ChatBlock 68 26.12.25 2026-12-25T20-04Z K6YR06D7B
+- 手動維護最後下載日期：2026-12-27
 
 ### [Inspect from Social](https://www.nexusmods.com/warhammer40kdarktide/mods/254)
     查看玩家天賦裝備
