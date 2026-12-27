@@ -827,20 +827,20 @@
 
 ### [Solo Play (Havoc Update)](https://www.nexusmods.com/warhammer40kdarktide/mods/176)
     單人遊戲 - 支援浩劫模式
-- MOD 網站最後更新日期：Last updated 26 December 2026, 03:35AM
-- MOD 版本：2.8.0
-- MOD 檔案名稱：SoloPlay 176 2.8.0 2026-12-25T19-35Z IP0ifPbG1
+- MOD 網站最後更新日期：Last updated 27 December 2026, 12:34PM
+- MOD 版本：2.8.1
+- MOD 檔案名稱：SoloPlay 176 2.8.1 2026-12-27T04-34Z K6YR06Ddj.zip
 - 手動維護最後下載日期：2026-12-27
 - Nexus MOD ID: 176
 - Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/176
-- Nexus page version: 2.7.4
-- Nexus last updated: 2026-12-13T08:58:22.0000000+00:00
-- Main file ID: 10777
-- Main file version: 2.7.4
-- Main file uploaded at UTC: 2026-12-13T08:58:21.0000000+00:00
-- Archive filename: SoloPlay 176 2.7.4 2026-12-13T08-58Z X0p3C0wJ2.zip
-- Archive size bytes: 90940
-- Archive SHA-256: 19c72613c28c9cac51d4ce2232b1ec365275da87011726b933b516daa5990b99
+- Nexus page version: 2.8.1
+- Nexus last updated: 2026-12-27T04:34:23.0000000+00:00
+- Main file ID: 11343
+- Main file version: 2.8.1
+- Main file uploaded at UTC: 2026-12-27T04:34:23.0000000+00:00
+- Archive filename: SoloPlay 176 2.8.1 2026-12-27T04-34Z K6YR06Ddj.zip
+- Archive size bytes: 93131
+- Archive SHA-256: 7d7f690aeba0b63d6af1be9ce1b56159834fb674bee1579394758a1f8ac6236d
 - Acquisition method: manual-queue
 
 ### [KeepSwinging](https://www.nexusmods.com/warhammer40kdarktide/mods/88)
