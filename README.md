@@ -122,10 +122,21 @@
 
 ### [Healthbars](https://www.nexusmods.com/warhammer40kdarktide/mods/16)
     UI改善
-- MOD 網站最後更新日期：Last updated 24 October 2026, 05:11PM
-- MOD 版本：26.10.24
-- MOD 檔案名稱：Healthbars 16 26.10.24 2026-10-24T09-11Z IP0ifPX4w
-- 手動維護最後下載日期：2026-11-25
+- MOD 網站最後更新日期：Last updated 29 December 2026, 04:56AM
+- MOD 版本：26.12.28
+- MOD 檔案名稱：Healthbars 16 26.12.28 2026-12-28T20-56Z L8cAq8o1u.zip
+- 手動維護最後下載日期：2026-12-31
+- Nexus MOD ID: 16
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/16
+- Nexus page version: 26.12.28
+- Nexus last updated: 2026-12-28T20:56:10.0000000+00:00
+- Main file ID: 11401
+- Main file version: 26.12.28
+- Main file uploaded at UTC: 2026-12-28T20:56:10.0000000+00:00
+- Archive filename: Healthbars 16 26.12.28 2026-12-28T20-56Z L8cAq8o1u.zip
+- Archive size bytes: 188339
+- Archive SHA-256: 933587a4292fcdc6179fc3f11a88de1e6b8b05f574801a4a1556be1f5143e550
+- Acquisition method: manual-queue
 - GitHub :
 - Source=>  https://github.com/danreeves/darktide-mods
 - Fork  =>  https://github.com/SyuanTsai/Darktide-Mods-Danreeves
