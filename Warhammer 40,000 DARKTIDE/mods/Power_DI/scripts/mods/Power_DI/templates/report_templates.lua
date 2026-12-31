@@ -107,6 +107,17 @@ report_templates = {
                 .. " and arg1.attacker_player ~ nil and arg1.attacker_player ~ arg1.defender_player"
         },
     },
+    player_coherency_report = {
+        name = "mloc_player_coherency_report",
+        dataset_name = "mloc_dataset_player_coherency",
+        report_type = "pivot_table",
+        columns = {"player"},
+        rows = {"teammates_in_coherency"},
+        values = {
+            {field_name = "observed_fraction", type = "sum", label = "mloc_coherency_observed_time",
+                visible = true, format = "percentage"},
+        },
+    },
     player_status_report = {
         name = "mloc_player_status_report",
         dataset_name = "mloc_dataset_player_status", 

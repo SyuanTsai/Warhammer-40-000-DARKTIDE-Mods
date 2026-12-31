@@ -1,6 +1,7 @@
 local mod = get_mod("Power_DI")
 local utilities, get_unit_uuid, get_position, get_gameplay_time, vector_to_string
 local observe_attack_report
+local coherency_capture
 local Block = require("scripts/utilities/attack/block")
 local skull_settings = require("scripts/settings/companion/companion_servo_skull_settings")
 local skull_states, skull_flame_types = skull_settings.STATES, skull_settings.FLAMETHROWER_TYPES
@@ -1693,6 +1694,11 @@ datasource_templates = {
             },
         },
     },
+    {name = "PlayerCoherency", hook_templates = {
+        {hook_class = CLASS.CoherencySystem, hook_functions = {
+            update = function(...) coherency_capture.sample(...) end,
+        }},
+    }},
     {   name = "HuskCoherencyExtension",
         hook_templates = {
             {
@@ -1995,7 +2001,10 @@ local output = {
     read_defender_state = read_defender_state,
     observe_native_ability_use = observe_native_ability_use,
     bind_attack_observer = function(observer) observe_attack_report = observer end,
+    flush_player_coherency = function() coherency_capture.flush() end,
     bind_utilities = function(shared)
+        local new_coherency_capture = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\modules\player_coherency_capture]])
+        coherency_capture = new_coherency_capture(shared, function() return data_locations.PlayerCoherency() end)
         utilities = shared
         get_unit_uuid = shared.get_unit_uuid
         get_position = shared.get_position

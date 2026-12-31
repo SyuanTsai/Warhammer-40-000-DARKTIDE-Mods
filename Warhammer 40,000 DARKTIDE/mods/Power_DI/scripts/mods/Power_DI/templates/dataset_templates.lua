@@ -126,6 +126,40 @@ local attack_reports = function(data)
     return build()
 end
 
+local function player_coherency(data)
+    return data:run_builtin(function(request, must_yield)
+        local players, output = {}, request.dataset
+        local source = request.datasources.PlayerCoherency or {}
+        for i = 1, #source do
+            if must_yield() then coroutine.yield() end
+            local block = source[i]
+            local entry = players[block.player]
+            if not entry then
+                entry = {seconds = {}, total = 0, max_count = 3}
+                players[block.player] = entry
+            end
+            entry.name = block.player_name
+            for key, elapsed in pairs(block.seconds_by_teammates) do
+                local count = tonumber(key)
+                entry.seconds[count] = (entry.seconds[count] or 0) + elapsed
+                entry.total = entry.total + elapsed
+                entry.max_count = math.max(entry.max_count, count)
+            end
+        end
+        for player, entry in pairs(players) do
+            if must_yield() then coroutine.yield() end
+            for count = 0, entry.max_count do
+                local seconds = entry.seconds[count] or 0
+                output[#output + 1] = {
+                    player = player, player_name = entry.name, teammates_in_coherency = count,
+                    observed_seconds = seconds, observed_fraction = seconds / entry.total,
+                }
+            end
+        end
+        request:complete_dataset()
+    end)
+end
+
 local function player_status(data)
     local profiles = data.datasources.PlayerProfiles or {}
     local categories = data.lookup_proxies.player_state_categories
@@ -747,6 +781,18 @@ dataset_templates = {
             attacker_class = "string",
             defender_class = "string",
             attacker_armor_type = "string",
+        },
+    },
+    player_coherency = {
+        name = "mloc_dataset_player_coherency",
+        dataset_function = player_coherency,
+        required_datasources = {"PlayerCoherency"},
+        legend = {
+            player = "player",
+            player_name = "string",
+            teammates_in_coherency = "number",
+            observed_seconds = "number",
+            observed_fraction = "number",
         },
     },
     player_status = {
