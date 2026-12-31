@@ -101,10 +101,21 @@
 
 ### [Power DI](https://www.nexusmods.com/warhammer40kdarktide/mods/281)
     進階記分板
-- MOD 網站最後更新日期：Last updated 26 December 2026, 11:15PM
-- MOD 版本：Version v1.2.3
-- MOD 檔案名稱：Power DI v1.2.3 281 v1.2.3 2026-12-26T15-15Z Ci3ojiVFj
-- 手動維護最後下載日期：2026-12-27
+- MOD 網站最後更新日期：2026-12-29T10:43:39.0000000+00:00
+- MOD 版本：v1.2.4
+- MOD 檔案名稱：Power DI v1.2.4 281 v1.2.4 2026-12-29T10-43Z ufCjsf4Hj.zip
+- 手動維護最後下載日期：2026-12-31
+- Nexus MOD ID: 281
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/281
+- Nexus page version: v1.2.4
+- Nexus last updated: 2026-12-29T10:43:39.0000000+00:00
+- Main file ID: 11419
+- Main file version: v1.2.4
+- Main file uploaded at UTC: 2026-12-29T10:43:39.0000000+00:00
+- Archive filename: Power DI v1.2.4 281 v1.2.4 2026-12-29T10-43Z ufCjsf4Hj.zip
+- Archive size bytes: 217928
+- Archive SHA-256: 300f9c9b492327326ac4a2cdb86f1d22eb4a8fd758a11ec5b24904689d1ece0e
+- Acquisition method: manual-queue
 
 ### [Skitarius](https://www.nexusmods.com/warhammer40kdarktide/mods/510)
     顱骨支援
