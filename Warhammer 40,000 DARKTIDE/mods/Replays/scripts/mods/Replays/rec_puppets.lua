@@ -662,6 +662,10 @@ function P.update_kennels(dt, t)
 					end
 
 					P.register_bone_lod(puppet)
+
+					if P.on_body_ready then
+						P.on_body_ready(eid)
+					end
 				end
 			end
 		end
@@ -701,6 +705,10 @@ function P.bind_companions()
 				end
 
 				P.register_bone_lod(puppet)
+
+				if P.on_body_ready then
+					P.on_body_ready(eid)
+				end
 			end
 		end
 	end
@@ -1336,6 +1344,10 @@ function P.update_profile_spawners(dt, t)
 
 					if puppet.wielded_slot then
 						P.wield(eid, puppet.wielded_slot, puppet.wielded_template)
+					end
+
+					if P.on_body_ready then
+						P.on_body_ready(eid)
 					end
 				end
 			end
@@ -2944,9 +2956,70 @@ function P.resolve_anim_index(unit, index, name)
 	return Unit.index_by_animation_event(unit, name)
 end
 
+P.missed_cap = 16
+
+function P.note_missed(puppet, index, name)
+	local missed = puppet.missed
+
+	if not missed then
+		missed = {}
+		puppet.missed = missed
+	end
+
+	local entry = #missed >= P.missed_cap and table.remove(missed, 1) or {}
+
+	entry[1] = index
+	entry[2] = name
+	entry[3] = puppet.pending_machine
+	entry[4] = P.tick
+	missed[#missed + 1] = entry
+end
+
+function P.take_missed(puppet, since)
+	local missed = puppet.missed
+	local move, crouch, aim = nil, nil, nil
+
+	puppet.missed = nil
+
+	if not missed then
+		return move, crouch, aim
+	end
+
+	local known = P.body_events(puppet)
+
+	for i = 1, #missed do
+		local entry = missed[i]
+		local name = entry[2]
+
+		if not name and entry[3] == puppet.machine then
+			local event = known.by_index[entry[1]]
+
+			name = event and event[2]
+		end
+
+		if name and known.by_name[name] and entry[4] > since then
+			if name == "to_crouch" or name == "to_uncrouch" then
+				crouch = name
+			elseif name == "to_ironsight" or name == "to_unaim_ironsight" then
+				aim = name
+			else
+				move = name
+			end
+		end
+	end
+
+	return move, crouch, aim
+end
+
 function P.anim_event(eid, index, name)
 	local puppet = P.puppets[eid]
 	local unit = puppet and puppet.unit
+
+	if puppet and puppet.pending_profile then
+		P.note_missed(puppet, index, name)
+
+		return
+	end
 
 	if not unit or not Unit_alive(unit) or not Unit_has_animation_state_machine(unit) then
 		return
@@ -2971,9 +3044,60 @@ function P.anim_event(eid, index, name)
 
 	Unit_animation_event_by_index(unit, index)
 
+	puppet.event_tick = P.tick
+
 	if puppet.etype == ETYPE.PLAYER then
 		P.note_body_move(puppet, index)
 	end
+end
+
+P.layer_times = {}
+P.layer_ages = {}
+P.layer_clips = {}
+P.layer_states = {}
+P.layer_end = 0.02
+
+function P.age_body(puppet, seconds)
+	local unit = puppet.unit
+
+	if seconds <= 0 or not unit or not Unit_alive(unit) or not Unit_has_animation_state_machine(unit) then
+		return false
+	end
+
+	local times, n = Unit.animation_get_time(unit, P.layer_times)
+	local clips = Unit.animation_get_animation(unit, P.layer_clips)
+	local states = Unit.animation_get_state(unit, P.layer_states)
+	local ages = P.layer_ages
+	local moved = false
+
+	for i = 1, n do
+		local time, clip = times[i], clips[i]
+		local age = nil
+
+		if time and clip >= 0 then
+			local _, length = Unit.animation_layer_info(unit, i)
+
+			if time < length - P.layer_end then
+				age = math.min(time + seconds, length - P.layer_end)
+				moved = true
+			end
+		end
+
+		ages[i] = age
+		clips[i] = age and clip
+		states[i] = age and states[i]
+	end
+
+	if moved then
+		local seeds = Unit.animation_get_seeds(unit)
+
+		Unit.animation_set_time(unit, unpack(ages, 1, n))
+		Unit.animation_set_animation(unit, unpack(clips, 1, n))
+		Unit.animation_set_state(unit, unpack(states, 1, n))
+		Unit.animation_set_seeds(unit, unpack(seeds, 1, n))
+	end
+
+	return moved
 end
 
 P.body_move_names = { "idle", "move_fwd", "move_bwd", "sprint" }
@@ -4082,10 +4206,32 @@ function P.get(eid)
 	return P.puppets[eid]
 end
 
+function P.fresh_body(puppet)
+	puppet.posed = nil
+	puppet.missed = nil
+	puppet.body_move = nil
+	puppet.settle_tick = nil
+
+	if P.pose_restore_allowed or not puppet.machine or not puppet.unit or not Unit_alive(puppet.unit) then
+		return false
+	end
+
+	Unit.set_animation_state_machine(puppet.unit, puppet.machine)
+
+	puppet.event_limit = nil
+	puppet.body_events = nil
+	puppet.var_limit = nil
+	puppet.aim_constraint = nil
+
+	return true
+end
+
 function P.clear_scene()
 	for eid, puppet in pairs(P.puppets) do
 		if puppet.etype ~= ETYPE.PLAYER then
 			P.despawn(eid)
+		else
+			P.fresh_body(puppet)
 		end
 	end
 

@@ -93,7 +93,7 @@ function X.build_overlays()
 	local routes = X.routes
 
 	for unit in pairs(overlays) do
-		if routes[unit] == nil or not entities or entities[unit] == nil then
+		if routes[unit] == nil or not entities or (from[unit] and entities[unit] == nil) then
 			overlays[unit] = nil
 			from[unit] = nil
 		end
@@ -104,9 +104,9 @@ function X.build_overlays()
 	end
 
 	for unit, route in pairs(routes) do
-		local real = entities[unit]
+		local real = entities[unit] or false
 
-		if real then
+		if real or X.bodies[unit] then
 			local overlay = overlays[unit]
 
 			if overlay then
@@ -118,8 +118,10 @@ function X.build_overlays()
 				overlays[unit] = overlay
 			end
 
-			for key, extension in pairs(real) do
-				overlay[key] = extension
+			if real then
+				for key, extension in pairs(real) do
+					overlay[key] = extension
+				end
 			end
 
 			for key, extension in pairs(route) do
@@ -191,9 +193,9 @@ function X.overlay_entities()
 	local from = X.overlay_from
 
 	for unit, overlay in pairs(X.overlays) do
-		local real = entities[unit]
+		local real = entities[unit] or false
 
-		if real ~= nil and real == from[unit] then
+		if real == from[unit] then
 			saved[unit] = real
 			entities[unit] = overlay
 		end
@@ -212,7 +214,7 @@ function X.drop_overlay()
 
 	for unit, real in pairs(X.overlay_saved) do
 		if entities and entities[unit] == overlays[unit] then
-			entities[unit] = real
+			entities[unit] = real or nil
 		end
 
 		X.overlay_saved[unit] = nil
@@ -833,7 +835,7 @@ function X.squad_players()
 		for _, bridge in pairs(H.teammate_bridges()) do
 			local r = bridge.holder.row
 
-			if r and (free or bridge.key ~= H.viewer_key) and (only == nil or (only == "recorder") == (r.is_viewer and true or false)) then
+			if r and (free or bridge.key ~= H.viewer_key) and (only == nil or (X.extra_index[bridge] or 0) == only) then
 				local stand_in = SP and r.eid and SP.bots[r.eid]
 				local player = stand_in and stand_in.player or bridge.player
 
@@ -857,72 +859,114 @@ end
 
 X.CANVAS_TEAMMATES = 3
 X.CANVAS_READS = { "is_visible", "run_script", "evaluate", "get_scale", "get_shift" }
-X.EXTRA_TRIES = 6
+X.EXTRA_LANES = 4
+X.EXTRA_FRAMES = 16
+X.MIDDLE = { 0.15, 0.6 }
 X.canvas_list = {}
-X.recorder_depth = 0
+X.extra_order = {}
+X.extra_index = {}
+X.extra_depth = 0
 
-function X.recorded_squad()
+function X.by_slot(a, b)
+	return a.holder.row.slot < b.holder.row.slot
+end
+
+function X.count_extras(free)
 	local H = mod.rec.hudlink
-	local count, recorder = 0, false
+	local order, index = X.extra_order, X.extra_index
+	local recorder = nil
+
+	table.clear(order)
+	table.clear(index)
 
 	if not H or not H.substitution_live() then
-		return count, recorder
+		return 0
 	end
 
 	for _, bridge in pairs(H.teammate_bridges()) do
 		local r = bridge.holder.row
 
-		if r then
-			count = count + 1
-			recorder = recorder or (r.is_viewer and true or false)
+		if r and free and r.is_viewer then
+			recorder = bridge
+		elseif r and (free or bridge.key ~= H.viewer_key) then
+			order[#order + 1] = bridge
 		end
 	end
 
-	return count, recorder
+	table.sort(order, X.by_slot)
+
+	if recorder then
+		table.insert(order, math.min(#order, X.CANVAS_TEAMMATES) + 1, recorder)
+	end
+
+	for i = X.CANVAS_TEAMMATES + 1, #order do
+		index[order[i]] = i - X.CANVAS_TEAMMATES
+	end
+
+	return math.max(#order - X.CANVAS_TEAMMATES, 0)
 end
 
 function X.canvas_enter(canvas)
 	X.canvas_saved = nil
 
-	if not X.in_ui or not X.free_cam() then
+	if not X.in_ui then
+		return
+	end
+
+	local free = X.free_cam()
+	local extras = X.count_extras(free)
+
+	if not free and extras == 0 then
 		return
 	end
 
 	local blocks = rawget(canvas, "_blocks")
 	local plan = blocks and X.canvas_plan(blocks)
 
-	if not plan or (plan.mine_count == 0 and plan.copies == 0) then
+	if not plan then
 		return
 	end
 
-	local count, recorder = X.recorded_squad()
-	local copies = recorder and count > X.CANVAS_TEAMMATES and plan.copies > 0
-	local mine, in_place = plan.mine, plan.in_place
+	local families = plan.families
+
+	if #families == 0 then
+		extras = 0
+	end
+
+	if extras == 0 and (not free or plan.mine_count == 0) then
+		return
+	end
+
+	local view = free and plan.free or plan.follow
 	local list = X.canvas_list
 
 	table.clear(list)
 
+	X.extra_made = false
+
 	for i = 1, #blocks do
 		local block = blocks[i]
 
-		if not mine[block] then
+		if not free or not plan.mine[block] then
 			list[#list + 1] = block
-		elseif copies and in_place[block] then
-			list[#list + 1] = in_place[block]
+		elseif extras > 0 and plan.twins[block] then
+			X.add_extra(list, plan, view, plan.twins[block], 1)
 		end
 	end
 
-	if copies then
-		local tail = plan.tail
+	for k = 1, extras do
+		for i = 1, #families do
+			local family = families[i]
 
-		for i = 1, #tail do
-			list[#list + 1] = tail[i]
+			if k > 1 or not free or not family.twin then
+				X.add_extra(list, plan, view, family, k)
+			end
 		end
 	end
 
 	canvas._blocks = list
 	X.canvas_saved = blocks
-	X.squad_mode = copies and "others" or nil
+	X.squad_mode = extras > 0 and 0 or nil
 end
 
 function X.canvas_done(canvas, ...)
@@ -935,6 +979,24 @@ function X.canvas_done(canvas, ...)
 	end
 
 	return ...
+end
+
+function X.add_extra(list, plan, view, family, k)
+	local spot = X.extra_spot(plan, view, family, k)
+	local copy = family.copies[k]
+
+	if not spot or (not copy and X.extra_made) then
+		return
+	end
+
+	if not copy then
+		copy = X.extra_block(plan.hs, family.player_4, k)
+		family.copies[k] = copy
+		X.extra_made = true
+	end
+
+	copy.offset[1], copy.offset[2] = spot[1] - family.left, spot[2] - family.top
+	list[#list + 1] = copy
 end
 
 function X.canvas_plan(blocks)
@@ -961,7 +1023,7 @@ function X.canvas_plan(blocks)
 		pct = pct,
 		width = RESOLUTION_LOOKUP.width,
 		height = RESOLUTION_LOOKUP.height,
-		plan = X.place_extras(hs, blocks, pct),
+		plan = X.read_layout(hs, blocks, pct),
 	}
 
 	return X.canvas_cache.plan
@@ -1041,69 +1103,30 @@ function X.node_bounds(block)
 	return { x0, y0, x1, y1 }
 end
 
-function X.block_rect(block, x, y)
+function X.block_rect(block)
 	local bounds = X.node_bounds(block)
+	local x, y = block.offset[1], block.offset[2]
 
 	return bounds and { x + bounds[1], y + bounds[2], x + bounds[3], y + bounds[4] }
 end
 
-function X.spot_free(bounds, x, y, family, taken, half_w, half_h)
-	local x0, y0, x1, y1 = x + bounds[1], y + bounds[2], x + bounds[3], y + bounds[4]
-
-	if x0 < -half_w or x1 > half_w or y0 < -half_h or y1 > half_h then
-		return false
-	end
-
-	for i = 1, #taken do
-		local entry = taken[i]
-		local r = entry.rect
-
-		if entry.family ~= family and r and x0 < r[3] and r[1] < x1 and y0 < r[4] and r[2] < y1 then
-			return false
-		end
-	end
-
-	return true
+function X.overlap(a, b)
+	return a[1] < b[3] and b[1] < a[3] and a[2] < b[4] and b[2] < a[4]
 end
 
-function X.free_spot(family, taken, half_w, half_h)
-	local top, prev = family.player_4, family.player_3
-	local first = family.player_2 or prev
-	local step_x, step_y = top.offset[1] - prev.offset[1], top.offset[2] - prev.offset[2]
-	local bounds = X.node_bounds(top)
+function X.on_top_of(panel, rect)
+	local x, y = (panel[1] + panel[3]) * 0.5, (panel[2] + panel[4]) * 0.5
 
-	if not bounds or (step_x == 0 and step_y == 0) then
-		return nil
-	end
-
-	for k = 1, X.EXTRA_TRIES do
-		local x, y = top.offset[1] + step_x * k, top.offset[2] + step_y * k
-
-		if X.spot_free(bounds, x, y, family, taken, half_w, half_h) then
-			return x, y
-		end
-
-		x, y = first.offset[1] - step_x * k, first.offset[2] - step_y * k
-
-		if X.spot_free(bounds, x, y, family, taken, half_w, half_h) then
-			return x, y
-		end
-	end
-
-	return nil
+	return x > rect[1] and x < rect[3] and y > rect[2] and y < rect[4]
 end
 
-function X.covers_screen(rect, half_w, half_h)
-	return rect ~= nil and rect[1] <= -half_w and rect[2] <= -half_h and rect[3] >= half_w and rect[4] >= half_h
-end
-
-function X.you_twin(template, blocks, mine, in_place)
+function X.you_twin(template, blocks, mine)
 	local shape = X.block_shape(template)
 
 	for i = 1, #blocks do
 		local block = blocks[i]
 
-		if mine[block] and not in_place[block] and X.block_shape(block) == shape then
+		if mine[block] and X.block_shape(block) == shape then
 			return block
 		end
 	end
@@ -1111,12 +1134,24 @@ function X.you_twin(template, blocks, mine, in_place)
 	return nil
 end
 
-function X.place_extras(hs, blocks, pct)
+function X.read_layout(hs, blocks, pct)
 	local rebind, session = hs.hud_studio_rebind, hs.hud_studio_session
-	local families, family_of, taken = {}, {}, {}
-	local plan = { mine = {}, mine_count = 0, in_place = {}, tail = {}, copies = 0 }
+	local by_shape, family_of, rects = {}, {}, {}
 	local half_w = RESOLUTION_LOOKUP.width * RESOLUTION_LOOKUP.inverse_scale * 0.5 / pct
 	local half_h = RESOLUTION_LOOKUP.height * RESOLUTION_LOOKUP.inverse_scale * 0.5 / pct
+	local middle_w, middle_h = half_w * X.MIDDLE[1], half_h * X.MIDDLE[2]
+	local free, follow = {}, {}
+	local plan = {
+		hs = hs,
+		mine = {},
+		mine_count = 0,
+		families = {},
+		twins = {},
+		screen = { -half_w, -half_h, half_w, half_h },
+		middle = { -middle_w, -middle_h, middle_w, middle_h },
+		free = { taken = free, spots = {} },
+		follow = { taken = follow, spots = {} },
+	}
 
 	for i = 1, #blocks do
 		local block = blocks[i]
@@ -1124,25 +1159,31 @@ function X.place_extras(hs, blocks, pct)
 		if not session.is_trashed(block) and not session.folder_hidden(block) then
 			local ids = rebind.rebind_candidates(block)
 			local source = X.teammate_source(block, ids, rebind)
+			local rect = X.block_rect(block)
 
-			if source then
+			rects[block] = rect
+
+			if source and rect then
 				local shape = X.block_shape(block)
-				local family = families[shape] or {}
+				local family = by_shape[shape] or { copies = {}, panels = {} }
 
-				families[shape] = family
+				by_shape[shape] = family
 				family[source] = block
+				family.panels[#family.panels + 1] = rect
 				family_of[block] = family
 			end
 
-			if X.shows_without_me(ids) then
-				local rect = X.block_rect(block, block.offset[1], block.offset[2])
+			local entry = { family = family_of[block], rect = rect }
 
-				if not X.covers_screen(rect, half_w, half_h) then
-					taken[#taken + 1] = { family = family_of[block], rect = rect }
-				end
-			else
+			if rect then
+				follow[#follow + 1] = entry
+			end
+
+			if not X.shows_without_me(ids) then
 				plan.mine[block] = true
 				plan.mine_count = plan.mine_count + 1
+			elseif rect then
+				free[#free + 1] = entry
 			end
 		end
 	end
@@ -1152,39 +1193,156 @@ function X.place_extras(hs, blocks, pct)
 		local family = family_of[top]
 
 		if family and family.player_4 == top and family.player_3 then
-			local twin = X.you_twin(top, blocks, plan.mine, plan.in_place)
-			local extra = nil
+			local twin = X.you_twin(top, blocks, plan.mine)
 
 			if twin then
-				local twin_bounds, top_bounds = X.node_bounds(twin), X.node_bounds(top)
-
-				extra = X.extra_block(hs, top, twin.offset[1] + twin_bounds[1] - top_bounds[1], twin.offset[2] + twin_bounds[2] - top_bounds[2])
-				plan.in_place[twin] = extra
-			else
-				local x, y = X.free_spot(family, taken, half_w, half_h)
-
-				if x then
-					extra = X.extra_block(hs, top, x, y)
-					plan.tail[#plan.tail + 1] = extra
-				end
+				family.twin = rects[twin]
+				plan.twins[twin] = family
 			end
 
-			if extra then
-				plan.copies = plan.copies + 1
-				taken[#taken + 1] = { rect = X.block_rect(extra, extra.offset[1], extra.offset[2]) }
-			end
+			X.line_up(plan, family, rects)
+
+			plan.families[#plan.families + 1] = family
 		end
 	end
 
 	return plan
 end
 
-function X.extra_block(hs, template, x, y)
+function X.sits_on(family, rect)
+	local panels = family.panels
+
+	for i = 1, #panels do
+		if X.on_top_of(panels[i], rect) then
+			return true
+		end
+	end
+
+	return false
+end
+
+function X.line_up(plan, family, rects)
+	local top, prev = rects[family.player_4], rects[family.player_3]
+	local first = rects[family.player_2] or prev
+	local dx, dy = top[1] - prev[1], top[2] - prev[2]
+	local width, height = top[3] - top[1], top[4] - top[2]
+	local rows = {}
+
+	family.rows = rows
+	family.width, family.height = width, height
+	family.apart_x, family.apart_y = width, height
+	family.left = top[1] - family.player_4.offset[1]
+	family.top = top[2] - family.player_4.offset[2]
+	family.middle = not X.sits_on(family, plan.middle) and plan.middle or nil
+
+	if dx == 0 and dy == 0 then
+		return
+	end
+
+	local side_x, side_y = 0, 0
+
+	if math.abs(dx) > math.abs(dy) then
+		family.apart_x = math.min(width, math.abs(dx))
+		side_y = math.max(math.abs(dx) - width, 0) + height
+		side_y = first[2] + height * 0.5 < 0 and -side_y or side_y
+	else
+		family.apart_y = math.min(height, math.abs(dy))
+		side_x = math.max(math.abs(dy) - height, 0) + width
+		side_x = first[1] + width * 0.5 < 0 and -side_x or side_x
+	end
+
+	rows[1] = X.add_spots(plan, family, {}, top[1] + dx, top[2] + dy, dx, dy)
+	rows[2] = X.add_spots(plan, family, {}, first[1] - dx, first[2] - dy, -dx, -dy)
+
+	for lane = 1, X.EXTRA_LANES do
+		for side = lane, -lane, -2 * lane do
+			local x, y = first[1] + side_x * side, first[2] + side_y * side
+			local row = X.add_spots(plan, family, {}, x, y, dx, dy)
+
+			rows[#rows + 1] = X.add_spots(plan, family, row, x - dx, y - dy, -dx, -dy)
+		end
+	end
+end
+
+function X.add_spots(plan, family, row, x, y, dx, dy)
+	local screen, middle = plan.screen, family.middle
+	local spot = { x, y, x + family.width, y + family.height }
+
+	while spot[1] >= screen[1] and spot[2] >= screen[2] and spot[3] <= screen[3] and spot[4] <= screen[4] do
+		if not middle or not X.overlap(spot, middle) then
+			row[#row + 1] = spot
+		elseif math.abs(dx) > math.abs(dy) then
+			break
+		end
+
+		spot = { spot[1] + dx, spot[2] + dy, spot[3] + dx, spot[4] + dy }
+	end
+
+	return row
+end
+
+function X.spot_free(family, taken, spot)
+	for i = 1, #taken do
+		local other = taken[i]
+		local rect = other.rect
+
+		if other.family == family then
+			if math.abs(spot[1] - rect[1]) < family.apart_x - 1 and math.abs(spot[2] - rect[2]) < family.apart_y - 1 then
+				return false
+			end
+		elseif X.overlap(spot, rect) and not X.sits_on(family, rect) then
+			return false
+		end
+	end
+
+	return true
+end
+
+function X.extra_spot(plan, view, family, k)
+	local spots = view.spots[family]
+
+	if not spots then
+		spots = { row = 1, tried = 0 }
+		view.spots[family] = spots
+	end
+
+	if spots[k] == nil then
+		spots[k] = k == 1 and view == plan.free and family.twin or X.next_spot(family, view.taken, spots)
+
+		if spots[k] then
+			view.taken[#view.taken + 1] = { family = family, rect = spots[k] }
+		end
+	end
+
+	return spots[k]
+end
+
+function X.next_spot(family, taken, spots)
+	local rows = family.rows
+
+	while spots.row <= #rows do
+		spots.tried = spots.tried + 1
+
+		local spot = rows[spots.row][spots.tried]
+
+		if spot and X.spot_free(family, taken, spot) then
+			return spot
+		end
+
+		if not spot or spots.row <= 2 then
+			spots.row, spots.tried = spots.row + 1, 0
+		end
+	end
+
+	return false
+end
+
+function X.extra_block(hs, template, k)
 	local Block = hs.hud_studio_block
 	local data = {
-		name = template.name .. "_replays_extra",
+		name = template.name .. "_replays_extra_" .. k,
 		label = template.label,
-		offset = { x, y },
+		offset = { 0, 0 },
 		nodes = table.clone(template.nodes),
 	}
 	local keys = Block.DATA_KEYS
@@ -1199,39 +1357,74 @@ function X.extra_block(hs, template, x, y)
 
 	local block = Block.new(data)
 
+	local own = X.own_source(hs)
+
 	for i = 1, #X.CANVAS_READS do
-		X.read_as_recorder(block, X.CANVAS_READS[i], hs.hud_studio_source_registry, hs.hud_studio_context)
+		X.read_as_extra(block, X.CANVAS_READS[i], hs, own, k)
 	end
 
 	return block
 end
 
-function X.read_as_recorder(block, name, registry, context)
+X.PLAYER_SOURCES = "hud_studio/scripts/mods/hud_studio/sources/players"
+
+function X.own_source(hs)
+	local registry = hs.hud_studio_source_registry
+	local register, players, units = registry.register, hs.hud_studio_players, hs.hud_studio_player_units
+	local own = {}
+
+	registry.register = function(source)
+		if source.id == "player_2" then
+			own.source = source
+		end
+	end
+
+	hs:io_dofile(X.PLAYER_SOURCES)
+
+	registry.register = register
+	own.players, own.units = hs.hud_studio_players, hs.hud_studio_player_units
+	hs.hud_studio_players, hs.hud_studio_player_units = players, units
+
+	return own
+end
+
+function X.swap_source(hs, own)
+	local sources = hs.hud_studio_source_registry.all()
+
+	sources.player_2, own.source = own.source, sources.player_2
+	hs.hud_studio_players, own.players = own.players, hs.hud_studio_players
+	hs.hud_studio_player_units, own.units = own.units, hs.hud_studio_player_units
+end
+
+function X.read_as_extra(block, name, hs, own, k)
+	local registry, context = hs.hud_studio_source_registry, hs.hud_studio_context
 	local method = block[name]
 
 	block[name] = function(self, ...)
-		X.recorder_depth = X.recorder_depth + 1
+		X.extra_depth = X.extra_depth + 1
 
-		if X.recorder_depth > 1 then
-			return X.recorder_done(nil, nil, nil, method(self, ...))
+		if X.extra_depth > 1 then
+			return X.extra_done(nil, nil, nil, nil, method(self, ...))
 		end
 
 		local ctx = context.current()
 		local real = ctx.frame_id
 
-		X.squad_mode = "recorder"
-		registry.begin_frame(-(real or 0) - 1, ctx)
+		X.squad_mode = k
+		X.swap_source(hs, own)
+		registry.begin_frame(-(real or 0) * X.EXTRA_FRAMES - k, ctx)
 
-		return X.recorder_done(registry, ctx, real, method(self, ...))
+		return X.extra_done(hs, own, ctx, real, method(self, ...))
 	end
 end
 
-function X.recorder_done(registry, ctx, real, ...)
-	X.recorder_depth = X.recorder_depth - 1
+function X.extra_done(hs, own, ctx, real, ...)
+	X.extra_depth = X.extra_depth - 1
 
-	if registry then
-		X.squad_mode = "others"
-		registry.begin_frame(real, ctx)
+	if hs then
+		X.squad_mode = 0
+		X.swap_source(hs, own)
+		hs.hud_studio_source_registry.begin_frame(real, ctx)
 	end
 
 	return ...
@@ -1702,10 +1895,113 @@ function X.patch_identity_levels(name)
 	return true
 end
 
+X.replay_options = {
+	Realms = { enable_server = false },
+	SoloPlay = { mission_seed = "" },
+}
+
+function X.patch_options(name)
+	local other = get_mod(name)
+	local key = name .. "|get"
+
+	if not other or X.patched[key] then
+		return false
+	end
+
+	X.patched[key] = true
+
+	local answers = X.replay_options[name]
+
+	mod.rec.playback.replay_hook(other, "get", function(func, self, setting_id, ...)
+		if answers[setting_id] ~= nil and X.replay_running() then
+			return answers[setting_id]
+		end
+
+		return func(self, setting_id, ...)
+	end)
+
+	return true
+end
+
+function X.patch_realms()
+	if not X.patch_options("Realms") then
+		return false
+	end
+
+	mod.rec.playback.replay_hook(get_mod("Realms"), "echo", function(func, ...)
+		if X.replay_running() then
+			return
+		end
+
+		return func(...)
+	end)
+
+	return true
+end
+
+function X.plain_text(text)
+	return (string.gsub(text, "{#[^}]*}", ""))
+end
+
+function X.names_you(sender)
+	local plain = X.plain_text(sender)
+	local own = Managers.localization:localize("loc_chat_own_player", true, { channel_name = "\1" })
+	local head, tail = string.match(own, "^(.*)\1(.*)$")
+
+	return plain == "You" or string.sub(plain, 1, #head) == head and string.sub(plain, -#tail) == tail
+end
+
+function X.put_name(line, old, name)
+	local from, to = string.find(line, old, 1, true)
+
+	return from and string.sub(line, 1, from - 1) .. name .. string.sub(line, to + 1)
+end
+
+function X.chat_name(element, sender, who)
+	if not who or not X.names_you(sender) then
+		return sender
+	end
+
+	local account_id = who.account_id
+	local name, color = who.name, string.match(sender, "^{#color%b()}")
+
+	if account_id then
+		local social = Managers.data_service.social
+		local info = social:get_player_info_by_account_id(account_id)
+		local find, kept = social.get_player_info_by_account_id, rawget(social, "get_player_info_by_account_id")
+		local capitals = string.upper(account_id)
+		local participant = { account_id = account_id, displayname = name }
+
+		social.get_player_info_by_account_id = function(self, id)
+			return id == capitals and info or find(self, id)
+		end
+
+		info.profile = who.profile and function()
+			return who.profile
+		end
+
+		local shown = element:_participant_displayname(participant)
+
+		if shown and X.names_you(shown) then
+			color = color or string.match(shown, "^{#color%b()}")
+			participant.account_id = capitals
+			shown = element:_participant_displayname(participant)
+		end
+
+		social.get_player_info_by_account_id = kept
+		info.profile = nil
+		name = shown or name
+	end
+
+	return color and color .. X.plain_text(name) .. "{#reset()}" or name
+end
+
 function X.on_all_mods_loaded()
 	X.patch_history("state_your_name")
 	X.patch_identity_levels("state_your_name")
 	X.patch_simple_audio()
+	X.patch_realms()
+	X.patch_options("SoloPlay")
 end
 
 return X

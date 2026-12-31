@@ -14,6 +14,7 @@ end
 
 LS.clock = clock
 LS.budget = 0.003
+LS.settled_s = 5
 LS.period = 1 / 30
 LS.index = nil
 LS.groups = {}
@@ -59,10 +60,60 @@ LS.tags = LS.tags_new()
 LS.sound_proof_s = 20
 
 function LS.snd_new()
-	return { open = {}, by_owner = {}, by_pid = {}, spans = {}, params = {}, switches = {} }
+	return { open = {}, by_owner = {}, by_pid = {}, by_eid = {}, spans = {}, params = {}, switches = {} }
 end
 
 LS.snd = LS.snd_new()
+
+function LS.history_new()
+	return { open = {}, spans = {} }
+end
+
+LS.history = LS.history_new()
+
+function LS.history_opened(eid, tick)
+	local history = LS.history
+
+	if history.open[eid] then
+		return
+	end
+
+	local span = { from = tick }
+	local list = history.spans[eid]
+
+	if not list then
+		list = {}
+		history.spans[eid] = list
+	end
+
+	list[#list + 1] = span
+	history.open[eid] = span
+end
+
+function LS.history_before(eid, tick, apply)
+	local list = LS.history.spans[eid]
+	local span = nil
+
+	for i = 1, list and #list or 0 do
+		if list[i].from <= tick then
+			span = list[i]
+		end
+	end
+
+	local n = 0
+
+	for i = 1, span and #span or 0, 2 do
+		if span[i] >= tick then
+			break
+		end
+
+		apply(eid, span[i + 1], span[i])
+
+		n = n + 1
+	end
+
+	return n
+end
 
 LS.stance_lookahead_s = 90
 LS.stance_regen_gap_s = 2
@@ -201,27 +252,38 @@ function LS.sound_seen(state, name, flags, eid, x, y, z, playing_id, source_key)
 		return
 	end
 
-	local kind, key, base = play.sound_key(name, eid, source_key, x, y, z)
+	local kind, base = play.sound_name(name)
+
+	if kind ~= "stop" and not (kind == "play" and play.name_loops(base)) then
+		return
+	end
+
+	local snd = LS.snd
+	local _, key = play.sound_key(name, eid, source_key, x, y, z)
+	local owner = play.owner_token(base, eid)
 
 	if kind == "stop" then
-		local snd = LS.snd
+		LS.sound_closed(state, snd.open[key] and key or snd.by_owner[owner])
 
-		if not snd.open[key] then
-			key = snd.by_owner[play.owner_token(base, eid)]
+		return
+	end
+
+	snd.open[key] = { key, state.tick, state.frame_at, eid or false, playing_id or 0, nil }
+	snd.by_owner[owner] = key
+
+	if playing_id and playing_id ~= 0 then
+		snd.by_pid[playing_id] = key
+	end
+
+	if eid and eid ~= C.INVALID_ID then
+		local keys = snd.by_eid[eid]
+
+		if not keys then
+			keys = {}
+			snd.by_eid[eid] = keys
 		end
 
-		LS.sound_closed(state, key, true)
-	elseif kind == "play" and play.name_loops(base) then
-		local snd = LS.snd
-
-		LS.sound_closed(state, key)
-
-		snd.open[key] = { key, state.tick, state.frame_at, eid or false, playing_id or 0, nil }
-		snd.by_owner[play.owner_token(base, eid)] = key
-
-		if playing_id and playing_id ~= 0 then
-			snd.by_pid[playing_id] = key
-		end
+		keys[key] = true
 	end
 end
 
@@ -266,7 +328,7 @@ function LS.dressing_before(by_key, key_tick, target, apply)
 	end
 end
 
-function LS.sound_closed(state, key, stopped)
+function LS.sound_closed(state, key)
 	local snd = LS.snd
 	local open = key and snd.open[key]
 
@@ -274,12 +336,10 @@ function LS.sound_closed(state, key, stopped)
 		return
 	end
 
-	snd.open[key] = nil
-	open[6] = state.tick
-	open[7] = stopped == true
-
 	local spans = snd.spans
 
+	snd.open[key] = nil
+	open[6] = state.tick
 	spans[#spans + 1] = open
 end
 
@@ -296,16 +356,25 @@ function LS.sound_stopped(state, playing_id)
 	local open = snd.open[key]
 
 	if open and open[5] == playing_id then
-		LS.sound_closed(state, key, true)
+		LS.sound_closed(state, key)
 	end
 end
 
-function LS.sounds_gone(state, eid)
+function LS.sounds_gone(eid)
 	local snd = LS.snd
+	local keys = snd.by_eid[eid]
 
-	for key, open in pairs(snd.open) do
-		if open[4] == eid then
-			LS.sound_closed(state, key)
+	if not keys then
+		return
+	end
+
+	local open = snd.open
+
+	snd.by_eid[eid] = nil
+
+	for key in pairs(keys) do
+		if open[key] and open[key][4] == eid then
+			open[key] = nil
 		end
 	end
 end
@@ -314,11 +383,7 @@ function LS.sounds_running(target_tick)
 	local state = LS.index
 
 	if state then
-		state.live_tick = target_tick
-
-		LS.build_until(target_tick + math.floor(LS.sound_proof_s / LS.period))
-
-		state.live_tick = nil
+		LS.read_until(state.sounds, target_tick + math.floor(LS.sound_proof_s / LS.period))
 	end
 
 	local spans = LS.snd.spans
@@ -327,7 +392,7 @@ function LS.sounds_running(target_tick)
 	for i = 1, #spans do
 		local span = spans[i]
 
-		if span[7] and span[2] <= target_tick and target_tick < span[6] then
+		if span[2] <= target_tick and target_tick < span[6] then
 			wanted[span[1]] = span[2]
 
 			if not seen[span[3]] then
@@ -441,6 +506,19 @@ function LS.fx_stopped(state, pid)
 	local spans = fx.spans
 
 	spans[#spans + 1] = { pid, born, state.tick, at, more or false }
+end
+
+function LS.chat_until(target_tick)
+	LS.build_until(target_tick)
+
+	local chat = LS.chat
+	local count = #chat
+
+	while count > 0 and chat[count].tick > target_tick do
+		count = count - 1
+	end
+
+	return chat, count
 end
 
 function LS.fx_running(target_tick)
@@ -580,10 +658,18 @@ function LS.class_of(index)
 	return "state"
 end
 
+LS.grouped = {
+	state = true,
+	story = true,
+	timer = true,
+	decoder = true,
+	platform = true,
+}
+
 function LS.msg_group(index, args)
 	local class = LS.class_of(index)
 
-	if class ~= "state" and class ~= "story" and class ~= "timer" and class ~= "decoder" and class ~= "platform" then
+	if not LS.grouped[class] then
 		return nil
 	end
 
@@ -707,19 +793,125 @@ function LS.add(tick, seq, group, rkey, class, kind, args, n)
 	records[#records + 1] = { seq = seq, tick = tick, rkey = rkey, kind = kind, args = args, n = n }
 end
 
+function LS.event_group(kind, args)
+	if kind == "door" then
+		return LS.door_group(args[1])
+	elseif kind == "interact" then
+		return LS.interact_group(args[1], args[2], true)
+	elseif kind == "anim" then
+		return LS.anim_group(args[1], args[2])
+	elseif kind == "anim_state" then
+		local group, _, class = LS.anim_group(args[1])
+
+		return group, "state", class
+	elseif kind == "simple" then
+		return LS.simple_group(args[1], nil, args[5])
+	end
+
+	return LS.msg_group(kind, args)
+end
+
+function LS.level_event(state, kind, args, n)
+	local tick = state.tick
+	local event = { kind = kind, args = args, n = n, tick = tick, seq = LS.count_next(state.counter, tick) }
+	local waiting = state.waiting
+
+	if waiting then
+		waiting[#waiting + 1] = event
+	else
+		LS.file_event(event)
+		LS.remember_event(state, event)
+	end
+end
+
+function LS.file_event(event)
+	local kind, args = event.kind, event.args
+	local group, rkey, class = LS.event_group(kind, args)
+
+	LS.add(event.tick, event.seq, group, rkey, class, kind, args, event.n)
+end
+
+function LS.remember_event(state, event)
+	if not LS.ahead(state, event.tick) then
+		return
+	end
+
+	local kind, args = event.kind, event.args
+
+	if type(kind) == "number" then
+		LS.remember_state(kind, args)
+	elseif kind == "interact" then
+		local extension = LS.interactee(args[2])
+
+		if extension then
+			LS.remember_interact(args[1], args[2], true, extension)
+		end
+	elseif kind ~= "simple" and not LS.anim_baseline[args[1]] then
+		LS.remember_anim(args[1], mod.rec.world.level_unit(args[1]))
+	end
+end
+
+function LS.remap_event(event, remap)
+	local kind, args = event.kind, event.args
+
+	if type(kind) == "number" then
+		R.remap_args(kind, args, remap)
+	elseif kind == "interact" then
+		args[2] = remap(args[2])
+	else
+		args[1] = remap(args[1])
+	end
+end
+
+function LS.file_waiting(state)
+	local at = state.filed + 1
+	local event = state.waiting[at]
+
+	if not event then
+		state.unseen = state.waiting
+		state.seen = 0
+		state.waiting = nil
+
+		if state.reader then
+			state.reader.level_remap = state.remap
+		end
+
+		return
+	end
+
+	state.filed = at
+
+	if state.remap then
+		LS.remap_event(event, state.remap)
+	end
+
+	LS.file_event(event)
+end
+
+function LS.remember_unseen(state)
+	local at = state.seen + 1
+	local event = state.unseen[at]
+
+	if not event then
+		state.unseen = nil
+
+		return
+	end
+
+	state.unseen[at] = false
+	state.seen = at
+
+	LS.remember_event(state, event)
+end
+
 function LS.index_sink(index_state)
 	local sink = setmetatable({}, { __index = function() return LS.noop end })
-	local counter = index_state.counter
 
 	function sink.on_level_msg(_, index, args, n)
-		local tick = index_state.tick
-		local seq = LS.count_next(counter, tick)
-		local group, rkey, class = LS.msg_group(index, args)
-
-		LS.add(tick, seq, group, rkey, class, index, args, n)
-
-		if group and LS.ahead(index_state, tick) then
-			LS.remember_state(index, args)
+		if LS.grouped[LS.class_of(index)] then
+			LS.level_event(index_state, index, args, n)
+		else
+			LS.count_next(index_state.counter, index_state.tick)
 		end
 	end
 
@@ -727,69 +919,38 @@ function LS.index_sink(index_state)
 		LS.tag_seen(index_state.tick, tag_id, added, template, tagger, target, x, y, z)
 	end
 
-	function sink.on_door(_, level_index, state_id, animate)
-		local tick = index_state.tick
-		local seq = LS.count_next(counter, tick)
-		local group, rkey, class = LS.door_group(level_index)
-
-		LS.add(tick, seq, group, rkey, class, "door", { level_index, state_id }, 2)
-		LS.remember_anim_ahead(index_state, level_index, tick)
+	function sink.on_door(_, level_index, state_id)
+		LS.level_event(index_state, "door", { level_index, state_id }, 2)
 	end
 
 	function sink.on_interact(_, kind, unit_id, is_level_unit, value)
-		local tick = index_state.tick
-		local seq = LS.count_next(counter, tick)
-		local group, rkey, class = LS.interact_group(kind, unit_id, is_level_unit)
-
-		LS.add(tick, seq, group, rkey, class, "interact", { kind, unit_id, value }, 3)
-
-		local extension = group and LS.ahead(index_state, tick) and LS.interactee(unit_id)
-
-		if extension then
-			LS.remember_interact(kind, unit_id, is_level_unit, extension)
+		if is_level_unit and LS.restorable_interacts[kind] then
+			LS.level_event(index_state, "interact", { kind, unit_id, value }, 3)
+		else
+			LS.count_next(index_state.counter, index_state.tick)
 		end
 	end
 
 	function sink.on_level_anim_state(_, level_index, state)
-		if not LS.pose_restore_allowed then
-			return
+		if LS.pose_restore_allowed then
+			LS.level_event(index_state, "anim_state", { level_index, state }, 2)
 		end
-
-		local tick = index_state.tick
-		local seq = LS.count_next(counter, tick)
-		local group, _, class = LS.anim_group(level_index)
-
-		LS.add(tick, seq, group, "state", class, "anim_state", { level_index, state }, 2)
-		LS.remember_anim_ahead(index_state, level_index, tick)
 	end
 
 	function sink.on_level_anim(_, level_index, event_index, name)
-		local tick = index_state.tick
-		local seq = LS.count_next(counter, tick)
-		local group, rkey, class = LS.anim_group(level_index, event_index)
-
-		LS.add(tick, seq, group, rkey, class, "anim", { level_index, event_index, name }, 3)
-		LS.remember_anim_ahead(index_state, level_index, tick)
+		LS.level_event(index_state, "anim", { level_index, event_index, name }, 3)
 	end
 
 	function sink.on_simple_anim(_, level_index, eid, from, to, speed, flags, identity)
-		local tick = index_state.tick
-		local seq = LS.count_next(counter, tick)
-		local group, rkey, class = LS.simple_group(level_index, eid, flags)
-
-		LS.add(tick, seq, group, rkey, class, "simple", { level_index, from, to, speed, flags, identity }, 6)
+		if LS.simple_group(level_index, eid, flags) then
+			LS.level_event(index_state, "simple", { level_index, from, to, speed, flags, identity }, 6)
+		else
+			LS.count_next(index_state.counter, index_state.tick)
+		end
 	end
 
 	function sink.on_particle(_, pid)
 		LS.fx_born(index_state, pid)
-	end
-
-	function sink.on_sound(_, name, flags, eid, x, y, z, playing_id, source_key)
-		LS.sound_seen(index_state, name, flags, eid, x, y, z, playing_id, source_key)
-	end
-
-	function sink.on_sound_stop(_, playing_id)
-		LS.sound_stopped(index_state, playing_id)
 	end
 
 	function sink.on_sound_param(_, key, name, value)
@@ -804,8 +965,25 @@ function LS.index_sink(index_state)
 		end
 	end
 
-	function sink.on_despawn(_, eid)
-		LS.sounds_gone(index_state, eid)
+	if not LS.pose_restore_allowed then
+		function sink.on_despawn(_, eid)
+			LS.history.open[eid] = nil
+		end
+
+		function sink.on_spawn(_, eid, etype)
+			if etype == C.ETYPE.MINION then
+				LS.history_opened(eid, index_state.tick)
+			end
+		end
+
+		function sink.on_anim_event(_, eid, index, is_first_person, name)
+			local span = not is_first_person and LS.history.open[eid]
+
+			if span then
+				span[#span + 1] = index_state.tick
+				span[#span + 1] = name or index
+			end
+		end
 	end
 
 	function sink.on_game_event(_, kind, eid, full)
@@ -828,6 +1006,10 @@ function LS.index_sink(index_state)
 		end
 	end
 
+	function sink.on_chat(_, sender, text, tag, shown)
+		LS.chat[#LS.chat + 1] = { tick = index_state.tick, sender = sender, text = text, tag = tag, shown = shown }
+	end
+
 	local function touched(_, pid)
 		LS.fx_touched(index_state, pid)
 	end
@@ -839,18 +1021,34 @@ function LS.index_sink(index_state)
 	return sink
 end
 
+function LS.sound_job(reader)
+	local job = { reader = R.cursor(reader, reader.stream_offset), tick = -1, done = false }
+	local sink = setmetatable({}, { __index = function() return LS.noop end })
+
+	function sink.on_sound(_, name, flags, eid, x, y, z, playing_id, source_key)
+		LS.sound_seen(job, name, flags, eid, x, y, z, playing_id, source_key)
+	end
+
+	function sink.on_sound_stop(_, playing_id)
+		LS.sound_stopped(job, playing_id)
+	end
+
+	function sink.on_despawn(_, eid)
+		LS.sounds_gone(eid)
+	end
+
+	job.sink = sink
+	job.skip = R.unheard(reader, sink)
+
+	return job
+end
+
 function LS.noop() end
 
 function LS.ahead(state, tick)
 	local live = state.live_tick
 
 	return live ~= nil and live >= 0 and tick > live
-end
-
-function LS.remember_anim_ahead(state, level_index, tick)
-	if not LS.anim_baseline[level_index] and LS.ahead(state, tick) then
-		LS.remember_anim(level_index, mod.rec.world.level_unit(level_index))
-	end
 end
 
 function LS.interactee(unit_id)
@@ -861,7 +1059,7 @@ function LS.interactee(unit_id)
 	return unit and system._unit_to_extension_map[unit] or nil
 end
 
-function LS.begin(path, period)
+function LS.begin(path, period, before_level)
 	LS.reset()
 
 	if type(path) ~= "string" then
@@ -874,20 +1072,37 @@ function LS.begin(path, period)
 		return false
 	end
 
-	reader.level_remap = mod.rec.world.level_remap
 	reader.ending_tick = R.ending_tick(reader)
 
 	R.seek_offset(reader, reader.stream_offset)
 
 	local state = { reader = reader, tick = -1, done = false, counter = { tick = nil, n = 0 } }
 
+	if before_level then
+		state.waiting = {}
+		state.filed = 0
+	else
+		reader.level_remap = mod.rec.world.level_remap
+	end
+
 	state.sink = LS.index_sink(state)
+	state.skip = R.unheard(reader, state.sink)
+	state.sounds = LS.sound_job(reader)
 
 	LS.index = state
 	LS.period = period or LS.period
 	LS.anims = { scan_at = 1, list = {}, next = 1, base = {}, poses = {}, last = {}, changes = {}, skip = {}, tick = nil, jump_left = 0 }
 
 	return true
+end
+
+function LS.enter_level()
+	local state = LS.index
+
+	if state and state.waiting then
+		state.level = true
+		state.remap = mod.rec.world.level_remap
+	end
 end
 
 function LS.reset()
@@ -901,10 +1116,12 @@ function LS.reset()
 	LS.groups = {}
 	LS.applied = {}
 	LS.flows = {}
+	LS.chat = {}
 	LS.fx = LS.fx_new()
 	LS.tags = LS.tags_new()
 	LS.snd = LS.snd_new()
 	LS.stances = LS.stance_new()
+	LS.history = LS.history_new()
 	LS.holding = false
 	LS.play_count = { tick = nil, n = 0 }
 	LS.platform_baseline = {}
@@ -921,7 +1138,7 @@ function LS.reset()
 	LS.hold_until = nil
 end
 
-function LS.finish_index(state, counter)
+function LS.finish_index(state)
 	state.done = true
 
 	if LS.index == state then
@@ -948,7 +1165,7 @@ function LS.step(state)
 	local tick, is_key, w, frame_end = R.next_frame(state.reader)
 
 	if not tick then
-		LS.finish_index(state, "playback.levelstate_indexed")
+		LS.finish_index(state)
 
 		return false
 	end
@@ -959,7 +1176,7 @@ function LS.step(state)
 		state.key_tick = tick
 	end
 
-	R.dispatch(state.reader, w, frame_end, state.sink)
+	R.dispatch(state.reader, w, frame_end, state.sink, state.skip)
 
 	return true
 end
@@ -980,11 +1197,65 @@ function LS.build_until(tick)
 		return false
 	end
 
+	while state.waiting and state.level do
+		LS.file_waiting(state)
+	end
+
+	return LS.read_until(state, tick)
+end
+
+function LS.read_until(state, tick)
 	while not state.done and state.tick < tick do
 		LS.step(state)
 	end
 
 	return state.done or state.tick >= tick
+end
+
+function LS.prepare(budget)
+	local state = LS.index
+
+	if not state or state.done then
+		return false
+	end
+
+	local stop_at = clock() + budget
+
+	repeat
+		if not LS.step(state) then
+			break
+		end
+	until clock() >= stop_at
+
+	return true
+end
+
+function LS.work(state)
+	if state.waiting then
+		LS.file_waiting(state)
+
+		return true
+	end
+
+	if state.unseen and state.settled_at and clock() >= state.settled_at then
+		LS.remember_unseen(state)
+
+		return true
+	end
+
+	if not state.done then
+		LS.step(state)
+
+		return true
+	end
+
+	local sounds = state.sounds
+
+	if sounds.done or not mod.rec.playback.sound_banks_ready() then
+		return false
+	end
+
+	return LS.step(sounds)
 end
 
 function LS.update(live_tick)
@@ -996,7 +1267,7 @@ function LS.update(live_tick)
 
 	local state = LS.index
 
-	if not state or state.done then
+	if not state or state.done and not state.waiting and not state.unseen and state.sounds.done then
 		return
 	end
 
@@ -1004,8 +1275,12 @@ function LS.update(live_tick)
 
 	state.live_tick = live_tick
 
+	if live_tick >= 0 and not state.settled_at then
+		state.settled_at = clock() + LS.settled_s
+	end
+
 	repeat
-		if not LS.step(state) then
+		if not LS.work(state) then
 			break
 		end
 	until clock() >= stop_at
@@ -1034,8 +1309,18 @@ function LS.story_time(start, elapsed)
 	return time
 end
 
-function LS.play_story(story_id, time)
+function LS.stop_story(story_id, time)
+	local world = mod.rec.world
+
+	world.keep_units = true
+
 	LS.apply_msg(LS.spec_index.rpc_flow_state_story_stopped, { story_id, time }, 2)
+
+	world.keep_units = false
+end
+
+function LS.play_story(story_id, time)
+	LS.stop_story(story_id, time)
 
 	return LS.apply_msg(LS.spec_index.rpc_flow_state_story_played, { story_id, time }, 2)
 end
@@ -1050,7 +1335,7 @@ function LS.release_stories()
 	for story_id, hold in pairs(LS.story_holds) do
 		if LS.frame - hold.frame >= 2 then
 			if LS.applied[hold.key] == hold.seq then
-				LS.apply_msg(LS.spec_index.rpc_flow_state_story_stopped, { story_id, hold.time }, 2)
+				LS.stop_story(story_id, hold.time)
 			end
 
 			LS.story_holds[story_id] = nil
@@ -1219,6 +1504,16 @@ function LS.event_name(event_id)
 	return require("scripts/utilities/component").event_lookup[event_id]
 end
 
+function LS.apply_break(index, args, seconds)
+	local ok = LS.apply_msg(index, args, 5)
+
+	if ok and args[3] == 0 then
+		mod.rec.world.age_break(args[1], seconds)
+	end
+
+	return ok
+end
+
 function LS.apply_record(record, target_tick)
 	local kind = record.kind
 	local play = mod.rec.playback
@@ -1256,13 +1551,15 @@ function LS.apply_record(record, target_tick)
 			visible = world.destructible_visible(args[1]) ~= false
 		end
 
-		return LS.apply_msg(LS.spec_index[LS.destroys[name]], { args[1], args[2], 0, visible, true }, 5)
+		return LS.apply_break(LS.spec_index[LS.destroys[name]], { args[1], args[2], 0, visible, true }, (target_tick - record.tick) * LS.period)
 	end
 
 	if spec[3] == "flow_state" and not LS.stories[name] then
 		args[4] = true
 	elseif name == "rpc_sync_destructible" then
 		args[5] = true
+
+		return LS.apply_break(kind, args, (target_tick - record.tick) * LS.period)
 	elseif name == "rpc_flow_state_story_played" then
 		return LS.play_story(args[1], LS.story_time(args[2], (target_tick - record.tick) * LS.period))
 	elseif name == "rpc_flow_state_story_stopped" then

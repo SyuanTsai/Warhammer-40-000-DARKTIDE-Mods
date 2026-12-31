@@ -473,7 +473,6 @@ return {
 		["zh-cn"] = "自由视角速度",
 		["zh-tw"] = "自由視角速度",
 	},
-
 	free_cam_keybind = {
 		en = "Free Camera",
 		de = "Freie Kamera",

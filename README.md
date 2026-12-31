@@ -748,20 +748,20 @@
 ---
 ### [Replays](https://www.nexusmods.com/warhammer40kdarktide/mods/1365)
     在遊戲內錄製及觀看任務重播。
-- MOD 網站最後更新日期：Last updated 18 December 2026, 07:31AM
-- MOD 版本：1.1.0
-- MOD 檔案名稱：Replays 1365 1.1.0 2026-12-17T23-31Z QHh61HNTC
-- 手動維護最後下載日期：2026-12-19
+- MOD 網站最後更新日期：Last updated 30 December 2026, 05:21AM
+- MOD 版本：1.2.0
+- MOD 檔案名稱：Replays 1365 1.2.0 2026-12-29T21-21Z M75Tv7FDu.zip
+- 手動維護最後下載日期：2026-12-31
 - Nexus MOD ID: 1365
 - Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1365
-- Nexus page version: 1.0.0
-- Nexus last updated: 2026-12-07T23:53:50.0000000+00:00
-- Main file ID: 10362
-- Main file version: 1.0.0
-- Main file uploaded at UTC: 2026-12-07T23:53:50.0000000+00:00
-- Archive filename: Replays 1365 1.0.0 2026-12-07T23-53Z gqGMtqhqF.zip
-- Archive size bytes: 366365
-- Archive SHA-256: 79440703a2362f7fd8e35c63604977a1736912cdfb7111dd316212da1ff55c73
+- Nexus page version: 1.2.0
+- Nexus last updated: 2026-12-29T21:21:48.0000000+00:00
+- Main file ID: 11444
+- Main file version: 1.2.0
+- Main file uploaded at UTC: 2026-12-29T21:21:48.0000000+00:00
+- Archive filename: Replays 1365 1.2.0 2026-12-29T21-21Z M75Tv7FDu.zip
+- Archive size bytes: 414466
+- Archive SHA-256: f7fad3a8b7ec1d0bcbee73ac0ae638072fc6be58f0e2a2c05cb322eeb0b4041c
 - Acquisition method: manual-queue
 
 ### [Chest Preview](https://www.nexusmods.com/warhammer40kdarktide/mods/1736)

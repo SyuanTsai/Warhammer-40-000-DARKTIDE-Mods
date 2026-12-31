@@ -380,6 +380,7 @@ local NULL_SINK_MT = {
 function R.collect_strings(r)
 	local resume = r.pos
 	local sink = setmetatable({}, NULL_SINK_MT)
+	local skip = R.unheard(r, sink)
 	local frames = 0
 
 	R.seek_offset(r, r.stream_offset)
@@ -391,7 +392,7 @@ function R.collect_strings(r)
 			break
 		end
 
-		R.dispatch(r, w, frame_end, sink)
+		R.dispatch(r, w, frame_end, sink, skip)
 		frames = frames + 1
 	end
 
@@ -528,12 +529,278 @@ function R.next_frame(r)
 	return tick, mark == C.FRAME_KEY, w, body_at + payload
 end
 
-function R.dispatch(r, w, frame_end, sink)
+local HANDLER_NAMES = {
+	ANIM_VARS = "on_anim_var",
+	ANIM_EVENT_1P = "on_anim_event",
+	PLAYER_CORRUPT = "on_player_corruption",
+	SND_PARAM = "on_sound_param",
+	SND_SWITCH = "on_sound_switch",
+	VO_PLACED = "on_vo",
+}
+
+local LIST_ENTRY = { MOVE = 10, AIM = 8, MINION_AIM = 8 }
+
+local FIXED_SIZE = {
+	SPAWN = 23,
+	DESPAWN = 3,
+	MOVE_ABS = 20,
+	POV = 26,
+	SOUND_STOP = 4,
+	PARTICLE = 28,
+	PARTICLE_LINK = 10,
+	PARTICLE_STOP = 5,
+	PARTICLE_MOVE = 22,
+	PARTICLE_VAR = 17,
+	GAME_EVENT = 11,
+	WIELD = 6,
+	HEALTH = 4,
+	PLAYER_STATE = 4,
+	VISIBILITY = 3,
+	MATERIAL = 16,
+	PLAYER_HUD = 15,
+	PLAYER_CORRUPT = 4,
+	PLAYER_AMMO = 7,
+	MONSTER = 6,
+	ROSTER = 5,
+	GIB = 14,
+	RESPAWN = 4,
+	DOOR = 6,
+	ANIM_MACHINE = 5,
+	VO = 14,
+	INTERACT = 9,
+	LEVEL_FLOW = 6,
+	ANIM_RESTATE = 4,
+	PLAYER_PERIL = 4,
+	PLAYER_ACCOUNT = 4,
+	PLAYER_STAMINA = 6,
+	OUTLINE = 5,
+	SND_SWITCH = 6,
+	SND_PARAM = 8,
+	PLAYER_CARRIED = 6,
+	PLAYER_SLOT_AMMO = 8,
+	BUFF = 10,
+	PLAYER_DODGE = 5,
+	AILMENT = 8,
+	PARTICLE_SURFACE = 6,
+	PLAYER_EXTRA = 6,
+	PLAYER_ACTION = 7,
+	PLAYER_CRIT = 5,
+	HAZARD = 7,
+	PARTICLE_PIECE = 12,
+	PIECE_VISIBILITY = 9,
+	PIECE_MATERIAL = 14,
+	PIECE_MATERIALS = 13,
+	PIECE_VECTOR2 = 18,
+	DECAL = 57,
+	MOOD = 9,
+	MINION_SEED = 10,
+	ENTITY_FLOW = 4,
+	ENTITY_LIGHT = 16,
+	PIECE_VECTOR = 24,
+	MINIGAME = 11,
+	ANIM_SPEED = 9,
+	IMPACT = 43,
+	PLAYER_SLOT_MAX = 8,
+	PARTICLE_LINK_POSE = 44,
+	PIECE_FLOW = 8,
+	VO_PLACED = 26,
+	CLOUD = 6,
+	SCAN_GLOW = 5,
+	PIECE_VECTOR4 = 25,
+	MATERIAL_TREE = 16,
+	PIECE_LIGHT = 20,
+	WOUND = 46,
+}
+
+local COUNTED = {
+	ANIM_VARS = { 2, 5 },
+	LEVEL_ANIM_STATE = { 2, 4 },
+	PLAYER_INFO = { 12, 2 },
+	PLAYER_COHERENCY = { 2, 2 },
+	ANIM_SNAP = { 5, 2 },
+	BOSS_GRUDGE = { 2, 2 },
+}
+
+local function counted_size(head, each)
+	return function(w)
+		w.n = w.n + head
+
+		local count = B.r_u8(w)
+
+		w.n = w.n + count * each
+	end
+end
+
+local function record_sizes(version, anim_names)
+	local sizes = {}
+
+	for name, size in pairs(FIXED_SIZE) do
+		sizes[OP[name]] = size
+	end
+
+	for name, each in pairs(LIST_ENTRY) do
+		sizes[OP[name]] = -each
+	end
+
+	for name, shape in pairs(COUNTED) do
+		sizes[OP[name]] = counted_size(shape[1], shape[2])
+	end
+
+	sizes[OP.ANIM_EVENT] = anim_names and 6 or 4
+	sizes[OP.ANIM_EVENT_1P] = anim_names and 6 or 4
+	sizes[OP.MINION_DEATH] = version >= 8 and 15 or 13
+	sizes[OP.LEVEL_ANIM] = version >= 52 and 8 or 6
+	sizes[OP.CHAT] = version >= C.CHAT_LINE_RECORDED_SINCE and counted_size(6, 2) or 6
+	sizes[OP.SIMPLE_ANIM] = version >= 51 and 21 or 19
+
+	sizes[OP.ANIM_STATE] = function(w)
+		w.n = w.n + 2
+
+		local states = B.r_u8(w)
+
+		w.n = w.n + states * 4
+
+		local seeds = B.r_u8(w)
+
+		w.n = w.n + seeds * 4 + (version >= 28 and 2 or 0)
+	end
+
+	sizes[OP.SOUND] = function(w)
+		w.n = w.n + 2
+
+		local flags = B.r_u8(w)
+		local size = 4
+
+		if bit.band(flags, C.SOUND_FLAG.UNIT) ~= 0 then
+			size = size + 2
+		end
+
+		if bit.band(flags, C.SOUND_FLAG.POSITIONAL) ~= 0 then
+			size = size + 12
+		end
+
+		if bit.band(flags, C.SOUND_FLAG.SOURCE) ~= 0 then
+			size = size + 2
+		end
+
+		w.n = w.n + size
+	end
+
+	sizes[OP.OBJECTIVE] = function(w)
+		local count = B.r_u8(w)
+
+		for _ = 1, count do
+			w.n = w.n + 12
+
+			if version >= 34 then
+				w.n = w.n + 7
+
+				local marks = B.r_u8(w)
+
+				w.n = w.n + marks * 5
+			end
+		end
+	end
+
+	sizes[OP.TAG] = function(w)
+		w.n = w.n + 2
+
+		if B.r_u8(w) == C.TAG_OP.ADD then
+			w.n = w.n + 4
+
+			if B.r_u16(w) == C.INVALID_ID then
+				w.n = w.n + 12
+			end
+		end
+	end
+
+	sizes[OP.MUSIC] = function(w)
+		w.n = w.n + (B.r_peek_u8(w) == MUSIC_STATE and 5 or 7)
+	end
+
+	sizes[OP.PARTICLE_MATERIAL] = function(w)
+		w.n = w.n + 4
+
+		local kind = B.r_u8(w)
+
+		w.n = w.n + 4 + (C.PARTICLE_MATERIAL_FLOATS[kind] or 0) * 4
+	end
+
+	sizes[OP.VOICE] = function(w)
+		w.n = w.n + 4
+
+		local length = B.r_u16(w)
+
+		w.n = w.n + length
+	end
+
+	return sizes
+end
+
+function R.remap_args(index, args, remap)
+	local spec = C.LEVEL_MSG[index]
+	local at = spec and not spec.no_unit and (spec.unit_arg or 1)
+
+	if at and type(args[at]) == "number" then
+		args[at] = remap(args[at])
+	end
+end
+
+function R.unheard(r, sink)
+	local skip = record_sizes(r.capture_version, r.anim_event_names)
+
+	for name, op in pairs(OP) do
+		if rawget(sink, HANDLER_NAMES[name] or "on_" .. string.lower(name)) then
+			skip[op] = nil
+		end
+	end
+
+	return skip
+end
+
+local function pass_over(w, frame_end, skip)
+	local s, n = w.s, w.n
+
+	while n < frame_end do
+		local op = byte(s, n + 1)
+		local size = skip[op]
+
+		if not size then
+			break
+		end
+
+		if type(size) == "number" then
+			if size > 0 then
+				n = n + 1 + size
+			else
+				local low, high = byte(s, n + 2, n + 3)
+
+				n = n + 3 - size * ((low or 0) + (high or 0) * 256)
+			end
+		else
+			w.n = n + 1
+
+			size(w)
+
+			n = w.n
+		end
+	end
+
+	w.n = n
+
+	return n < frame_end
+end
+
+function R.dispatch(r, w, frame_end, sink, skip)
 	local strings = r.strings
 	local remap = r.level_remap
 	local ending = r.ending_tick
 
 	while w.n < frame_end do
+		if skip and not pass_over(w, frame_end, skip) then
+			break
+		end
+
 		local op = B.r_u8(w)
 
 		if op == OP.END then
@@ -980,12 +1247,8 @@ function R.dispatch(r, w, frame_end, sink)
 
 			local spec = C.LEVEL_MSG[index]
 
-			if remap and spec and not spec.no_unit then
-				local at = spec.unit_arg or 1
-
-				if type(args[at]) == "number" then
-					args[at] = remap(args[at])
-				end
+			if remap then
+				R.remap_args(index, args, remap)
 			end
 
 			if not (ending and r.frame_tick >= ending and spec and spec.switch) then
@@ -1184,8 +1447,19 @@ function R.dispatch(r, w, frame_end, sink)
 			local sender = strings[B.r_u16(w)]
 			local text = strings[B.r_u16(w)]
 			local tag = strings[B.r_u16(w)]
+			local shown = nil
 
-			sink:on_chat(sender, text, tag)
+			if r.capture_version >= C.CHAT_LINE_RECORDED_SINCE then
+				local parts = {}
+
+				for i = 1, B.r_u8(w) do
+					parts[i] = strings[B.r_u16(w)]
+				end
+
+				shown = table.concat(parts)
+			end
+
+			sink:on_chat(sender, text, tag, shown)
 		elseif op == OP.BUFF then
 			local eid = B.r_u16(w)
 			local bop = B.r_u8(w)
@@ -1273,6 +1547,14 @@ function R.dispatch(r, w, frame_end, sink)
 
 			sink:on_wound(eid, index, flags, template, B.r_f32(w), B.r_f32(w), B.r_f32(w), B.r_f32(w), B.r_f32(w), B.r_f32(w),
 				B.r_f32(w), B.r_f32(w), B.r_f32(w), B.r_f32(w))
+		elseif op == OP.VOICE then
+			local speaker = strings[B.r_u16(w)]
+			local flags, kind, length = B.r_u8(w), B.r_u8(w), B.r_u16(w)
+			local from = w.n
+
+			w.n = from + length
+
+			sink:on_voice(speaker, flags, kind, w.s, from, length)
 		elseif op == OP.LEVEL_OBJECT then
 			local level_index = B.r_u32(w)
 

@@ -1357,11 +1357,15 @@ BR.count = {
 	fraction = 0,
 }
 
+local function ignore() end
+
 local COUNT_SINK_MT = {
 	__index = function()
-		return function() end
+		return ignore
 	end,
 }
+
+BR.HEAL_RECORDS = { "on_move", "on_move_abs", "on_particle", "on_particle_material", "on_particle_stop" }
 
 BR.INTERACT_STATS = {
 	revive = "revives",
@@ -1991,6 +1995,7 @@ function BR.close_count_job()
 	job.reader = nil
 	job.cursor = nil
 	job.sink = nil
+	job.skip = nil
 	job.stats = nil
 	job.extras = nil
 	job.counts = nil
@@ -2078,7 +2083,18 @@ function BR.begin_count(file)
 	job.counts = {}
 	job.sink = BR.count_sink(stats, job.extras, job.counts, tonumber(reader.meta and reader.meta.sample_rate) or 30)
 	job.sink.health_of = BR.health_rules(reader.meta)
-	job.sink.heal_rules = BR.heal_rules(reader.meta)
+
+	local heal_rules = BR.heal_rules(reader.meta)
+
+	job.sink.heal_rules = heal_rules
+
+	if not heal_rules then
+		for i = 1, #BR.HEAL_RECORDS do
+			job.sink[BR.HEAL_RECORDS[i]] = nil
+		end
+	end
+
+	job.skip = R.unheard(cursor, job.sink)
 	job.ticks = reader.tick_count or 0
 	job.dir = st.dir
 	job.from_tick = BR.clip_from_tick(reader)
@@ -2134,7 +2150,7 @@ function BR.step_count(budget)
 	end
 
 	local R = BR.reader()
-	local cursor, sink = job.cursor, job.sink
+	local cursor, sink, skip = job.cursor, job.sink, job.skip
 	local started = clock()
 	local finished = false
 	local tick = nil
@@ -2152,7 +2168,7 @@ function BR.step_count(budget)
 			end
 		end
 
-		if not tick or not R.dispatch(cursor, w, frame_end, sink) then
+		if not tick or not R.dispatch(cursor, w, frame_end, sink, skip) then
 			finished = true
 
 			break

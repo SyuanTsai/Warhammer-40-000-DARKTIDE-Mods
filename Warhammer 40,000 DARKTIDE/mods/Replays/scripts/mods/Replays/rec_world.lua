@@ -6,6 +6,7 @@ local P = mod.rec.puppets
 local WL = {}
 
 WL.suppressed = false
+WL.keep_units = false
 WL.applying_decal = false
 WL.minion_seeds = {}
 WL.moods = {}
@@ -18,6 +19,9 @@ WL.watched_applied = {}
 WL.music_parameters = {}
 WL.lights = {}
 WL.debris = {}
+WL.away = {}
+WL.hums = {}
+WL.hushed = {}
 WL.packages = {}
 WL.package_waiters = {}
 WL.decal_units = nil
@@ -412,22 +416,8 @@ function WL.save_debris(extension)
 	WL.debris[extension] = saved
 end
 
-function WL.restore_destructible(unit, args)
-	local wanted = args[3]
-	local extension = ScriptUnit.has_extension(unit, "destructible_system")
-	local info = extension and rawget(extension, "_destruction_info")
-
-	if not info or type(wanted) ~= "number" or wanted <= 0 or info.current_stage_index ~= 0 then
-		return
-	end
-
-	local Component = require("scripts/utilities/component")
-	local components = Component.get_components_by_name(unit, "Destructible")
-	local enabled = components and components[1] and rawget(components[1], "_enabled")
-	local initial_actor = ActorBox.unbox(info.initial_actor)
-
-	Actor.set_collision_enabled(initial_actor, true)
-	Actor.set_scene_query_enabled(initial_actor, enabled ~= false)
+function WL.rest_debris(extension, info)
+	local unit = extension._unit
 
 	for i = 1, #info.meshes do
 		Unit.set_mesh_visibility(unit, info.meshes[i], false)
@@ -456,11 +446,146 @@ function WL.restore_destructible(unit, args)
 			Actor.teleport_pose(actor, rest.world:unbox())
 		end
 	end
+end
 
+function WL.set_walls(info, on)
 	for i = 1, #info.collision_actors do
-		Actor.set_collision_enabled(info.collision_actors[i], true)
-		Actor.set_scene_query_enabled(info.collision_actors[i], true)
+		Actor.set_collision_enabled(info.collision_actors[i], on)
+		Actor.set_scene_query_enabled(info.collision_actors[i], on)
 	end
+end
+
+function WL.watch_hums()
+	WL.away = {}
+	WL.hushed = {}
+
+	for id, hum in pairs(WL.hums) do
+		if hum.id == id then
+			WL.hums[id] = nil
+		end
+	end
+
+	if WL.add_hum then
+		return
+	end
+
+	WL.add_hum = WwiseWorld.add_soundscape_unit_wwise_event_source
+	WL.remove_hum = WwiseWorld.remove_soundscape_source
+
+	mod.rec.playback.replay_hook(WwiseWorld, "add_soundscape_unit_wwise_event_source", function(func, wwise_world, event, unit, node, shape, scale, ...)
+		local id = func(wwise_world, event, unit, node, shape, scale, ...)
+		local hum = type(scale) == "number" and { wwise_world, event, unit, node, shape, scale, ... } or nil
+
+		if hum then
+			hum.n = select("#", ...) + 6
+			hum.id = id
+		end
+
+		WL.hums[id] = hum
+
+		return id
+	end)
+
+	mod.rec.playback.replay_hook(WwiseWorld, "remove_soundscape_source", function(func, wwise_world, id, ...)
+		local hum = WL.hums[id]
+
+		if hum then
+			WL.hums[id] = nil
+			WL.hushed[hum[3]] = true
+			id = hum.id
+		end
+
+		if id then
+			return func(wwise_world, id, ...)
+		end
+	end)
+end
+
+function WL.set_hums(unit, on)
+	for _, hum in pairs(WL.hums) do
+		if hum[3] == unit then
+			if on and not hum.id then
+				hum.id = WL.add_hum(unpack(hum, 1, hum.n))
+			elseif hum.id and not on then
+				WL.remove_hum(hum[1], hum.id)
+
+				hum.id = nil
+			end
+		end
+	end
+end
+
+function WL.put_away(unit)
+	local extension = WL.suppressed and ScriptUnit.has_extension(unit, "destructible_system")
+
+	if not extension or rawget(extension, "_timer_to_despawn") ~= 0 then
+		return false
+	end
+
+	extension._timer_to_despawn = nil
+
+	if not WL.away[unit] then
+		WL.away[unit] = true
+
+		Unit.take_visibility_snapshot({ unit })
+		Unit.set_unit_visibility(unit, false, true)
+		WL.rest_debris(extension, extension._destruction_info)
+		WL.set_walls(extension._destruction_info, false)
+		WL.set_hums(unit, false)
+	end
+
+	return true
+end
+
+function WL.bring_back(unit)
+	if WL.away[unit] then
+		WL.away[unit] = nil
+
+		Unit.restore_visibility_snapshot({ unit })
+	end
+
+	WL.set_hums(unit, true)
+
+	if WL.hushed[unit] then
+		WL.hushed[unit] = nil
+
+		Unit.flow_event(unit, "enable")
+		Unit.flow_event(unit, "destructible_enabled")
+	end
+end
+
+function WL.age_break(index, seconds)
+	local unit = WL.level_unit(index)
+	local extension = ScriptUnit.has_extension(unit, "destructible_system")
+
+	WL.set_hums(unit, false)
+
+	if rawget(extension, "_timer_to_despawn") then
+		extension:update(unit, seconds)
+	end
+end
+
+function WL.restore_destructible(unit, args)
+	local wanted = args[3]
+	local extension = ScriptUnit.has_extension(unit, "destructible_system")
+	local info = extension and rawget(extension, "_destruction_info")
+
+	if not info or type(wanted) ~= "number" or wanted <= 0 or info.current_stage_index ~= 0 then
+		return
+	end
+
+	local Component = require("scripts/utilities/component")
+	local components = Component.get_components_by_name(unit, "Destructible")
+	local enabled = components and components[1] and rawget(components[1], "_enabled")
+	local initial_actor = ActorBox.unbox(info.initial_actor)
+
+	WL.bring_back(unit)
+
+	Actor.set_collision_enabled(initial_actor, true)
+	Actor.set_scene_query_enabled(initial_actor, enabled ~= false)
+
+	WL.rest_debris(extension, info)
+	WL.set_walls(info, true)
 
 	info.current_stage_index = wanted
 
@@ -1750,7 +1875,7 @@ function WL.install()
 	end)
 
 	mod.rec.playback.replay_hook(CLASS.UnitSpawnerManager, "mark_for_deletion", function(func, self, unit, ...)
-		if WL.refuses_removal(unit) then
+		if WL.refuses_removal(unit) or WL.put_away(unit) then
 			return
 		end
 
@@ -1773,7 +1898,7 @@ function WL.refuses_removal(unit)
 		return false
 	end
 
-	return unit == nil or not Unit.alive(unit)
+	return WL.keep_units or unit == nil or not Unit.alive(unit)
 end
 
 return WL

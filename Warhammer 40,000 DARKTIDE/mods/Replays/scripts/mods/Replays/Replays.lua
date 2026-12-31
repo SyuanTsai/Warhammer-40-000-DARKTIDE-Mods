@@ -1,6 +1,6 @@
 local mod = get_mod("Replays")
 
-mod.version = "1.1.0"
+mod.version = "1.2.0"
 
 mod.rec = mod.rec or {}
 
@@ -20,6 +20,7 @@ mod.rec.ready = mod.rec.buffer ~= nil and FS.available
 if mod.rec.ready then
 	mod.rec.writer = mod:io_dofile(BASE .. "rec_writer")
 	mod.rec.reader = mod:io_dofile(BASE .. "rec_reader")
+	mod.rec.voice = mod:io_dofile(BASE .. "rec_voice")
 	mod.rec.capture = mod:io_dofile(BASE .. "rec_capture")
 	mod.rec.hooks = mod:io_dofile(BASE .. "rec_hooks")
 	mod.rec.recorder = mod:io_dofile(BASE .. "rec_recorder")
@@ -812,6 +813,16 @@ mod.on_all_mods_loaded = function()
 	end
 end
 
+mod.on_unload = function()
+	if PLAY then
+		PLAY.clear_chat(0)
+	end
+
+	if mod.rec.voice then
+		mod.rec.voice.release()
+	end
+end
+
 mod.on_setting_changed = function(setting_id)
 	if REC then
 		REC.filter_setting_changed(setting_id)
@@ -883,6 +894,7 @@ if mod.rec.ready then
 			if REC.outro_started() then
 				hold_recording("outro_" .. REC.outro_outcome())
 			else
+				mod.rec.voice.record(REC.w)
 				REC.update(main_dt)
 			end
 		elseif manual_start then
@@ -1033,7 +1045,11 @@ mod.update = function(dt)
 				MARKERS.begin(PLAY.reader, PLAY.filename, MENU.file_dir(PLAY.path, PLAY.filename) or settings.dir, PLAY.roster_name)
 			end
 
-			MARKERS.step(PLAY.state == "playing" and MARKERS.PLAY_BUDGET or MARKERS.LOAD_BUDGET)
+			if PLAY.state == "playing" then
+				MARKERS.step(MARKERS.PLAY_BUDGET)
+			elseif not mod.rec.levelstate.prepare(MARKERS.LOAD_BUDGET) then
+				MARKERS.step(MARKERS.LOAD_BUDGET)
+			end
 		end
 	end
 
