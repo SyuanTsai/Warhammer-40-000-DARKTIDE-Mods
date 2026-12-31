@@ -133,9 +133,11 @@ function level.capture(ps, ctx)
         end
     end
     ctx.budget()
+    cap.chest_index = {}
     for unit, ext in pairs(em:system("chest_system"):unit_to_extension_map()) do
         local x, y, z = at(unit)
         local li = us:level_index(unit)
+        cap.chest_index[unit] = li
         cap.chests[#cap.chests + 1] = { li = li, unit = unit, x = x, y = y, z = z }
         cap.open[li] = ext:is_open() or nil
     end

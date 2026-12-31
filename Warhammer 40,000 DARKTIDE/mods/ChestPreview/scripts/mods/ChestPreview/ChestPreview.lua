@@ -1,7 +1,8 @@
+---@class ChestPreviewMod: DMFMod
 local mod = get_mod("ChestPreview")
 
 local ROOT = "ChestPreview/scripts/mods/ChestPreview/"
-local VERSION = "1.1.4"
+local VERSION = "1.2.0"
 local BUDGET_MS, TEAM_PERIOD, NEAR = 1.0, 0.25, 3 * 3
 
 -- io_dofile logs a load error and returns false (DMF core/io.lua), which would surface later as "attempt to call".
@@ -35,6 +36,16 @@ configure()
 
 -- One mission's state, dropped whole: nothing refers to systems, units or marker ids across missions.
 local M = nil ---@type any
+
+-- Optional DMF integration (ChestPreview-API.md). The caller owns its snapshot and decides what to draw.
+mod.chest_contents_api_version = 1
+function mod:get_chest_contents(unit, out)
+    if not M or M.off or not M.cap or not self:is_enabled() then return nil end
+    local li = M.cap.chest_index[unit]
+    local row = li and M.rows[li]
+    if not row or not ALIVE or not ALIVE[unit] then return nil end
+    return rows.contents(row, M.gen, out)
+end
 
 local ctx = { next_random = math.next_random, shuffle = table.shuffle, selector = PickupSettings.pickup_selector,
     pool_value = PickupSettings.pickup_pool_value, rb = PickupSettings.rubberband, perms = tracker.perms }
