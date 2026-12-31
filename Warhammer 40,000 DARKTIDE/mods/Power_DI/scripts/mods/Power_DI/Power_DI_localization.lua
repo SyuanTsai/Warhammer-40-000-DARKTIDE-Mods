@@ -1,4 +1,24 @@
 return {
+	session_history_limit_enabled_title = {en = "Limit session history"},
+	session_history_limit_enabled_tooltip = {en = "Limit saved sessions, including missions you left early. Favourites and sessions still being recorded or recovered are protected."},
+	session_history_limit_title = {en = "Session history limit"},
+	session_history_limit_tooltip = {en = "Maximum number of non-favourite sessions to keep when the limit is enabled."},
+	mloc_history_all = {en = "All sessions"},
+	mloc_history_favourites = {en = "Favourites"},
+	mloc_history_select = {en = "Select"},
+	mloc_history_done = {en = "Done"},
+	mloc_history_selected = {en = "%d selected"},
+	mloc_history_favourite = {en = "Favourite"},
+	mloc_history_unfavourite = {en = "Unfavourite"},
+	mloc_history_delete = {en = "Delete"},
+	mloc_history_usage = {en = "Sessions: %d    Favourites: %d"},
+	mloc_history_usage_limited = {en = "Sessions: %d    Favourites: %d    Slots used: %d / %d"},
+	mloc_history_cleanup = {en = "Review cleanup"},
+	mloc_history_confirm_detail = {en = "Review %d sessions below (%d favourites). Deletion cannot be undone."},
+	mloc_history_cancel = {en = "Cancel"},
+	mloc_history_confirm = {en = "Confirm"},
+	mloc_session_cleanup_failed = {en = "%d archive files could not be removed. See the console log."},
+	mloc_history_action_failed = {en = "History change failed. See the console log."},
 	--Power DI notifications
 	mloc_notification_save_files_loaded = {
 		en = "PDI: Save files loaded",
@@ -114,17 +134,17 @@ return {
 	save_timing_tooltip = {
 		en = "Write save timing diagnostics to the Darktide console log. Enable this when investigating stutters.",
 		["zh-cn"] = "将保存耗时写入 Darktide 控制台日志。排查卡顿时可启用此选项。",
-		["zh-tw"] = "將儲存耗時診斷資訊寫入黑潮主控台日誌。排查畫面卡頓時可啟用此選項。",
+		["zh-tw"] = "將儲存耗時寫入 Darktide 主控台日誌。排查畫面卡頓時可啟用此選項。",
 	},
 	report_timing_title = {
 		en = "Report timing",
 		["zh-cn"] = "报告加载耗时",
-		["zh-tw"] = "報告計時",
+		["zh-tw"] = "報告載入耗時",
 	},
 	report_timing_tooltip = {
 		en = "Log archive loading, dataset generation, pivot generation, and report view setup times to the Darktide console log.",
 		["zh-cn"] = "将存档加载、数据集生成、数据透视表生成和报告界面构建的耗时写入 Darktide 控制台日志。",
-		["zh-tw"] = "將存檔載入、資料集生成、樞紐分析表生成和報告介面建構的耗時記錄到黑潮主控台日誌。",
+		["zh-tw"] = "將存檔載入、資料集生成、樞紐分析表生成和報告介面建構的耗時寫入 Darktide 主控台日誌。",
 	},
 	debug_mode_title = {
 		en = "Debug mode",
@@ -520,6 +540,31 @@ return {
 		["zh-cn"] = "玩家格挡报告",
 		["zh-tw"] = "玩家格擋報告",
 	},
+	mloc_player_coherency_report = {
+		en = "Player coherency report",
+		["zh-cn"] = "玩家协同报告",
+		["zh-tw"] = "玩家協同報告",
+	},
+	mloc_dataset_player_coherency = {
+		en = "Player coherency",
+		["zh-cn"] = "玩家协同",
+		["zh-tw"] = "玩家協同",
+	},
+	mloc_coherency_observed_time = {
+		en = "Observed time by teammates in coherency",
+		["zh-cn"] = "按协同队友人数统计的观测时长占比",
+		["zh-tw"] = "按協同隊友人數統計的觀測時長佔比",
+	},
+	mloc_no_coherency_data = {
+		en = "No coherency data in this recording",
+		["zh-cn"] = "此记录没有协同数据",
+		["zh-tw"] = "此記錄沒有協同資料",
+	},
+	teammates_in_coherency = {
+		en = "Teammates in coherency",
+		["zh-cn"] = "协同队友人数",
+		["zh-tw"] = "協同隊友人數",
+	},
 	mloc_player_slots_report = {
 		en = "Player slots report",
 		["zh-cn"] = "玩家装备栏报告",
@@ -543,7 +588,7 @@ return {
 	mloc_player_shots_blocked_report = {
 		en = "Friendly-fire shot contacts",
 		["zh-cn"] = "友军射击命中",
-		["zh-tw"] = "友軍誤擊命中",
+		["zh-tw"] = "友軍射擊命中",
 	},
 
 	--Dataset template names
@@ -648,7 +693,7 @@ return {
 	mloc_9_companion = {
 		en = "Companion",
 		--["zh-cn"] = "",
-		["zh-tw"] = "電子獒犬",
+		--["zh-tw"] = "",
 	},
 	mloc_chaos_faction = {
 		en = "Chaos",
@@ -683,7 +728,7 @@ return {
 	mloc_monstrosity = {
 		en = "Monstrosity",
 		["zh-cn"] = "怪物",
-		["zh-tw"] = "巨獸",
+		["zh-tw"] = "巨獸 / 怪物",
 	},
 	mloc_horde = {
 		en = "Horde",
@@ -708,7 +753,7 @@ return {
 	mloc_trapper = {
 		en = "Trapper",
 		["zh-cn"] = "陷阱手",
-		["zh-tw"] = "陷阱兵",
+		["zh-tw"] = "陷阱手",
 	},
 	mloc_sniper = {
 		en = "Sniper",
@@ -798,7 +843,7 @@ return {
 	mloc_curio = {
 		en = "Curio",
 		["zh-cn"] = "附件",
-		["zh-tw"] = "珍品",
+		["zh-tw"] = "飾品",
 	},
 
 	--Report template value labels
@@ -827,8 +872,6 @@ return {
 		["zh-cn"] = "未知战斗单位",
 		["zh-tw"] = "未知戰鬥單位",
 	},
-
-	--Report template value labels
 	mloc_damage = {
 		en = "Damage",
 		["zh-cn"] = "伤害",
@@ -842,7 +885,7 @@ return {
 	mloc_crit_percent = {
 		en = "Crit percent",
 		["zh-cn"] = "暴击百分比",
-		["zh-tw"] = "致命一擊百分比",
+		["zh-tw"] = "暴擊百分比",
 	},
 	mloc_weakspot_percent = {
 		en = "Weakspot percent",
@@ -1047,12 +1090,12 @@ return {
 	mloc_ability_variant_overhand = {
 		en = "Overhand",
 		["zh-cn"] = "高抛",
-		["zh-tw"] = "高拋投擲",
+		["zh-tw"] = "高拋",
 	},
 	mloc_ability_variant_underhand = {
 		en = "Underhand",
 		["zh-cn"] = "低抛",
-		["zh-tw"] = "低拋投擲",
+		["zh-tw"] = "低拋",
 	},
 	mloc_ability_variant_left = {
 		en = "Left",
@@ -1092,7 +1135,7 @@ return {
 	mloc_ability_variant_flamethrower = {
 		en = "Flamethrower (mode unknown)",
 		["zh-cn"] = "喷火（模式未知）",
-		["zh-tw"] = "火焰噴射器（模式未知）",
+		["zh-tw"] = "噴火（模式未知）",
 	},
 	mloc_ability_variant_flame_cone = {
 		en = "Cone flame",
@@ -1122,7 +1165,7 @@ return {
 	mloc_ability_variant_target_first = {
 		en = "Primary (target first)",
 		["zh-cn"] = "主要（先锁定）",
-		["zh-tw"] = "主要（先鎖定目標）",
+		["zh-tw"] = "主要（先鎖定）",
 	},
 	mloc_ability_variant_charge_first = {
 		en = "Secondary (charge first)",
@@ -1142,22 +1185,22 @@ return {
 	mloc_buff_events_legacy = {
 		en = "Buff events (legacy recording)",
 		["zh-cn"] = "状态效果事件（旧版记录）",
-		["zh-tw"] = "增益事件（舊版記錄）",
+		["zh-tw"] = "狀態效果事件（舊版記錄）",
 	},
 	mloc_buff_observed_uptime = {
 		en = "Buff uptime (%% of observed gameplay)",
 		["zh-cn"] = "状态效果覆盖率（占已观测游戏时间的百分比）",
-		["zh-tw"] = "增益覆蓋率（占已觀測遊戲時間的 %%）",
+		["zh-tw"] = "狀態效果覆蓋率（占已觀測遊戲時間的百分比）",
 	},
 	mloc_buff_stack_threshold = {
 		en = "Stack %d+",
 		["zh-cn"] = "%d 层及以上",
-		["zh-tw"] = "%d 層以上",
+		["zh-tw"] = "%d 層及以上",
 	},
 	mloc_buff_no_uptime = {
 		en = "No buff uptime observed",
 		["zh-cn"] = "未观测到状态效果",
-		["zh-tw"] = "未觀測到增益效果",
+		["zh-tw"] = "未觀測到狀態效果",
 	},
 	Talent = {
 		en = "Talent",
@@ -1202,7 +1245,7 @@ return {
 	mloc_player_shots_blocked = {
 		en = "Friendly-fire shot contacts",
 		["zh-cn"] = "友军射击命中",
-		["zh-tw"] = "友軍射擊接觸",
+		["zh-tw"] = "友軍射擊命中",
 	},
 	--Dataset field labels
 	attacker_player = {
@@ -1233,12 +1276,12 @@ return {
 	mloc_defender_state_before_damage = {
 		en = "Before damage",
 		["zh-cn"] = "受伤前",
-		["zh-tw"] = "傷害前",
+		["zh-tw"] = "受傷前",
 	},
 	mloc_defender_state_observed = {
 		en = "Observed on report receipt",
 		["zh-cn"] = "收到攻击报告时",
-		["zh-tw"] = "收到報告時觀測",
+		["zh-tw"] = "收到攻擊報告時",
 	},
 	mloc_defender_state_unknown = {
 		en = "Unknown",
@@ -1318,7 +1361,7 @@ return {
 	critical_hit = {
 		en = "Critical hit",
 		["zh-cn"] = "暴击命中",
-		["zh-tw"] = "致命一擊",
+		["zh-tw"] = "暴擊命中",
 	},
 	attacker_faction = {
 		en = "Attacker faction",
