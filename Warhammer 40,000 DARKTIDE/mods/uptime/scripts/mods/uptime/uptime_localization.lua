@@ -42,7 +42,7 @@ return {
             ": " ..
             Localize("loc_hud_presence_mission") .. " %s - " .. Localize("loc_keybind_category_combat") .. " %s (%s)",
     },
-    mod_name = { ["zh-tw"] = "Uptime 2", en = "Uptime 2" },
+    mod_name = { en = "Uptime 2" },
     mod_description = {
         en = "Tracks uptime of buffs.",
         fr = "Suit le temps d'activité des bonus.",
@@ -83,7 +83,7 @@ return {
         ["zh-cn"] = "战斗持续时间（按层数）/ 触发时间线",
         ja = "戦闘稼働時間（スタック別）/ 発動タイムライン",
         ko = "전투 활성 시간(중첩별) / 발동 타임라인",
-        ["zh-tw"] = "依層數統計的戰鬥持續時間 / 觸發時間軸",
+        ["zh-tw"] = "戰鬥持續時間（按層數）/ 觸發時間軸",
     },
     loc_uptime_header = {
         en = "Uptime",
@@ -442,7 +442,7 @@ return {
         ["zh-cn"] = "尸潮",
         ja = "ホード",
         ko = "호드",
-        ["zh-tw"] = "群怪",
+        ["zh-tw"] = "屍潮",
     },
     loc_damage_elite = {
         en = "Elite",
@@ -554,9 +554,9 @@ return {
     loc_track_damage_view_tactical_end = { en = Localize("loc_achievement_mission_scripture_recovery_name") .. " + " .. Localize("loc_keyboard_input_tab") .. " + " .. Localize("loc_hud_presence_end_of_round") },
 
     loading_overlay_mode = { en = Localize("loc_ingame_tactical_overlay") .. ": " .. Localize("loc_wait_reason_other_player") },
-    loc_loading_overlay_always = { en = Localize("loc_player_stats_element_interaction_show"), ["zh-tw"] = "顯示" },
+    loc_loading_overlay_always = { en = Localize("loc_player_stats_element_interaction_show") },
     loc_loading_overlay_hotkey = { en = Localize("loc_keyboard_input_tab") .. " (" .. Localize("loc_setting_controller_layout_default") .. ")" },
-    loc_loading_overlay_off = { en = Localize("loc_setting_checkbox_off"), ["zh-tw"] = "關閉" },
+    loc_loading_overlay_off = { en = Localize("loc_setting_checkbox_off") },
     loc_loading_mission = { en = TextUtils.localize_to_upper("loc_eor_card_base_xp") },
     loc_loading_difficulty = { en = TextUtils.localize_to_upper("loc_group_finder_category_option_difficulty") .. ":" },
     loc_loading_circumstances = { en = TextUtils.localize_to_upper("loc_eor_card_circumstance_xp") },
