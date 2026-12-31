@@ -707,13 +707,33 @@ function W.wound(w, eid, index, flags, template_id, hx, hy, hz, radius, mask_u, 
 	B.f32(buf, age)
 end
 
-function W.chat(w, sender_id, text_id, tag_id)
+function W.chat(w, sender_id, text_id, tag_id, shown)
 	local buf = w.buf
+	local parts = {}
+
+	for from = 1, #shown, 255 do
+		parts[#parts + 1] = W.strid(w, C.STRK.CHAT, string.sub(shown, from, from + 254))
+	end
 
 	B.u8(buf, OP.CHAT)
 	B.u16(buf, sender_id)
 	B.u16(buf, text_id)
 	B.u16(buf, tag_id)
+	B.u8(buf, #parts)
+
+	for i = 1, #parts do
+		B.u16(buf, parts[i])
+	end
+end
+
+function W.voice(w, speaker_id, flags, kind, data)
+	local buf = w.buf
+
+	B.u8(buf, OP.VOICE)
+	B.u16(buf, speaker_id)
+	B.u8(buf, flags)
+	B.u8(buf, kind)
+	B.str16(buf, data)
 end
 
 function W.buff(w, eid, op, instance, template_id, stacks, flags, progress)

@@ -63,7 +63,7 @@ local function mission_context()
 		resistance = state.difficulty:get_resistance(),
 		game_mode_name = state.game_mode:game_mode_name(),
 		mechanism_name = Managers.mechanism:mechanism_name(),
-		level_seed = Managers.connection:session_seed(),
+		level_seed = state.extension:system("component_system"):get_level_seed(),
 		mission_seed = loading_client and loading_client._shared_state and loading_client._shared_state.mission_seed,
 		fixed_time_step = state.game_session.fixed_time_step,
 		is_server = state.game_session:is_server() == true,
@@ -837,6 +837,9 @@ function REC.start(reason)
 		records_coherency = true,
 	}
 
+	local chat = mod.rec.playback.chat_element()
+
+	REC.chat_widget = chat and chat._message_widgets[chat._last_message_index]
 	REC.roster = {}
 	REC.roster_by_uid = {}
 	REC.roster_present = {}
@@ -928,6 +931,7 @@ function REC.start(reason)
 	REC.flush_preroll()
 
 	REC.refresh_first_person()
+	mod.rec.voice.start_recording()
 
 	return true, filename
 end
@@ -956,7 +960,11 @@ function REC.note_piece(unit, eid, slot_name, first_person, index)
 		return false
 	end
 
-	REC.pieces[unit] = { eid = eid, slot = slot_name, first_person = first_person, index = index }
+	local piece = REC.pieces[unit]
+
+	if not piece or piece.eid ~= eid or piece.slot ~= slot_name or piece.first_person ~= first_person or piece.index ~= index then
+		REC.pieces[unit] = { eid = eid, slot = slot_name, first_person = first_person, index = index }
+	end
 
 	return true
 end
@@ -2190,6 +2198,8 @@ function REC.stop(reason, hold)
 
 	local w = REC.w
 
+	mod.rec.voice.finish_recording(w)
+
 	REC.listen_for_bosses(false)
 
 	local now = REC.tick * (REC.effective_period or REC.sample_period)
@@ -2290,6 +2300,7 @@ function REC.abort(reason)
 	REC.stop_reason = reason
 
 	REC.listen_for_bosses(false)
+	mod.rec.voice.stop_recording()
 	H.disarm()
 	W.abort(REC.w)
 
@@ -2904,16 +2915,41 @@ function REC.minion_after_spawn(w, ent)
 	return false
 end
 
-function REC.on_chat(message, sender, tag)
+function REC.viewer_entry()
+	for i = 1, #REC.roster do
+		if REC.roster[i].is_local then
+			return REC.roster[i]
+		end
+	end
+end
+
+function REC.on_chat(element, message, sender, tag)
 	if type(message) ~= "string" or message == "" then
 		return
 	end
 
-	local w = REC.w
+	local newest = element._last_message_index
+	local widget = element._message_widgets[newest]
 
-	W.chat(w, W.strid(w, STRK.MISC, type(sender) == "string" and sender or "?"),
+	if widget == REC.chat_widget then
+		return
+	end
+
+	REC.chat_widget = widget
+
+	local w = REC.w
+	local X = mod.rec.compat
+	local shown = widget.content.message
+	local name = X.chat_name(element, sender, REC.viewer_entry())
+
+	if name ~= sender then
+		shown = X.put_name(shown, sender, name) or X.put_name(shown, element._messages[newest].author_name, name) or shown
+	end
+
+	W.chat(w, W.strid(w, STRK.MISC, name),
 		W.strid(w, STRK.CHAT, message),
-		W.strid(w, STRK.MISC, type(tag) == "string" and tag or "MISSION"))
+		W.strid(w, STRK.MISC, type(tag) == "string" and tag or "MISSION"),
+		shown)
 end
 
 function REC.on_sound(event_name, playing_id, eid, x, y, z, is_2d, source_key, exclusive)
@@ -4104,12 +4140,11 @@ function REC.note_dead(ent, unit, attack_direction, damage_profile_name)
 		ent.health_top = health and health:max_health() * 10 or nil
 	end
 
-	REC.dead_list[#REC.dead_list + 1] = ent
-
 	if ent.health_gone then
 		return
 	end
 
+	REC.dead_list[#REC.dead_list + 1] = ent
 	REC.prune_dead()
 
 	local position = Unit.world_position(unit, 1)

@@ -593,6 +593,20 @@ function PLAY.build_roster(reader)
 	end
 end
 
+function PLAY.most_players()
+	local most = 0
+
+	for l = 1, 2 do
+		local list = l == 1 and RS.list or RS.fallback
+
+		for i = 1, #list do
+			most = math.max(most, list[i].slot or 0)
+		end
+	end
+
+	return most
+end
+
 function PLAY.unpack_roster_profile(chunks)
 	local utils = RS.utils
 
@@ -682,6 +696,7 @@ function PLAY.detect_intro_end(reader)
 	local rate = 1 / (PLAY.tick_period > 0 and PLAY.tick_period or (1 / 30))
 	local limit = math.floor(K.intro_scan_seconds * rate)
 	local scan = K.intro_scan
+	local skip = R.unheard(reader, scan)
 
 	scan:reset()
 
@@ -699,7 +714,7 @@ function PLAY.detect_intro_end(reader)
 			break
 		end
 
-		R.dispatch(reader, w, frame_end, scan)
+		R.dispatch(reader, w, frame_end, scan, skip)
 
 		if scan.x and scan.cx then
 			if not scan.ox then
@@ -780,6 +795,9 @@ function PLAY.request(path, filename)
 	mod.rec.levelstate.pose_restore_allowed = P.pose_restore_allowed
 
 	PLAY.tick_period = 1 / (meta.sample_rate or 30)
+
+	mod.rec.levelstate.begin(path, PLAY.tick_period, true)
+
 	P.tick_period = PLAY.tick_period
 	PLAY.time = 0
 	PLAY.tick = -1
@@ -797,6 +815,8 @@ function PLAY.request(path, filename)
 	PLAY.reset_own_gone()
 	PLAY.build_roster(reader)
 
+	HL.ensure_panel_slots(PLAY.most_players() + 1)
+
 	PLAY.intro_end_tick = PLAY.detect_intro_end(reader)
 	PLAY.window_from = PLAY.clip_start(reader)
 
@@ -805,6 +825,7 @@ function PLAY.request(path, filename)
 	end
 
 	PLAY.set_replay_hooks(true)
+	mod.rec.world.watch_hums()
 	PLAY.install_profile_hooks()
 	PLAY.install_crit_answer()
 	PLAY.install_body_action_guard()
@@ -2685,6 +2706,10 @@ function PLAY.install_suppression()
 		end
 	end)
 
+	PLAY.replay_hook(CLASS.ConstantElementChat, "update", PLAY.update_chat)
+	PLAY.replay_hook(os, "date", PLAY.chat_date)
+	PLAY.replay_hook(os, "time", PLAY.chat_time)
+
 	PLAY.replay_hook(CLASS.PackageManager, "release", function(func, self, id, ...)
 		if PLAY.state ~= "idle" then
 			PLAY.hold_released_package(self, id)
@@ -3878,6 +3903,46 @@ function Sink:on_roster(kind, index, value)
 	end
 end
 
+function PLAY.apply_history(eid, event, tick)
+	if type(event) == "string" then
+		P.anim_event(eid, nil, event)
+	else
+		P.anim_event(eid, event)
+	end
+
+	P.puppets[eid].event_tick = tick
+end
+
+function PLAY.last_anim_tick(meta)
+	return meta.last_anim and meta.last_anim_tick or meta.restate_tick or P.tick
+end
+
+function PLAY.age_bodies()
+	for eid, puppet in pairs(P.puppets) do
+		if puppet.unit and (puppet.etype == ETYPE.MINION or puppet.etype == ETYPE.COMPANION) then
+			local meta = entity_meta[eid]
+			local pose = puppet.posed and meta and meta.pose
+			local since = math.max(puppet.event_tick or -1, pose and pose.tick or -1)
+
+			if since >= 0 then
+				P.age_body(puppet, (P.tick - since) * PLAY.tick_period)
+			end
+		end
+	end
+end
+
+function PLAY.replay_history(eid)
+	local LS = mod.rec.levelstate
+
+	if not PLAY.silent or P.pose_restore_allowed or not LS then
+		return
+	end
+
+	LS.build_until(P.tick)
+
+	P.puppets[eid].caught_up = LS.history_before(eid, P.tick, PLAY.apply_history) > 0
+end
+
 function Sink:on_spawn(eid, etype, name, x, y, z, yaw, pitch, roll)
 	local px, py, pz = x * POS_INV, y * POS_INV, z * POS_INV
 	local pyaw = yaw * ANG_INV
@@ -3953,6 +4018,8 @@ function Sink:on_spawn(eid, etype, name, x, y, z, yaw, pitch, roll)
 		P.spawn_companion(eid, name, px, py, pz, pyaw)
 	elseif etype == ETYPE.MINION then
 		if P.spawn_minion(eid, name, px, py, pz, pyaw) then
+			PLAY.replay_history(eid)
+
 			if meta.look then
 				P.set_minion_look(eid, meta.look)
 			end
@@ -4266,6 +4333,7 @@ function PLAY.find_cloud_fade(eid, cloud)
 
 	local probe = K.cloud_probe
 	local cursor = R.cursor(reader, first > 1 and keys[first - 1].offset or reader.stream_offset)
+	local skip = R.unheard(cursor, probe)
 
 	probe.eid = eid
 	probe.from_tick = cloud.seen_tick or 0
@@ -4284,7 +4352,7 @@ function PLAY.find_cloud_fade(eid, cloud)
 
 		local tick, _, w, frame_end = R.next_frame(cursor)
 
-		if not tick or not R.dispatch(cursor, w, frame_end, probe) then
+		if not tick or not R.dispatch(cursor, w, frame_end, probe, skip) then
 			return false
 		end
 
@@ -4313,7 +4381,7 @@ function PLAY.find_cloud_fade(eid, cloud)
 
 		probe.tick = tick
 
-		if not R.dispatch(cursor, w, frame_end, probe) then
+		if not R.dispatch(cursor, w, frame_end, probe, skip) then
 			break
 		end
 	end
@@ -4875,6 +4943,10 @@ function Sink:on_anim_restate(eid, index)
 		entity_meta[eid] = meta
 	end
 
+	if meta.restate_anim ~= index then
+		meta.restate_tick = P.tick
+	end
+
 	meta.restate_anim = index
 end
 
@@ -5104,6 +5176,7 @@ function PLAY.show_vox_line(event_name, file_name, id, eid)
 		table.insert(system:playing_dialogues_array(), 1, line)
 	else
 		line.currently_playing_unit = PLAY.speaking_unit(eid)
+		line.replay_speaker, line.replay_class_name = eid, settings.short_name
 	end
 
 	system:dialogue_system_subtitle():add_playing_localized_dialogue(speaker, line)
@@ -5773,6 +5846,7 @@ function PLAY.flush_anim_events()
 
 			if meta then
 				meta.last_anim = index
+				meta.last_anim_tick = P.tick
 			end
 
 			P.anim_event(eid, index, name)
@@ -6884,10 +6958,37 @@ end
 function PLAY.load_recorded_sound_banks()
 	local manager = Managers.package
 	local held = K.sound_bank_ids
+	local loading = {}
 
 	for name in pairs(PLAY.recorded_sound_packages()) do
 		held[#held + 1] = manager:load(name, "Replays", nil)
+		loading[#loading + 1] = name
 	end
+
+	K.sound_banks_loading = loading
+end
+
+function PLAY.sound_banks_ready()
+	local loading = K.sound_banks_loading
+
+	if not loading then
+		return true
+	end
+
+	local manager = Managers.package
+
+	for i = #loading, 1, -1 do
+		if not manager:has_loaded(loading[i]) then
+			return false
+		end
+
+		loading[i] = nil
+	end
+
+	K.sound_banks_loading = nil
+	SND.loop_names = {}
+
+	return true
 end
 
 function PLAY.release_recorded_sound_banks()
@@ -6997,8 +7098,17 @@ function PLAY.own_sound_is_audible(eid, x, y, z)
 	return false
 end
 
-function PLAY.sound_key(name, eid, source_key, x, y, z)
-	local base = string.match(name, "([^/]+)$") or name
+K.sound_kinds = {}
+K.sound_bases = {}
+
+function PLAY.sound_name(name)
+	local base = K.sound_bases[name]
+
+	if base then
+		return K.sound_kinds[name], base
+	end
+
+	base = string.match(name, "([^/]+)$") or name
 
 	if string.sub(base, -5) == "_husk" then
 		base = string.sub(base, 1, -6)
@@ -7010,11 +7120,19 @@ function PLAY.sound_key(name, eid, source_key, x, y, z)
 	if prefix == "play_" then
 		kind = "play"
 		base = string.sub(base, 6)
-	elseif string.sub(base, 1, 5) == "stop_" then
+	elseif prefix == "stop_" then
 		kind = "stop"
 		base = string.sub(base, 6)
 	end
 
+	K.sound_kinds[name] = kind
+	K.sound_bases[name] = base
+
+	return kind, base
+end
+
+function PLAY.sound_key(name, eid, source_key, x, y, z)
+	local kind, base = PLAY.sound_name(name)
 	local token
 
 	if source_key and source_key ~= 0 then
@@ -7031,7 +7149,7 @@ function PLAY.sound_key(name, eid, source_key, x, y, z)
 end
 
 function PLAY.name_loops(base)
-	if SND.stop_names[base] or string.sub(base, -5) == "_loop" then
+	if SND.stop_names[base] then
 		return true
 	end
 
@@ -7041,7 +7159,7 @@ function PLAY.name_loops(base)
 		return cached
 	end
 
-	local answer = Wwise.has_event("stop_" .. base) == true
+	local answer = string.sub(base, -5) == "_loop" or Wwise.has_event("stop_" .. base) == true
 
 	SND.loop_names[base] = answer
 
@@ -10515,6 +10633,16 @@ function PLAY.body_slot_item(unit, slot)
 	return name
 end
 
+function PLAY.wield_after_unequip(loadout, unit, t)
+	local inventory = ScriptUnit.extension(unit, "unit_data_system"):read_component("inventory")
+
+	if inventory.wielded_slot ~= "none" or not PLAY.weapon_ready(unit, inventory.previously_wielded_weapon_slot) then
+		return
+	end
+
+	loadout.wield_previous_weapon_slot(inventory, unit, t)
+end
+
 function PLAY.set_body_carried(eid, unit, slot, name, driven)
 	local held = K.carried_on[unit]
 
@@ -10565,6 +10693,7 @@ function PLAY.set_body_carried(eid, unit, slot, name, driven)
 			loadout.equip_item_to_slot(unit, item, slot, nil, t)
 		else
 			loadout.unequip_item_from_slot(unit, slot, t)
+			PLAY.wield_after_unequip(loadout, unit, t)
 		end
 	else
 		local puppet = P.puppets[eid]
@@ -12026,19 +12155,132 @@ function PLAY.pose_holds_state(eid, meta)
 	return meta.own_posed == true and PLAY.pov ~= nil and PLAY.pov.eid == eid
 end
 
+function PLAY.replay_state(eid, meta, after_jump)
+	if after_jump and K.state_anim_events[meta.state] and PLAY.pose_holds_state(eid, meta) then
+		local assist = PLAY.assist_duration(meta.state)
+
+		if assist then
+			PLAY.apply_anim_speed(eid, false, K.assist_variable, assist)
+		end
+	else
+		PLAY.play_state_anim(eid, meta.state)
+	end
+end
+
+K.settle_seconds = 0.15
+
+function PLAY.settle_body(eid, meta, puppet, move, crouch, aim)
+	if not crouch and not puppet.posed and meta.crouching then
+		crouch = "to_crouch"
+	end
+
+	if crouch then
+		P.anim_event(eid, nil, crouch)
+	end
+
+	if aim then
+		P.anim_event(eid, nil, aim)
+	end
+
+	if meta.state == "sprinting" then
+		move = (not puppet.posed or (meta.state_tick or -1) > (meta.pose and meta.pose.tick or -1)) and "sprint" or nil
+	elseif move == "sprint" then
+		move = nil
+	end
+
+	if move then
+		P.anim_event(eid, nil, move)
+	elseif not puppet.posed then
+		puppet.body_move = nil
+		puppet.settle_tick = P.tick
+		puppet.settle_x = puppet.tx
+		puppet.settle_y = puppet.ty
+	end
+end
+
+function PLAY.settle_moves()
+	for i = 1, #player_eids do
+		local eid = player_eids[i]
+		local meta = entity_meta[eid]
+		local puppet = P.puppets[eid]
+		local since = puppet and puppet.settle_tick
+		local seconds = since and (P.tick - since) * PLAY.tick_period
+
+		if seconds and seconds >= K.settle_seconds then
+			puppet.settle_tick = nil
+
+			if meta and not puppet.body_move and (meta.state == nil or meta.state == "walking") then
+				P.anim_event(eid, nil, PLAY.move_of(puppet.tx - puppet.settle_x, puppet.ty - puppet.settle_y, seconds, puppet.tyaw))
+			end
+		end
+	end
+end
+
+function PLAY.move_of(dx, dy, seconds, yaw)
+	local moved = Vector3(dx, dy, 0)
+
+	if Vector3.length(moved) < K.body_moving_speed * seconds then
+		return "idle"
+	end
+
+	local facing = Quaternion.forward(Quaternion.axis_angle(Vector3.up(), yaw))
+
+	return Vector3.dot(moved, facing) < 0 and "move_bwd" or "move_fwd"
+end
+
+function PLAY.restore_late_body(eid)
+	local meta = entity_meta[eid]
+	local puppet = P.get(eid)
+
+	if not meta then
+		return
+	end
+
+	local pose = meta.pose
+
+	if pose then
+		P.anim_state(eid, pose.state, pose.seeds, pose.machine)
+	end
+
+	if puppet.etype ~= ETYPE.PLAYER then
+		local index = meta.last_anim or meta.restate_anim
+
+		if index and not puppet.posed then
+			P.anim_event(eid, index)
+			P.age_body(puppet, (P.tick - PLAY.last_anim_tick(meta)) * PLAY.tick_period)
+		end
+
+		return
+	end
+
+	local move, crouch, aim = P.take_missed(puppet, puppet.posed and pose.tick or -1)
+
+	if meta.state and K.state_anim_events[meta.state] then
+		PLAY.replay_state(eid, meta, true)
+	else
+		PLAY.settle_body(eid, meta, puppet, move, crouch, aim)
+	end
+end
+
+function PLAY.settle_kept_bodies()
+	for i = 1, #player_eids do
+		local eid = player_eids[i]
+		local meta = entity_meta[eid]
+		local puppet = P.puppets[eid]
+
+		if meta and puppet and puppet.unit and not puppet.posed and not K.state_anim_events[meta.state or ""] then
+			PLAY.settle_body(eid, meta, puppet, puppet.body_move)
+		end
+	end
+end
+
 function PLAY.replay_states(after_jump)
 	for i = 1, #player_eids do
 		local eid = player_eids[i]
 		local meta = entity_meta[eid]
 
-		if meta and meta.state and after_jump and K.state_anim_events[meta.state] and PLAY.pose_holds_state(eid, meta) then
-			local assist = PLAY.assist_duration(meta.state)
-
-			if assist then
-				PLAY.apply_anim_speed(eid, false, K.assist_variable, assist)
-			end
-		elseif meta and meta.state then
-			PLAY.play_state_anim(eid, meta.state)
+		if meta and meta.state then
+			PLAY.replay_state(eid, meta, after_jump)
 		end
 	end
 
@@ -12046,8 +12288,10 @@ function PLAY.replay_states(after_jump)
 		local index = meta.last_anim or meta.restate_anim
 		local puppet = index and P.puppets[eid]
 
-		if index and not (puppet and puppet.posed) then
+		if puppet and not puppet.posed and not puppet.caught_up then
 			P.anim_event(eid, index)
+
+			puppet.event_tick = PLAY.last_anim_tick(meta)
 		end
 
 		if meta.ailment_pending then
@@ -12285,23 +12529,173 @@ function PLAY.note_buff_shown(entry, flags)
 	end
 end
 
-function Sink:on_chat(sender, text, tag)
-	if type(text) ~= "string" or text == "" then
-		return
+function Sink:on_voice(speaker, flags, kind, data, from, length)
+	if not PLAY.silent then
+		mod.rec.voice.play(speaker, flags, kind, data, from, length, PLAY.speed())
 	end
+end
 
-	local element = nil
+K.chat_lines = {}
+K.chat_clock = nil
 
+function PLAY.recorded_clock(tick)
+	local recorded_at = tonumber(PLAY.reader.meta.recorded_at)
+
+	return recorded_at and recorded_at + math.floor(tick * PLAY.tick_period)
+end
+
+function PLAY.chat_date(func, format, time)
+	return func(format, time or K.chat_clock)
+end
+
+function PLAY.chat_time(func, date)
+	return date == nil and K.chat_clock or func(date)
+end
+
+function PLAY.chat_element()
 	local ui = Managers.ui
-	local constants = ui and rawget(ui, "_ui_constant_elements")
+	local constants = ui and ui:ui_constant_elements()
 
-	element = constants and constants:element("ConstantElementChat")
+	return constants and constants:element("ConstantElementChat")
+end
 
-	if not element or not element._add_message then
+function PLAY.add_chat_widget(element, sender, text, tag, shown)
+	local widget = require("scripts/managers/ui/ui_widget").init(sender .. "-" .. text, element._message_widget_blueprints.chat_message)
+
+	widget.content.message_format = shown
+	widget.content.message = shown
+	widget.alpha_multiplier = element._alpha
+
+	element:_add_message_widget_to_message_list({ author_name = sender, message_text = text, channel_tag = tag }, widget)
+	element:_cancel_animations_if_necessary()
+end
+
+function PLAY.print_chat_line(tick, sender, text, tag, shown)
+	local lines = K.chat_lines
+	local line = { tick = tick }
+
+	lines[#lines + 1] = line
+
+	local element = PLAY.chat_element()
+
+	if not element or type(text) ~= "string" or text == "" then
 		return
 	end
 
-	element:_add_message(text, type(sender) == "string" and sender or "?", { tag = type(tag) == "string" and tag or "MISSION" })
+	local widgets = element._message_widgets
+	local newest = widgets[element._last_message_index]
+	local idle_time = element._time_since_last_update
+
+	sender = type(sender) == "string" and sender or "?"
+	tag = type(tag) == "string" and tag or "MISSION"
+
+	if shown then
+		PLAY.add_chat_widget(element, sender, text, tag, shown)
+	else
+		sender = mod.rec.compat.chat_name(element, sender, PLAY.local_roster_entry())
+		K.chat_clock = PLAY.recorded_clock(tick)
+
+		element:_add_message(text, sender, { tag = tag })
+
+		K.chat_clock = nil
+	end
+
+	element._time_since_last_update = idle_time
+
+	local widget = widgets[element._last_message_index]
+
+	line.widget = widget ~= newest and widget or nil
+end
+
+function PLAY.clear_chat(keep)
+	local lines = K.chat_lines
+	local gone = {}
+
+	for i = #lines, keep + 1, -1 do
+		local widget = lines[i].widget
+
+		if widget then
+			gone[widget] = true
+		end
+
+		lines[i] = nil
+	end
+
+	local element = next(gone) and PLAY.chat_element()
+
+	if not element then
+		return
+	end
+
+	local widgets, messages = element._message_widgets, element._messages
+	local total, last = #widgets, element._last_message_index
+	local spacing = require("scripts/ui/constant_elements/elements/chat/constant_element_chat_settings").message_spacing
+	local kept_widgets, kept_messages = {}, {}
+
+	for i = 1, total do
+		local at = math.index_wrapper(last + i, total)
+		local widget = widgets[at]
+		local size = widget.content.size
+
+		if not gone[widget] then
+			kept_widgets[#kept_widgets + 1] = widget
+			kept_messages[#kept_messages + 1] = messages[at]
+		elseif size then
+			element._total_chat_height = element._total_chat_height - size[2] - spacing
+		end
+	end
+
+	for i = 1, total do
+		widgets[i], messages[i] = kept_widgets[i], kept_messages[i]
+	end
+
+	element._last_message_index = #kept_widgets
+	element:_scroll_to_latest_message()
+end
+
+function PLAY.restore_chat(target_tick)
+	local LS = mod.rec.levelstate
+
+	if not LS or not LS.index or PLAY.silent then
+		return
+	end
+
+	local recorded, count = LS.chat_until(target_tick)
+
+	PLAY.clear_chat(count)
+
+	for i = #K.chat_lines + 1, count do
+		local line = recorded[i]
+
+		PLAY.print_chat_line(line.tick, line.sender, line.text, line.tag, line.shown)
+	end
+end
+
+function PLAY.update_chat(func, self, dt, ...)
+	local line = K.chat_lines[#K.chat_lines]
+
+	if not line or PLAY.state ~= "playing" then
+		return func(self, dt, ...)
+	end
+
+	local idle_time = self._time_since_last_update
+	local shown_time = math.min(idle_time, math.max(PLAY.time - line.tick * PLAY.tick_period, 0))
+
+	self._time_since_last_update = shown_time
+
+	func(self, dt, ...)
+
+	local passed = self._time_since_last_update - shown_time
+
+	if passed >= 0 and not self:using_input() then
+		self._time_since_last_update = idle_time + passed
+	end
+end
+
+function Sink:on_chat(sender, text, tag, shown)
+	if not PLAY.silent then
+		PLAY.print_chat_line(P.tick, sender, text, tag, shown)
+	end
 end
 
 K.tags = {}
@@ -13353,6 +13747,10 @@ end
 
 P.on_retire_unit = function(unit)
 	return PLAY.drop_body_fade(unit)
+end
+
+P.on_body_ready = function(eid)
+	return PLAY.restore_late_body(eid)
 end
 
 P.on_gib_piece = function(eid, piece, pose, is_stump)
@@ -14739,6 +15137,7 @@ local function teardown_playback_scene()
 	PLAY.clear_body_fades()
 	PLAY.clear_carried()
 	clear_playback_scene()
+	PLAY.clear_chat(0)
 	PLAY.forget_deliveries()
 
 	K.prompt_proxy, K.prompt_proxy_parent, K.prompt_proxy_owner = nil, nil, nil
@@ -14760,6 +15159,7 @@ local function teardown_playback_scene()
 
 	PLAY.retire_item_pins()
 	PLAY.release_recorded_sound_banks()
+	mod.rec.voice.end_playback()
 
 	local world = mod.rec.world
 
@@ -14837,6 +15237,8 @@ local function seek_to(seconds)
 	K.seek_hush = true
 	PLAY.seek_serial = PLAY.seek_serial + 1
 
+	mod.rec.voice.hush()
+
 	clear_playback_scene()
 	PLAY.clear_objective_popups()
 
@@ -14908,6 +15310,8 @@ local function seek_to(seconds)
 
 	PLAY.restore_own_pose()
 	PLAY.replay_states(true)
+	PLAY.age_bodies()
+	PLAY.settle_kept_bodies()
 	PLAY.reassert_body_stance()
 	PLAY.restore_first_person_moves()
 
@@ -14916,6 +15320,8 @@ local function seek_to(seconds)
 		PLAY.restore_running_fx(PLAY.tick)
 		PLAY.restore_tags(PLAY.tick)
 	end
+
+	PLAY.restore_chat(PLAY.tick)
 
 	K.loop_view_eid = PLAY.pov_mode ~= "free" and PLAY.view_eid() or nil
 
@@ -14957,6 +15363,23 @@ function PLAY.fx_restore_sink(wanted)
 	return filter
 end
 
+function PLAY.read_frames(reader, frames, target_tick, filter)
+	local cursor = R.cursor(reader, 0)
+	local skip = R.unheard(cursor, filter)
+
+	for i = 1, #frames do
+		cursor.pos = frames[i]
+
+		local tick, _, w, frame_end = R.next_frame(cursor)
+
+		if tick and tick <= target_tick then
+			filter.tick = tick
+
+			R.dispatch(cursor, w, frame_end, filter, skip)
+		end
+	end
+end
+
 function PLAY.restore_running_fx(target_tick)
 	local LS = mod.rec.levelstate
 	local reader = PLAY.reader
@@ -14972,19 +15395,7 @@ function PLAY.restore_running_fx(target_tick)
 	end
 
 	local filter = PLAY.fx_restore_sink(wanted)
-	local cursor = R.cursor(reader, 0)
-
-	for i = 1, #frames do
-		cursor.pos = frames[i]
-
-		local tick, _, w, frame_end = R.next_frame(cursor)
-
-		if tick and tick <= target_tick then
-			filter.tick = tick
-
-			R.dispatch(cursor, w, frame_end, filter)
-		end
-	end
+	PLAY.read_frames(reader, frames, target_tick, filter)
 
 	return count
 end
@@ -15019,19 +15430,7 @@ function PLAY.restore_running_sounds(target_tick)
 		end
 	end
 
-	local cursor = R.cursor(reader, 0)
-
-	for i = 1, #frames do
-		cursor.pos = frames[i]
-
-		local tick, _, w, frame_end = R.next_frame(cursor)
-
-		if tick and tick <= target_tick then
-			filter.tick = tick
-
-			R.dispatch(cursor, w, frame_end, filter)
-		end
-	end
+	PLAY.read_frames(reader, frames, target_tick, filter)
 
 	return restored
 end
@@ -15079,19 +15478,7 @@ function PLAY.restore_screen_fx(target_tick)
 		end
 	end
 
-	local cursor = R.cursor(reader, 0)
-
-	for i = 1, #frames do
-		cursor.pos = frames[i]
-
-		local tick, _, w, frame_end = R.next_frame(cursor)
-
-		if tick and tick <= target_tick then
-			filter.tick = tick
-
-			R.dispatch(cursor, w, frame_end, filter)
-		end
-	end
+	PLAY.read_frames(reader, frames, target_tick, filter)
 
 	return restored
 end
@@ -15239,11 +15626,10 @@ function PLAY.on_gameplay_enter()
 	PLAY.reader.level_remap = mod.rec.world.level_remap
 	PLAY.reader.ending_tick = R.ending_tick(PLAY.reader)
 
-	if mod.rec.levelstate then
-		mod.rec.levelstate.begin(PLAY.path, PLAY.tick_period)
-	end
+	mod.rec.levelstate.enter_level()
 
 	PLAY.load_recorded_sound_banks()
+	mod.rec.voice.begin_playback(PLAY.meta)
 
 	PLAY.state = "playing"
 	PLAY.level_state_begun = nil
@@ -17521,6 +17907,7 @@ function PLAY.update(dt, t)
 	PLAY.sweep_real_pickups()
 	P.update_profile_spawners(dt, t)
 	P.retry_machines()
+	PLAY.settle_moves()
 	P.update_corpses(PLAY.time)
 
 	if PLAY.free_cam and PLAY.in_free_cam() then
@@ -17674,6 +18061,7 @@ function PLAY.update(dt, t)
 	PLAY.update_resync(dt)
 	PLAY.update_tags()
 	PLAY.update_local_outline(dt)
+	mod.rec.voice.update_playback(PLAY.paused)
 end
 
 function PLAY.toggle_pause()
@@ -19276,7 +19664,7 @@ function PLAY.hud_rows()
 
 	table.sort(ordered, hud_slot_first)
 
-	for i = 1, math.min(#ordered, 6) do
+	for i = 1, #ordered do
 		hud_rows_cache[i] = row_for(ordered[i])
 	end
 

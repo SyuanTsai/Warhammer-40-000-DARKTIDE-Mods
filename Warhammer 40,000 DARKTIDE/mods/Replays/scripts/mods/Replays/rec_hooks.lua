@@ -2064,7 +2064,7 @@ function H.install_dmf_hooks()
 
 	mod:hook_safe(CLASS.ConstantElementChat, "_add_message", function(self, message, sender, channel)
 		if REC and REC.active then
-			REC.on_chat(message, sender, channel.tag)
+			REC.on_chat(self, message, sender, channel.tag)
 		end
 	end)
 

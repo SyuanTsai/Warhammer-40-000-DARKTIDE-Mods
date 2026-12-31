@@ -224,6 +224,7 @@ function MK.new_job(reader)
 	}
 
 	job.sink = MK.new_sink(job)
+	job.skip = R.unheard(cursor, job.sink)
 
 	return job
 end
@@ -291,7 +292,7 @@ function MK.step(budget)
 	end
 
 	local R = mod.rec.reader
-	local cursor, sink = job.cursor, job.sink
+	local cursor, sink, skip = job.cursor, job.sink, job.skip
 	local started = clock()
 	local finished = false
 	local before = #job.raw
@@ -307,7 +308,7 @@ function MK.step(budget)
 
 		job.tick = tick
 
-		if not R.dispatch(cursor, w, frame_end, sink) then
+		if not R.dispatch(cursor, w, frame_end, sink, skip) then
 			finished = true
 
 			break

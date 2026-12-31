@@ -1265,6 +1265,58 @@ function CAP.emit_player_coherency(w, ent)
 	W.player_coherency(w, ent.eid, list, n)
 end
 
+function CAP.emit_buff(w, eid, live, buff, instance, in_hud, restate)
+	local BUFF_FLAG = C.BUFF_FLAG
+	local stacks = buff:visual_stack_count()
+	local show_stacks = buff:_hud_show_stack_count()
+
+	if type(stacks) ~= "number" or stacks ~= stacks or stacks < 0 then
+		stacks = 0
+	elseif stacks > 255 then
+		stacks = 255
+	end
+
+	stacks = math_floor(stacks)
+
+	local flags = 0
+
+	if in_hud then flags = flags + BUFF_FLAG.SHOW end
+	if buff:_is_hud_active() then flags = flags + BUFF_FLAG.ACTIVE end
+	if buff:is_negative() then flags = flags + BUFF_FLAG.NEGATIVE end
+	if buff:_force_negative_frame() then flags = flags + BUFF_FLAG.NEGATIVE_FRAME end
+	if show_stacks or stacks > 1 then flags = flags + BUFF_FLAG.STACK_COUNT end
+
+	local progress = buff:duration_progress()
+
+	if type(progress) ~= "number" or progress ~= progress then
+		progress = 1
+	end
+
+	progress = math_floor(progress * 64 + 0.5) * 4
+
+	if progress < 0 then
+		progress = 0
+	elseif progress > 255 then
+		progress = 255
+	end
+
+	local held = live[instance]
+
+	if not held or restate then
+		local name = buff:template_name()
+
+		if type(name) == "string" then
+			live[instance] = { stacks = stacks, flags = flags, progress = progress }
+
+			W.buff(w, eid, C.BUFF_OP.ADD, instance, W.strid(w, STRK.BUFF, name), stacks, flags, progress)
+		end
+	elseif held.flags ~= flags or held.stacks ~= stacks or held.progress ~= progress then
+		held.stacks, held.flags, held.progress = stacks, flags, progress
+
+		W.buff(w, eid, C.BUFF_OP.STATE, instance, 0, stacks, flags, progress)
+	end
+end
+
 function CAP.emit_player_buffs(w, ent)
 	if ent.etype ~= ETYPE.PLAYER_LOCAL then
 		return
@@ -1296,8 +1348,7 @@ function CAP.emit_player_buffs(w, ent)
 		seen[k] = nil
 	end
 
-	local BUFF_OP = C.BUFF_OP
-	local BUFF_FLAG = C.BUFF_FLAG
+	local SHOW = C.BUFF_FLAG.SHOW
 	local restate = ent.hud_buffs_restate
 
 	ent.hud_buffs_restate = nil
@@ -1321,59 +1372,11 @@ function CAP.emit_player_buffs(w, ent)
 				instance = math_floor(instance) % 65536
 				seen[instance] = true
 
-				local stacks = buff:visual_stack_count()
-				local show_stacks = buff:_hud_show_stack_count()
-
-				if type(stacks) ~= "number" or stacks ~= stacks or stacks < 0 then
-					stacks = 0
-				elseif stacks > 255 then
-					stacks = 255
-				end
-
-				stacks = math_floor(stacks)
-
-				local flags = 0
-
-				if buff:_show_in_hud() then flags = flags + BUFF_FLAG.SHOW end
-				if buff:_is_hud_active() then flags = flags + BUFF_FLAG.ACTIVE end
-				if buff:is_negative() then flags = flags + BUFF_FLAG.NEGATIVE end
-				if buff:_force_negative_frame() then flags = flags + BUFF_FLAG.NEGATIVE_FRAME end
-				if show_stacks or stacks > 1 then flags = flags + BUFF_FLAG.STACK_COUNT end
-
-				local progress = buff:duration_progress()
-
-				if type(progress) ~= "number" or progress ~= progress then
-					progress = 1
-				end
-
-				progress = math_floor(progress * 64 + 0.5) * 4
-
-				if progress < 0 then
-					progress = 0
-				elseif progress > 255 then
-					progress = 255
-				end
-
 				local held = live[instance]
+				local in_hud = buff:_show_in_hud()
 
-				if not held or restate then
-					local name = buff:template_name()
-
-					if type(name) == "string" then
-						live[instance] = { stacks = stacks, flags = flags, progress = progress }
-
-						W.buff(w, ent.eid, BUFF_OP.ADD, instance,
-							W.strid(w, STRK.BUFF, name), stacks, flags, progress)
-					end
-				elseif held.flags ~= flags or held.stacks ~= stacks or held.progress ~= progress then
-					local was_shown = bit.band(held.flags, BUFF_FLAG.SHOW) ~= 0
-					local is_shown = bit.band(flags, BUFF_FLAG.SHOW) ~= 0
-
-					held.stacks, held.flags, held.progress = stacks, flags, progress
-
-					if was_shown or is_shown then
-						W.buff(w, ent.eid, BUFF_OP.STATE, instance, 0, stacks, flags, progress)
-					end
+				if in_hud or restate or not held or bit.band(held.flags, SHOW) ~= 0 then
+					CAP.emit_buff(w, ent.eid, live, buff, instance, in_hud, restate)
 				end
 			end
 		end
@@ -1383,7 +1386,7 @@ function CAP.emit_player_buffs(w, ent)
 		if not seen[instance] then
 			live[instance] = nil
 
-			W.buff(w, ent.eid, BUFF_OP.REMOVE, instance, 0, 0, 0, 0)
+			W.buff(w, ent.eid, C.BUFF_OP.REMOVE, instance, 0, 0, 0, 0)
 		end
 	end
 end
@@ -2468,6 +2471,14 @@ function CAP.grudge_buff_names()
 end
 
 function CAP.emit_boss_grudge(w, eid, boss, unit, is_keyframe)
+	local checked = boss.grudge_checks or 0
+
+	if is_keyframe then
+		boss.grudge_checks = checked + 1
+	elseif checked >= 2 then
+		return
+	end
+
 	local buff_extension = ScriptUnit_has_extension(unit, "buff_system")
 
 	if not buff_extension then

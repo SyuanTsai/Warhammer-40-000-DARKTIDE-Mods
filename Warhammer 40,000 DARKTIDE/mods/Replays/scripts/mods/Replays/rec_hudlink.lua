@@ -1607,6 +1607,16 @@ function H.recolored(text, color, name)
 	return out
 end
 
+function H.named_speaker(localize, class_name, name)
+	return function(self, key, ...)
+		if key == class_name and name then
+			return name
+		end
+
+		return localize(self, key, ...)
+	end
+end
+
 H.plain_names = setmetatable({}, { __mode = "k" })
 
 function H.plain_name(info)
@@ -1882,6 +1892,13 @@ function H.install_kill_feed()
 
 		if spawn and spawn:is_player_unit(unit) then
 			info, slot = H.match_info(spawn:owner(unit))
+		elseif active and currently_playing and currently_playing.replay_speaker then
+			local bridge = H.bridge_for_eid(currently_playing.replay_speaker)
+
+			if bridge then
+				info, slot = bridge.info, bridge.slot
+				self._localize = H.named_speaker(self._localize, currently_playing.replay_class_name, H.plain_name(info))
+			end
 		end
 
 		H.speaker_color = info and H.player_color(info, slot)
@@ -1889,6 +1906,7 @@ function H.install_kill_feed()
 		local result = func(self, currently_playing, ...)
 
 		H.speaker_color = nil
+		self._localize = nil
 
 		return result
 	end)
@@ -3891,6 +3909,15 @@ function H.install()
 			return H.raw_call(func, self, player, ...)
 		end)
 
+		mod.rec.playback.replay_hook(CLASS[PANEL_CLASSES[i]], "_set_speaking", function(func, self, speaking, ...)
+			if active then
+				speaking = mod.rec.voice.is_player_speaking(self._player)
+				self._is_player_speaking = speaking
+			end
+
+			return func(self, speaking, ...)
+		end)
+
 		mod.rec.playback.replay_hook(CLASS[PANEL_CLASSES[i]], "_draw_widgets", function(func, self, ...)
 			local widget = self._widgets_by_name and self._widgets_by_name.player_name
 			local info, slot
@@ -5314,19 +5341,15 @@ local function make_bridge(key, slot, info)
 	local unique_id = "replays_" .. tostring(key)
 
 	local function base_unit_data()
-		if key == H.viewer_key then
-			return local_extensions and local_extensions.unit_data
-		end
+		local own = key == H.viewer_key and local_extensions
 
-		return holder.husk.unit_data
+		return own and own.unit_data or holder.husk.unit_data
 	end
 
 	local function base_visual_loadout()
-		if key == H.viewer_key then
-			return local_extensions and local_extensions.visual_loadout
-		end
+		local own = key == H.viewer_key and local_extensions
 
-		return holder.husk.visual_loadout
+		return own and own.visual_loadout or holder.husk.visual_loadout
 	end
 
 	local health = {
@@ -6081,6 +6104,30 @@ function H.ensure_panel_slots(minimum)
 	return made
 end
 
+H.PANEL_EDGE = 16
+
+function H.fitting_step(panel, dy, more)
+	if more < 1 or dy == 0 then
+		return dy
+	end
+
+	local Hud = require("scripts/utilities/ui/hud")
+	local lowest = RESOLUTION_LOOKUP.height * Hud.inverse_hud_scale() - panel.size[2]
+	local y = panel.position[2]
+
+	if panel.vertical_alignment == "bottom" then
+		y = y + lowest
+	elseif panel.vertical_alignment == "center" then
+		y = y + lowest * 0.5
+	end
+
+	if dy < 0 then
+		return math.max(dy, (H.PANEL_EDGE - y) / more)
+	end
+
+	return math.min(dy, (lowest - H.PANEL_EDGE - y) / more)
+end
+
 function H.extend_panel_stack(handler)
 	local scenegraph = rawget(handler, "_ui_scenegraph")
 	local positions = rawget(handler, "_position_scenegraphs")
@@ -6089,15 +6136,15 @@ function H.extend_panel_stack(handler)
 		return
 	end
 
-	local second = scenegraph[positions[#positions - 2]]
-	local third = scenegraph[positions[#positions - 1]]
+	local second = scenegraph[positions[2]]
+	local third = scenegraph[positions[3]]
 
 	if not second or not third or not second.position or not third.position then
 		return
 	end
 
 	local dx = third.position[1] - second.position[1]
-	local dy = third.position[2] - second.position[2]
+	local dy = H.fitting_step(third, third.position[2] - second.position[2], handler:_num_other_player_panels() - 3)
 
 	for i = 4, #positions do
 		local previous = scenegraph[positions[i - 1]]
@@ -6150,25 +6197,24 @@ function H.teammate_extensions(player, output)
 	end
 
 	local o = bridge.player.overrides
+	local husk = bridge.holder.husk
 
 	output = output or {}
 	output.unit = bridge.player.player_unit
 
 	if own then
-		output.unit_data = teammate_proxy(base.unit_data, o.unit_data)
-		output.visual_loadout = teammate_proxy(base.visual_loadout, o.visual_loadout)
-		output.dialogue = base.dialogue
-		output.first_person = base.first_person
-		output.health = teammate_proxy(base.health, o.health)
-		output.toughness = teammate_proxy(base.toughness, o.toughness)
-		output.ability = teammate_proxy(base.ability, o.ability)
-		output.buff = base.buff
-		output.coherency = base.coherency
+		output.unit_data = teammate_proxy(base.unit_data or husk.unit_data, o.unit_data)
+		output.visual_loadout = teammate_proxy(base.visual_loadout or husk.visual_loadout, o.visual_loadout)
+		output.dialogue = base.dialogue or husk.dialogue
+		output.first_person = base.first_person or husk.first_person
+		output.health = base.health and teammate_proxy(base.health, o.health) or husk.health
+		output.toughness = base.toughness and teammate_proxy(base.toughness, o.toughness) or husk.toughness
+		output.ability = base.ability and teammate_proxy(base.ability, o.ability) or husk.ability
+		output.buff = base.buff or husk.buff
+		output.coherency = base.coherency or husk.coherency
 		output.interactor = base.interactor
 		output.weapon = H.real_weapon or base.weapon
 	else
-		local husk = bridge.holder.husk
-
 		output.unit_data = teammate_proxy(husk.unit_data, o.unit_data)
 		output.visual_loadout = teammate_proxy(husk.visual_loadout, o.visual_loadout)
 		output.dialogue = husk.dialogue

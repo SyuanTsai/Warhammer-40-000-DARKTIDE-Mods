@@ -380,6 +380,7 @@ function CL.open_job(job)
 
 	if R.needs_inline_strings(reader) then
 		job.cursor = R.cursor(reader, reader.stream_offset)
+		job.skip = R.unheard(job.cursor, CL.NULL_SINK)
 		job.step = "strings"
 	else
 		CL.start_find(job)
@@ -399,7 +400,7 @@ function CL.collect_strings(job)
 			return
 		end
 
-		R.dispatch(cursor, w, frame_end, CL.NULL_SINK)
+		R.dispatch(cursor, w, frame_end, CL.NULL_SINK, job.skip)
 	end
 end
 
