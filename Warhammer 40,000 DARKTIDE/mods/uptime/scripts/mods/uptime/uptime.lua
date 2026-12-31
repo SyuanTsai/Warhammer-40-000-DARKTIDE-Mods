@@ -12,7 +12,7 @@
 --]]
 
 local mod = get_mod("uptime"); if not mod then return end
-mod.version = "Uptime2 v2.22"
+mod.version = "Uptime2 v2.23"
 
 local MissionTemplates = mod:original_require("scripts/settings/mission/mission_templates")
 
@@ -98,7 +98,12 @@ function mod.cache_uptime_settings()
 end
 
 function mod.on_setting_changed(setting_id)
+    local was_enabled = mod.scoreboard_tracking_enabled()
     cache_setting(setting_id)
+    if setting_id == "track_damage" and was_enabled ~= mod.scoreboard_tracking_enabled()
+        and mod.reset_damage_observation then
+        mod.reset_damage_observation()
+    end
 end
 
 function mod.scoreboard_tracking_enabled()

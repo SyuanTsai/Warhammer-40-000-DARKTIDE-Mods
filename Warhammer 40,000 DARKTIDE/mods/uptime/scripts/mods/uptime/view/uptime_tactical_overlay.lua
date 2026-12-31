@@ -20,6 +20,8 @@ end
 local player_slot_colors = UISettings and UISettings.player_slot_colors
 local archetype_font_icon = UISettings and UISettings.archetype_font_icon
 
+local SCOREBOARD_REFRESH_INTERVAL = 0.25
+local EMPTY_TEAM = {}
 local CARD_WIDTH = 380
 local CARD_HEIGHT = 350
 local GRID_GAP_X = 24
@@ -192,7 +194,9 @@ local function get_player_for_team_entry(team_entry)
             local player_name = get_player_name(player)
             local archetype_name = get_player_archetype_name(player)
 
-            if player_name == team_entry.name and (not team_entry.archetype or team_entry.archetype == archetype_name) then
+            if team_entry.account_id then
+                if get_sort_name(player) == team_entry.account_id then return player end
+            elseif player_name == team_entry.name and (not team_entry.archetype or team_entry.archetype == archetype_name) then
                 return player
             end
         end
@@ -357,18 +361,6 @@ local function build_expedition_currency_snapshot(tactical_overlay, team)
         values_by_index = values_by_index,
         ranking_values = ranking_values,
     }
-end
-
-local function capture_team_loadouts_once(tactical_overlay)
-    if not tactical_overlay or tactical_overlay._uptime_tactical_scoreboard_loadouts_captured then
-        return
-    end
-
-    if type(mod.capture_team_loadouts) == "function" then
-        mod:capture_team_loadouts()
-    end
-
-    tactical_overlay._uptime_tactical_scoreboard_loadouts_captured = true
 end
 
 local function create_player_card_definition(card_index, scenegraph_id, history_entry)
@@ -577,7 +569,12 @@ local function create_player_card(card_index, x, y)
 end
 
 local function build_overlay_panel(view, is_end_view)
-    capture_team_loadouts_once(view)
+    mod.refresh_scoreboard_loadouts(true)
+    view._uptime_scoreboard_refresh_t = nil
+    view._uptime_scoreboard_revision = nil
+    view._uptime_scoreboard_loadout_revision = nil
+    view._uptime_scoreboard_display = nil
+    view._uptime_scoreboard_expedition = nil
 
     local screen_size = get_screen_size()
     local cards = {}
@@ -832,36 +829,43 @@ function mod.create_history_scoreboard_cards(view, damage, scenegraph_id)
     return cards, grid_width, grid_height
 end
 
-local function refresh_overlay_panel(view, is_end_view)
-    local panel = is_end_view and view._uptime_end_view_panel or view._uptime_tactical_scoreboard_panel
-
-    if not panel then
-        return
-    end
-
-    if type(mod.generate_live_scoreboard_display_values) ~= "function" then
-        return
-    end
-
-    local display_values = mod:generate_live_scoreboard_display_values()
-    local team = display_values and display_values.team or {}
-
-    table.sort(team, function(a, b)
-        local dmg_a = a.raw_total or 0
-        local dmg_b = b.raw_total or 0
-
-        if dmg_a == dmg_b then
-            local name_a = a.name or ""
-            local name_b = b.name or ""
-            return name_a < name_b
-        end
-        return dmg_a > dmg_b
-    end)
-
-    local expedition_snapshot = build_expedition_currency_snapshot(view, team)
-
+local function expedition_changed(previous, current)
+    if not previous or not current then return previous ~= current end
     for i = 1, MAX_PLAYER_CARDS do
-        update_card(panel[i], team[i], expedition_snapshot, i)
+        local a, b = previous.values_by_index[i], current.values_by_index[i]
+        for j = 1, EXPEDITION_CURRENCY_ROW_COUNT do
+            local key = EXPEDITION_CURRENCY_ROWS[j].key
+            if a[key] ~= b[key] then return true end
+        end
+    end
+    return false
+end
+
+local function refresh_overlay_panel(view, is_end_view, t)
+    local panel = is_end_view and view._uptime_end_view_panel or view._uptime_tactical_scoreboard_panel
+    if not panel then return end
+
+    local next_refresh = view._uptime_scoreboard_refresh_t
+    if next_refresh and t < next_refresh and next_refresh - t <= SCOREBOARD_REFRESH_INTERVAL then return end
+    view._uptime_scoreboard_refresh_t = t + SCOREBOARD_REFRESH_INTERVAL
+
+    mod.refresh_scoreboard_loadouts(false)
+    local revision, loadout_revision = mod.scoreboard_revision, mod.scoreboard_loadout_revision
+    local stats_changed = not view._uptime_scoreboard_display
+        or view._uptime_scoreboard_revision ~= revision
+        or view._uptime_scoreboard_loadout_revision ~= loadout_revision
+    if stats_changed then
+        view._uptime_scoreboard_display = mod:generate_live_scoreboard_display_values()
+        view._uptime_scoreboard_revision = revision
+        view._uptime_scoreboard_loadout_revision = loadout_revision
+    end
+    local display = view._uptime_scoreboard_display
+    local team = display and display.team or EMPTY_TEAM
+    local expedition = build_expedition_currency_snapshot(view, team)
+    if not stats_changed and not expedition_changed(view._uptime_scoreboard_expedition, expedition) then return end
+    view._uptime_scoreboard_expedition = expedition
+    for i = 1, MAX_PLAYER_CARDS do
+        update_card(panel[i], team[i], expedition, i)
     end
 end
 
@@ -887,12 +891,13 @@ mod:hook(CLASS.HudElementTacticalOverlay, "_draw_widgets",
         end
 
         if enabled and active and panel then
-            refresh_overlay_panel(self, false)
+            refresh_overlay_panel(self, false, t)
         end
 
         if (not enabled or not active) and panel then
             self._uptime_tactical_scoreboard_panel = nil
-            self._uptime_tactical_scoreboard_loadouts_captured = nil
+            self._uptime_scoreboard_display = nil
+            self._uptime_scoreboard_expedition = nil
         end
 
         func(self, dt, t, input_service, ui_renderer, render_settings, ...)
@@ -922,12 +927,13 @@ mod:hook(CLASS.EndView, "_draw_widgets",
         end
 
         if enabled and panel then
-            refresh_overlay_panel(self, true)
+            refresh_overlay_panel(self, true, t)
         end
 
         if not enabled and panel then
             self._uptime_end_view_panel = nil
-            self._uptime_tactical_scoreboard_loadouts_captured = nil
+            self._uptime_scoreboard_display = nil
+            self._uptime_scoreboard_expedition = nil
         end
 
         func(self, dt, t, input_service, ui_renderer, render_settings, ...)

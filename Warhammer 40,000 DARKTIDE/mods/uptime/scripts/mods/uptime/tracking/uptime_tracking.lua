@@ -165,11 +165,12 @@ function mod:try_start_tracking(params)
     end
 
     mod:start_mission_tracking()
+    mod.reset_scoreboard_loadouts()
     mod:start_buff_tracking()
     mod:start_proc_tracking()
     mod:start_weapon_tracking()
 
-    if scoreboard_tracking_enabled() and type(mod.start_damage_tracking) == "function" then
+    if type(mod.start_damage_tracking) == "function" then
         mod:start_damage_tracking()
     end
 

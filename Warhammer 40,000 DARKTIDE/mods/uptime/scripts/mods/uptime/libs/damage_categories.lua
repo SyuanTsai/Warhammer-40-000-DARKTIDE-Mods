@@ -2,6 +2,7 @@
 local mod = get_mod("uptime"); if not mod then return end
 
 local Breeds = mod:original_require("scripts/settings/breed/breeds")
+local DamageProfileSettings = mod:original_require("scripts/settings/damage/damage_profile_settings")
 
 local pairs = pairs
 local type = type
@@ -52,7 +53,7 @@ end
 
 local function target_category(breed)
     if type(breed) == "table" then
-        local category = breed_category_from_data(breed)
+        local category = breed_categories[breed.name] or breed_category_from_data(breed)
 
         if category then
             return category
@@ -93,6 +94,27 @@ local dot_profiles = {
     cryptic_arc_shock_damage = true,
     cryptic_arc_grenade_shock_damage = true,
 }
+
+-- Client attack reports usually carry the player's unit rather than the
+-- companion's. Identify all dedicated companion profiles as well as dog hits.
+local companion_profiles = {
+    adamant_companion_pounce = true,
+    adamant_companion_human_pounce = true,
+    adamant_companion_ogryn_pounce = true,
+    adamant_companion_monster_pounce = true,
+    adamant_companion_initial_pounce = true,
+    adamant_companion_no_damage_pounce = true,
+    cyber_mastiff_push = true,
+    cyber_mastiff_push_aoe = true,
+    cyber_mastiff_push_close = true,
+    default_companion_servo_skull_lasgun_killshot = true,
+    improved_companion_servo_skull_lasgun_killshot = true,
+    companion_servo_skull_flamer = true,
+}
+
+local function is_companion(attack_type, profile)
+    return attack_type == "companion_dog" or companion_profiles[profile] or false
+end
 
 local blitz_types = {
     psyker_test = true,
@@ -141,14 +163,23 @@ local blitz_profiles = {
     missile_launcher_knockback = true,
     arc_grenade_chain_jump_damage = true,
     force_field_chain_jump_damage = true,
-    default_companion_servo_skull_lasgun_killshot = true,
-    improved_companion_servo_skull_lasgun_killshot = true,
-    companion_servo_skull_flamer = true,
     holy_grenade_explosion = true,
     holy_grenade_explosion_close = true,
     dauntless_whip = true,
     dauntless_whip_flay = true,
     hordes_dauntless_banner_ogryn_instakill = true,
+}
+
+-- Game-defined grenade impacts, plus explosions whose attack type is omitted.
+for name in pairs(DamageProfileSettings.grenade_impact_damage_templates or {}) do
+    blitz_profiles[name] = true
+end
+
+local untyped_explosions = {
+    barrel_explosion = true, barrel_explosion_close = true,
+    fire_barrel_explosion = true, fire_barrel_explosion_close = true,
+    poxwalker_explosion = true, poxwalker_explosion_close = true,
+    nurgle_head_parasite = true,
 }
 
 local melee_types = {
@@ -166,7 +197,22 @@ local melee_profiles = {
     maul_2h_p1_m1_special_shout = true,
 }
 
+local function is_blitz(attack_type, profile)
+    return is_companion(attack_type, profile) or blitz_types[attack_type] or blitz_profiles[profile]
+        or attack_type == nil and untyped_explosions[profile] or false
+end
+
+local function damage_category(attack_type, profile, companion)
+    -- Companion provenance takes priority over shared DoT and attack types.
+    if companion then return "blitz" end
+    if dot_profiles[profile] then return is_companion(attack_type, profile) and "blitz" or "dot" end
+    if is_blitz(attack_type, profile) then return "blitz" end
+    if melee_types[attack_type] or melee_profiles[profile] then return "melee" end
+    return "ranged"
+end
+
 return {
+    damage_category = damage_category,
     target_category = target_category,
 
     is_horde = function(breed)
@@ -190,7 +236,7 @@ return {
     end,
 
     is_blitz = function(attack_type, profile)
-        return attack_type and blitz_types[attack_type] or profile and blitz_profiles[profile] or false
+        return is_blitz(attack_type, profile)
     end,
 
     is_melee = function(attack_type, profile)
