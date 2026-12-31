@@ -29,6 +29,8 @@ local CATEGORY_GRADIENTS = {
 
 local EMPTY_TABLE = {}
 local current_team_loadouts = {}
+local roster_snapshot = {}
+mod.scoreboard_loadout_revision = 0
 
 function mod:get_current_team_loadouts()
     return current_team_loadouts
@@ -269,16 +271,20 @@ end
 function mod:capture_team_loadouts(include_weapons, include_bots)
     local player_manager = Managers.player
     if not player_manager then
-        current_team_loadouts = {}
-
-        return current_team_loadouts
+        if not include_bots then
+            current_team_loadouts = {}
+            mod.scoreboard_loadout_revision = mod.scoreboard_loadout_revision + 1
+        end
+        return {}
     end
 
     local players = player_manager:players()
     if not players then
-        current_team_loadouts = {}
-
-        return current_team_loadouts
+        if not include_bots then
+            current_team_loadouts = {}
+            mod.scoreboard_loadout_revision = mod.scoreboard_loadout_revision + 1
+        end
+        return {}
     end
 
     local loadouts = {}
@@ -412,7 +418,70 @@ function mod:capture_team_loadouts(include_weapons, include_bots)
         end
     end
 
-    current_team_loadouts = loadouts
+    -- The cinematic overlay may include bots. It must not replace the
+    -- human-only scoreboard cache.
+    if not include_bots then
+        current_team_loadouts = loadouts
+        mod.scoreboard_loadout_revision = mod.scoreboard_loadout_revision + 1
+    end
+    return loadouts
+end
 
-    return current_team_loadouts
+function mod.reset_scoreboard_loadouts()
+    table.clear(roster_snapshot)
+    current_team_loadouts = {}
+    mod.scoreboard_loadout_revision = mod.scoreboard_loadout_revision + 1
+end
+
+-- Called at the overlay's bounded refresh rate, never while hidden.
+-- No new table on an unchanged, fully populated roster.
+function mod.refresh_scoreboard_loadouts(force)
+    local manager = Managers.player
+    local players = manager and manager:players()
+    if not players then return false end
+    local count = 0
+    local changed = force
+    for _, player in pairs(players) do
+        if get_is_human_controlled(player) then
+            local acc_id = get_player_account_id(player) or get_player_name(player)
+            if acc_id then
+                count = count + 1
+                local profile = get_player_profile(player)
+                local loadout = profile and profile.loadout
+                local cached = roster_snapshot[acc_id]
+                if not cached or cached.player ~= player or cached.unit ~= player.player_unit
+                    or cached.profile ~= profile or cached.nodes ~= (profile and profile.selected_nodes)
+                    or cached.talents ~= (profile and profile.talents)
+                    or cached.primary ~= (loadout and loadout.slot_primary)
+                    or cached.secondary ~= (loadout and loadout.slot_secondary)
+                    or cached.slot ~= player:slot() then
+                    changed = true
+                end
+            end
+        end
+    end
+    if not changed then
+        for _ in pairs(roster_snapshot) do count = count - 1 end
+        changed = count ~= 0
+    end
+    if not changed then return false end
+
+    table.clear(roster_snapshot)
+    for _, player in pairs(players) do
+        if get_is_human_controlled(player) then
+            local acc_id = get_player_account_id(player) or get_player_name(player)
+            if acc_id then
+                local profile = get_player_profile(player)
+                local loadout = profile and profile.loadout
+                roster_snapshot[acc_id] = {
+                    player = player, unit = player.player_unit, profile = profile,
+                    nodes = profile and profile.selected_nodes, talents = profile and profile.talents,
+                    primary = loadout and loadout.slot_primary, secondary = loadout and loadout.slot_secondary,
+                    slot = player:slot(),
+                }
+            end
+        end
+    end
+    mod:capture_team_loadouts()
+    return true
 end

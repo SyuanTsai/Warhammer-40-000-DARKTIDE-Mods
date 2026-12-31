@@ -33,22 +33,14 @@ function mod:end_mission_tracking()
     return mission_tracking
 end
 
-mod:hook_safe(CLASS.AttackReportManager, "add_attack_result",
-    function(self, damage_profile, attacked_unit, attacking_unit, attack_direction, hit_world_position,
-             hit_weakspot, damage,
-             attack_result, attack_type, damage_efficiency, ...)
-        if not mod:tracking_in_progress() then
-            return
-        end
-        add_combat(attacking_unit, attacked_unit)
+local function is_local_player(unit)
+    local player = Managers.player:local_player_safe(1)
+    if not player then return false end
 
-        -- Route the attack data to our damage tracking script
-        if mod.add_damage_result then
-            mod:add_damage_result(damage_profile, attacked_unit, attacking_unit, damage, attack_result, attack_type)
-        end
-    end)
+    return unit ~= nil and unit == player.player_unit
+end
 
-function add_combat(attacking_unit, attacked_unit)
+local function add_combat(attacking_unit, attacked_unit)
     if not is_local_player(attacking_unit) and not is_local_player(attacked_unit) then
         return
     end
@@ -79,9 +71,18 @@ function add_combat(attacking_unit, attacked_unit)
     end
 end
 
-function is_local_player(unit)
-    local player = Managers.player:local_player_safe(1)
-    if not player then return false end
 
-    return unit == player.player_unit
-end
+mod:hook_safe(CLASS.AttackReportManager, "add_attack_result",
+    function(self, damage_profile, attacked_unit, attacking_unit, attack_direction, hit_world_position,
+             hit_weakspot, damage,
+             attack_result, attack_type, damage_efficiency, ...)
+        if not mod:tracking_in_progress() then
+            return
+        end
+        add_combat(attacking_unit, attacked_unit)
+
+        -- Route the attack data to our damage tracking script
+        if mod.add_damage_result then
+            mod:add_damage_result(damage_profile, attacked_unit, attacking_unit, damage, attack_result, attack_type, hit_weakspot)
+        end
+    end)

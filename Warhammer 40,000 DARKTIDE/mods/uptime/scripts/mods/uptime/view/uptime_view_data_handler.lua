@@ -238,7 +238,7 @@ function mod:generate_live_scoreboard_display_values()
         loadouts = mod:get_current_team_loadouts()
     end
 
-    return generate_display_values_for_damage(damage_data, get_local_account_id(), loadouts)
+    return generate_display_values_for_damage(damage_data, get_local_account_id(), loadouts, true)
 end
 
 local function format_dmg(val, total)
@@ -326,11 +326,14 @@ local function generate_talent_tooltip(icon_data)
     return nil
 end
 
-local function add_tooltips_to_loadout_icons(loadout_icons)
+local live_icon_cache = setmetatable({}, { __mode = "k" })
+
+local function add_tooltips_to_loadout_icons(loadout_icons, live)
     if type(loadout_icons) ~= "table" then
         return nil
     end
 
+    if live and live_icon_cache[loadout_icons] then return live_icon_cache[loadout_icons] end
     local icons = {}
 
     for i = 1, #loadout_icons do
@@ -348,10 +351,11 @@ local function add_tooltips_to_loadout_icons(loadout_icons)
         end
     end
 
+    if live then live_icon_cache[loadout_icons] = icons end
     return icons
 end
 
-local function merge_damage_and_loadout_data(damage_data, loadouts)
+local function merge_damage_and_loadout_data(damage_data, loadouts, live)
     damage_data = damage_data or {}
     loadouts = loadouts or {}
 
@@ -372,7 +376,7 @@ local function merge_damage_and_loadout_data(damage_data, loadouts)
             damage_taken = player_damage.damage_taken or 0,
             times_assisted = player_damage.times_assisted or 0,
             total = player_damage.total or 0,
-            loadout_icons = add_tooltips_to_loadout_icons(player_damage.loadout_icons),
+            loadout_icons = add_tooltips_to_loadout_icons(player_damage.loadout_icons, live),
             loadout_weapons = player_damage.loadout_weapons,
         }
     end
@@ -403,15 +407,15 @@ local function merge_damage_and_loadout_data(damage_data, loadouts)
             player_data.archetype = player_data.archetype or loadout.archetype
         end
 
-        player_data.loadout_icons = add_tooltips_to_loadout_icons(loadout.icons)
+        player_data.loadout_icons = add_tooltips_to_loadout_icons(loadout.icons, live)
         player_data.loadout_weapons = loadout.weapons
     end
 
     return merged_damage_data
 end
 
-function generate_display_values_for_damage(damage_data, local_account_id, loadouts)
-    damage_data = merge_damage_and_loadout_data(damage_data, loadouts)
+function generate_display_values_for_damage(damage_data, local_account_id, loadouts, live)
+    damage_data = merge_damage_and_loadout_data(damage_data, loadouts, live)
 
     local stat_definitions = mod.scoreboard_stat_definitions
     local stat_definitions_n = mod.scoreboard_stat_definitions_n or 0
@@ -453,6 +457,7 @@ function generate_display_values_for_damage(damage_data, local_account_id, loado
         end
 
         local team_entry = {
+            account_id = acc_id,
             name = p.name,
             archetype = p.archetype,
             loadout_icons = p.loadout_icons,
@@ -503,7 +508,11 @@ function generate_display_values_for_damage(damage_data, local_account_id, loado
         table.insert(result.team, team_entry)
     end
 
-    table.sort(result.team, function(a, b) return a.raw_total > b.raw_total end)
+    table.sort(result.team, function(a, b)
+        if a.raw_total ~= b.raw_total then return a.raw_total > b.raw_total end
+        if a.name ~= b.name then return (a.name or "") < (b.name or "") end
+        return tostring(a.account_id) < tostring(b.account_id)
+    end)
     return result
 end
 
