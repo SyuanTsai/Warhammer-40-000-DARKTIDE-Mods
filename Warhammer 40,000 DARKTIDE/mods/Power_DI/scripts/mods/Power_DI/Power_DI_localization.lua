@@ -1,4 +1,24 @@
 return {
+	session_history_limit_enabled_title = {en = "Limit session history", ["zh-tw"] = "限制會話紀錄"},
+	session_history_limit_enabled_tooltip = {en = "Limit saved sessions, including missions you left early. Favourites and sessions still being recorded or recovered are protected.", ["zh-tw"] = "限制保留的會話數量，包含中途離開的任務。已收藏、仍在記錄或正在復原的會話會保留。"},
+	session_history_limit_title = {en = "Session history limit", ["zh-tw"] = "會話紀錄上限"},
+	session_history_limit_tooltip = {en = "Maximum number of non-favourite sessions to keep when the limit is enabled.", ["zh-tw"] = "啟用限制後，最多可保留的未收藏會話數量。"},
+	mloc_history_all = {en = "All sessions", ["zh-tw"] = "所有會話"},
+	mloc_history_favourites = {en = "Favourites", ["zh-tw"] = "已收藏"},
+	mloc_history_select = {en = "Select", ["zh-tw"] = "選擇"},
+	mloc_history_done = {en = "Done", ["zh-tw"] = "完成"},
+	mloc_history_selected = {en = "%d selected", ["zh-tw"] = "已選取 %d 筆"},
+	mloc_history_favourite = {en = "Favourite", ["zh-tw"] = "收藏"},
+	mloc_history_unfavourite = {en = "Unfavourite", ["zh-tw"] = "取消收藏"},
+	mloc_history_delete = {en = "Delete", ["zh-tw"] = "刪除"},
+	mloc_history_usage = {en = "Sessions: %d    Favourites: %d", ["zh-tw"] = "會話：%d    已收藏：%d"},
+	mloc_history_usage_limited = {en = "Sessions: %d    Favourites: %d    Slots used: %d / %d", ["zh-tw"] = "會話：%d    已收藏：%d    已使用：%d / %d"},
+	mloc_history_cleanup = {en = "Review cleanup", ["zh-tw"] = "檢視待清理會話"},
+	mloc_history_confirm_detail = {en = "Review %d sessions below (%d favourites). Deletion cannot be undone.", ["zh-tw"] = "請確認下方 %d 筆會話（其中 %d 筆已收藏）。刪除後無法復原。"},
+	mloc_history_cancel = {en = "Cancel", ["zh-tw"] = "取消"},
+	mloc_history_confirm = {en = "Confirm", ["zh-tw"] = "確認"},
+	mloc_session_cleanup_failed = {en = "%d archive files could not be removed. See the console log.", ["zh-tw"] = "有 %d 個存檔無法刪除。請查看主控台日誌。"},
+	mloc_history_action_failed = {en = "History change failed. See the console log.", ["zh-tw"] = "無法變更會話紀錄。請查看主控台日誌。"},
 	--Power DI notifications
 	mloc_notification_save_files_loaded = {
 		en = "PDI: Save files loaded",
@@ -520,6 +540,31 @@ return {
 		["zh-cn"] = "玩家格挡报告",
 		["zh-tw"] = "玩家格擋報告",
 	},
+	mloc_player_coherency_report = {
+		en = "Player coherency report",
+		["zh-cn"] = "玩家协同报告",
+		["zh-tw"] = "玩家協同報告",
+	},
+	mloc_dataset_player_coherency = {
+		en = "Player coherency",
+		["zh-cn"] = "玩家协同",
+		["zh-tw"] = "玩家協同",
+	},
+	mloc_coherency_observed_time = {
+		en = "Observed time by teammates in coherency",
+		["zh-cn"] = "按协同队友人数统计的观测时长占比",
+		["zh-tw"] = "觀測時間占比（按協同範圍內隊友數）",
+	},
+	mloc_no_coherency_data = {
+		en = "No coherency data in this recording",
+		["zh-cn"] = "此记录没有协同数据",
+		["zh-tw"] = "這份記錄沒有協同資料",
+	},
+	teammates_in_coherency = {
+		en = "Teammates in coherency",
+		["zh-cn"] = "协同队友人数",
+		["zh-tw"] = "協同範圍內隊友數",
+	},
 	mloc_player_slots_report = {
 		en = "Player slots report",
 		["zh-cn"] = "玩家装备栏报告",
@@ -647,8 +692,9 @@ return {
 	},
 	mloc_9_companion = {
 		en = "Companion",
-		--["zh-cn"] = "",
 		["zh-tw"] = "電子獒犬",
+		--["zh-cn"] = "",
+		--["zh-tw"] = "",
 	},
 	mloc_chaos_faction = {
 		en = "Chaos",
@@ -827,8 +873,6 @@ return {
 		["zh-cn"] = "未知战斗单位",
 		["zh-tw"] = "未知戰鬥單位",
 	},
-
-	--Report template value labels
 	mloc_damage = {
 		en = "Damage",
 		["zh-cn"] = "伤害",

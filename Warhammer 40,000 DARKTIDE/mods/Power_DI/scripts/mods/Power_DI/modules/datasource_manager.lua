@@ -45,6 +45,7 @@ datasource_manager.init = function(input_table)
     local return_value = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\templates\datasource_templates]])
     local new_authority_capture = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\modules\authority_capture]])
     return_value.bind_utilities(PDI.utilities)
+    datasource_manager.flush_player_coherency = return_value.flush_player_coherency
     native_ability_observer = return_value.observe_native_ability_use
     local datasource_templates = return_value.datasource_templates
     local data_locations = return_value.data_locations

@@ -144,6 +144,64 @@ end
 save_manager.load = function(name) return submit(filename_for(name), "load") end
 save_manager.is_idle = function() return not index_busy and not next(lanes) end
 
+local function archive_directory()
+    local native_os = Mods.lua and Mods.lua.os
+    local appdata = native_os and native_os.getenv("APPDATA")
+    if appdata and appdata ~= "" and native_os.remove then
+        return appdata .. "\\Fatshark\\Darktide\\", native_os.remove
+    end
+end
+
+save_manager.archive_cleanup_available = function()
+    return archive_directory() ~= nil
+end
+
+-- Reject ambiguous names before removing any history entries.
+save_manager.validate_session_files = function(ids, headers)
+    if #ids == 0 then return true end
+    local owners = {}
+    for _, id in ipairs(ids) do
+        local filename = filename_for(id)
+        if owners[filename] or filename:match("^pdi_checkpoint_") then return false end
+        owners[filename] = id
+    end
+    for name in pairs(save_manager.filenames) do
+        if owners[filename_for(name)] then return false end
+    end
+    for id in pairs(headers) do
+        local owner = owners[filename_for(id)]
+        if owner and owner ~= id then return false end
+    end
+    return true
+end
+
+-- Called after the history commit, while the session's storage queue is held.
+save_manager.delete_session_files = function(id)
+    local filename = filename_for(id)
+    if filename == filename_for("save_data") then
+        mod:error("Power DI removed session %s from history but refused to delete the history index", id)
+        return 2
+    end
+
+    local directory, remove = archive_directory()
+    if not directory then
+        mod:error("Power DI removed session %s from history but archive file deletion is unavailable", id)
+        return 2
+    end
+
+    local base = directory .. filename
+    local failures = 0
+    for _, suffix in ipairs({".sav", ".old"}) do
+        local removed, err, errno = remove(base .. suffix)
+        if not removed and errno ~= 2 then -- ENOENT: this side of the archive is already absent.
+            failures = failures + 1
+            mod:error("Power DI removed session %s from history but could not delete %s: %s",
+                id, filename .. suffix, tostring(err))
+        end
+    end
+    return failures
+end
+
 local function handle_queue(dt)
     local i = 1
     while i <= #save_manager.queue do

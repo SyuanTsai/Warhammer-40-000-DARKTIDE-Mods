@@ -69,6 +69,7 @@ The following report templates are available by default:
 * Defense report
 * Player abilities report
 * Player blocked report
+* Player coherency report
 * Player buffs report
 * Player interactions report
 * Player slots report
@@ -80,11 +81,14 @@ Most reports describe what the local game process observed, not a complete serve
 
 **Player abilities** groups observed uses by ability slot and name. Expand an ability to see recorded variants such as overhand and underhand throws. **0 observed uses** means the equipped ability was supported but no use was seen; **—** means the value is unavailable. Optional **Charges spent** comes from native use events, not from teammate counter drops. Older recordings without use diagnostics show legacy observations separately.
 
+**Player coherency** shows each player's percentage of observed time with 0–3 teammates in their native coherency group. It counts squad bots, not companions. Players waiting for rescue are excluded from both the group count and their own observed time. It requires a recording made with coherency capture enabled by this version.
+
 ## Dataset templates
 The following dataset templates are available by default:
 * Attack reports
 * Blocked attacks
 * Player abilities
+* Player coherency
 * Observed player abilities
 * Player buffs
 * Player interactions

@@ -89,6 +89,24 @@ local mod_settings_data = {
                 }
             },
             {
+                setting_id = "session_history_limit_enabled",
+                title = "session_history_limit_enabled_title",
+                tooltip = "session_history_limit_enabled_tooltip",
+                type = "checkbox",
+                default_value = false,
+                sub_widgets = {
+                    {
+                        setting_id = "session_history_limit",
+                        title = "session_history_limit_title",
+                        tooltip = "session_history_limit_tooltip",
+                        type = "numeric",
+                        default_value = 50,
+                        range = {1, 1000},
+                        decimals_number = 0,
+                    },
+                },
+            },
+            {
                 setting_id = "coroutine_target_fps",
                 title = "coroutine_target_fps_title",
                 tooltip = "coroutine_target_fps_tooltip",

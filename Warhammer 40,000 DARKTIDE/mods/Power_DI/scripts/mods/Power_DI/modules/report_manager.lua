@@ -245,6 +245,7 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
     local blocks = template.dataset_name == "mloc_dataset_blocked_attacks"
     local suppression = template.dataset_name == "mloc_dataset_player_supression"
     local ability_preview = template.dataset_name == "mloc_dataset_player_ability_preview"
+    local coherency = template.dataset_name == "mloc_dataset_player_coherency"
     local has_legacy_abilities, has_observed_abilities
     local stock_uptime = uptime and stock_buff_report.matches_uptime(template)
     local first_stack = stock_uptime and group_key(1)
@@ -303,7 +304,7 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
                 current_totals_output = current_totals_output["child_columns"]
                 current_totals_output[column_value] = current_totals_output[column_value]  or {}
                 current_totals_output = current_totals_output[column_value]
-                if (uptime or ability_preview) and column_name == "player" and not current_totals_output.player_name then
+                if (uptime or ability_preview or coherency) and column_name == "player" and not current_totals_output.player_name then
                     current_totals_output.player_name = item.player_name
                 end
 
@@ -527,7 +528,11 @@ local function generate_pivot_table_report_coroutine(template, dataset, current)
             end
         end
         if visible then
-            local label = uptime and #report_output.rows == 0 and "mloc_buff_no_uptime" or measure.label
+            local label = measure.label
+            if #report_output.rows == 0 then
+                if uptime then label = "mloc_buff_no_uptime" end
+                if coherency then label = "mloc_no_coherency_data" end
+            end
             local row = {name = label, children = table.clone(report_output.rows)}
             report_output.values_as_rows[#report_output.values_as_rows + 1] = row
             generate_values_structure(report_output.data, row, report_output.columns, index)
@@ -625,12 +630,24 @@ report_manager.get_user_reports = function()
         PDI.data.save_data.report_templates = {}
         user_reports = PDI.data.save_data.report_templates
     end
+    local save_data = PDI.data.save_data
+    local coherency = report_manager.registered_reports.mloc_player_coherency_report
     local changed
     if not next(user_reports) then
         for _, report_template in pairs(report_manager.registered_reports) do seed_user_report(report_template) end
+        if coherency then save_data.player_coherency_seeded = true end
         changed = true
     else
         changed = migrate_stock_reports(user_reports, report_manager.report_templates, PDI.utilities.safe_clone)
+        if coherency and not save_data.player_coherency_seeded then
+            local found
+            for _, report in pairs(user_reports) do
+                if report.template_name == coherency.name then found = true; break end
+            end
+            if not found then seed_user_report(coherency) end
+            save_data.player_coherency_seeded = true
+            changed = true
+        end
     end
     if changed then
         PDI.save_manager.save_user_data():catch(function(err)
@@ -693,7 +710,10 @@ end
 
 report_manager.generate_report = function(session, template, force, timing, requested)
     template = report_manager.effective_template(session, template)
-    if template.dataset_name == stock_buff_report.uptime.dataset_name then
+    if template.dataset_name == "mloc_dataset_player_coherency" and PDI.session_manager.is_recording(session) then
+        PDI.datasource_manager.flush_player_coherency()
+        force = true
+    elseif template.dataset_name == stock_buff_report.uptime.dataset_name then
         local capture = PDI.datasource_manager.player_buff_uptime_capture
         if capture.is_active(session) then
             capture.flush(session)

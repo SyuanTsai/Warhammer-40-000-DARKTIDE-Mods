@@ -12,6 +12,8 @@ local REPORT_CACHE_IDLE_SECONDS, REPORT_CACHE_BATCH_LIMIT = 3, 3
 local run_order, next_order = {}, 0
 local initial_history
 local archive_job, archive_window, archive_attempts
+local pending_retention
+local retention_epoch = 0
 
 local function session_id()
     return Managers.connection:session_id() or "local"
@@ -38,6 +40,44 @@ local function enqueue(id, action)
     return operation
 end
 
+-- Reserve every affected lane before awaiting any predecessor. Never enqueue
+-- again on a held lane from inside the action.
+local function enqueue_batch(ids, action)
+    if #ids == 1 then return enqueue(ids[1], action) end
+    local operation = PDI.promise:new()
+    local predecessors = {}
+    local remaining = 0
+    for _, id in ipairs(ids) do
+        local tail = storage_tails[id]
+        if tail and not predecessors[tail] then
+            predecessors[tail] = true
+            remaining = remaining + 1
+        end
+        storage_tails[id] = operation
+    end
+    local function retire()
+        for _, id in ipairs(ids) do
+            if storage_tails[id] == operation then storage_tails[id] = nil end
+        end
+    end
+    operation:next(retire, retire)
+    local function start()
+        local ok, result = pcall(action)
+        if not ok then operation:reject(result); return end
+        result:next(function(value) operation:resolve(value) end, function(err) operation:reject(err) end)
+    end
+    if remaining == 0 then
+        start()
+    else
+        local function settled()
+            remaining = remaining - 1
+            if remaining == 0 then start() end
+        end
+        for tail in pairs(predecessors) do tail:next(settled, settled) end
+    end
+    return operation
+end
+
 local function log_failure(action, id, err)
     local message = type(err) == "table" and err.message or err
     mod:error("Power DI could not %s session %s: %s", action, id, tostring(message))
@@ -49,6 +89,26 @@ end
 
 local function live_id(id)
     return recording and recording.info.session_id == id
+end
+
+local function history_limit()
+    if not mod:get("session_history_limit_enabled") then return end
+    local limit = mod:get("session_history_limit")
+    if type(limit) == "number" and limit >= 1 and limit < math.huge then return math.floor(limit) end
+end
+
+local function stored_archive(id, header)
+    -- A suspended or legacy archive can be durable without a mission end time.
+    return not header.checkpoint_id and not live_id(id) and not stopped[id]
+end
+
+local function count_regular(data)
+    local count = 0
+    for _, id in ipairs(data.sessions_index) do
+        local header = data.sessions[id]
+        if not header.favourite and stored_archive(id, header) then count = count + 1 end
+    end
+    return count
 end
 
 local function view_token(id) return view_tokens[id] or 0 end
@@ -99,18 +159,39 @@ local function insert_ordered(draft, id)
 end
 
 local function publish_header(id, info, previous_owner, next_owner, allowed, scan_allowed)
-    return PDI.save_manager.update_index(function(draft)
+    local retention
+    local publication = PDI.save_manager.update_index(function(draft)
         local header = draft.sessions[id]
         if not allowed() or (header and header.checkpoint_id) ~= previous_owner then
             error("Power DI session ownership changed before publication")
         end
         if previous_owner ~= next_owner then PDI.checkpoint_manager.release(draft, previous_owner) end
         local next_header = PDI.utilities.safe_clone(info)
-        if not next_header.mission_data and header then next_header.mission_data = header.mission_data end
+        if header then
+            next_header.mission_data = next_header.mission_data or header.mission_data
+            next_header.favourite = header.favourite
+        end
         next_header.checkpoint_id = next_owner
+        if not next_owner and (not header or (header.checkpoint_id and not header.favourite)) then
+            local limit = history_limit()
+            if limit then
+                local before = count_regular(draft)
+                local pending = pending_retention
+                local authorised = pending and pending.limit == limit and pending.budget or 0
+                -- An existing backlog must still be reviewed explicitly.
+                if before >= limit and before <= limit + authorised then
+                    retention = {limit = limit, budget = before + 1 - limit, epoch = retention_epoch, newest = id}
+                end
+            end
+        end
         draft.sessions[id] = next_header
         insert_ordered(draft, id)
     end, scan_allowed)
+    if next_owner then return publication end
+    return publication:next(function(success)
+        if retention and retention.epoch == retention_epoch then pending_retention = retention end
+        return success
+    end)
 end
 
 local function new_session(id)
@@ -575,37 +656,180 @@ session_manager.flush_report_cache = function(allowed)
     end)
 end
 
-session_manager.delete_session = function(id)
-    local function deny_live() return PDI.promise.rejected("Cannot delete a recording session") end
-    if live_id(id) then return deny_live() end
-    local deletion = enqueue(id, function()
-        if live_id(id) then return deny_live() end
-        return PDI.save_manager.update_index(function(draft)
-            if live_id(id) then error("Cannot delete a recording session") end
-            local header = draft.sessions[id]
-            if header then PDI.checkpoint_manager.release(draft, header.checkpoint_id) end
-            draft.sessions[id] = nil
-            for i = #draft.sessions_index, 1, -1 do
-                if draft.sessions_index[i] == id then table.remove(draft.sessions_index, i) end
+
+
+session_manager.session_summary = function()
+    local data = PDI.data.save_data
+    local favourite_count = 0
+    for _, id in ipairs(data.sessions_index) do
+        if data.sessions[id].favourite then favourite_count = favourite_count + 1 end
+    end
+    return count_regular(data), favourite_count, history_limit()
+end
+
+local function plan_action(kind, ids, favourite)
+    if PDI.storage_state ~= "ready" then return nil, "Persistence is unavailable" end
+    local data = PDI.data.save_data
+    local targets, target_ids, victims = {}, {}, {}
+    for _, id in ipairs(ids or {}) do
+        if live_id(id) then return nil, "Cannot change a recording session" end
+        if not data.sessions[id] then return nil, "Session history changed; review the action again" end
+        if not targets[id] then
+            targets[id] = true
+            target_ids[#target_ids + 1] = id
+        end
+    end
+
+    local limit = history_limit()
+    if kind == "delete" then
+        victims = target_ids
+    elseif limit and (kind == "cleanup" or not favourite) then
+        local eligible, newly_regular = {}, 0
+        for _, id in ipairs(data.sessions_index) do
+            local header = data.sessions[id]
+            local unfavourited = kind == "favourite" and targets[id] and header.favourite
+            if stored_archive(id, header) and (not header.favourite or unfavourited) then
+                eligible[#eligible + 1] = id
+                if unfavourited then newly_regular = newly_regular + 1 end
             end
-        end):next(function(success)
-            deletion_tokens[id] = deletion_token(id) + 1
-            next_view(id)
-            report_cache_batches[id] = nil
-            stopped[id], run_order[id] = nil, nil
-            if initial_history then initial_history[id] = nil end
-            if recent and recent ~= recording and recent.info.session_id == id then recent = nil end
-            local displayed = PDI.data.session_data
-            if displayed and displayed.info.session_id == id and displayed ~= recording then PDI.data.session_data = nil end
-            return success
+        end
+        if kind == "cleanup" or newly_regular > 0 then
+            for i = 1, #eligible - limit do victims[i] = eligible[i] end
+        end
+    end
+
+    local favourite_count = 0
+    for _, id in ipairs(victims) do
+        if data.sessions[id].favourite then favourite_count = favourite_count + 1 end
+    end
+    return {kind = kind, ids = target_ids, favourite = favourite, victims = victims,
+        favourite_count = favourite_count, headers = data.sessions, limit = limit}
+end
+session_manager.plan_session_action = plan_action
+
+local function invalidate_deleted_session(id)
+    deletion_tokens[id] = deletion_token(id) + 1
+    next_view(id)
+    report_cache_batches[id] = nil
+    stopped[id], run_order[id] = nil, nil
+    if initial_history then initial_history[id] = nil end
+    if recent and recent ~= recording and recent.info.session_id == id then recent = nil end
+    local displayed = PDI.data.session_data
+    if displayed and displayed.info.session_id == id and displayed ~= recording then PDI.data.session_data = nil end
+end
+
+local function apply_action(plan, unconfirmed_single, allowed)
+    local affected, deleting, reserved = {}, {}, {}
+    for _, id in ipairs(plan.victims) do deleting[id] = true end
+    for _, list in ipairs({plan.ids, plan.victims}) do
+        for _, id in ipairs(list) do
+            if not reserved[id] then
+                reserved[id] = true
+                affected[#affected + 1] = id
+            end
+        end
+    end
+    local result = {removed = {}, cleanup_failures = 0}
+    if #affected == 0 then return PDI.promise.resolved(result) end
+
+    local operation = enqueue_batch(affected, function()
+        return PDI.save_manager.update_index(function(draft)
+            if allowed and not allowed() then error("Automatic history cleanup is no longer applicable") end
+            if not unconfirmed_single then
+                local current = PDI.data.save_data
+                if current.sessions ~= plan.headers or history_limit() ~= plan.limit then
+                    error("Session history or limit changed; review the action again")
+                end
+                if plan.kind ~= "delete" then
+                    local reviewed, err = plan_action(plan.kind, plan.ids, plan.favourite)
+                    if not reviewed then error(err) end
+                    if #reviewed.victims ~= #plan.victims then error("Review the updated cleanup list") end
+                    for i, id in ipairs(reviewed.victims) do
+                        if id ~= plan.victims[i] then error("Review the updated cleanup list") end
+                    end
+                end
+            end
+            for _, id in ipairs(affected) do
+                if live_id(id) then error("Cannot change a recording session") end
+            end
+            if not PDI.save_manager.validate_session_files(plan.victims, draft.sessions) then
+                error("A session archive filename is ambiguous")
+            end
+            if plan.kind == "favourite" then
+                for _, id in ipairs(plan.ids) do draft.sessions[id].favourite = plan.favourite or nil end
+            end
+            for _, id in ipairs(plan.victims) do
+                local header = draft.sessions[id]
+                if header then
+                    PDI.checkpoint_manager.release(draft, header.checkpoint_id)
+                    draft.sessions[id] = nil
+                    result.removed[#result.removed + 1] = id
+                end
+            end
+            if #result.removed > 0 then
+                local index = draft.sessions_index
+                local write = 1
+                for read = 1, #index do
+                    local id = index[read]
+                    if not deleting[id] then index[write] = id; write = write + 1 end
+                end
+                for i = write, #index do index[i] = nil end
+            end
+        end):next(function()
+            for _, id in ipairs(result.removed) do invalidate_deleted_session(id) end
+            local function clean_files()
+                for i, id in ipairs(result.removed) do
+                    if i > 1 and #result.removed > 8 and PDI.coroutine_manager.must_yield() then coroutine.yield() end
+                    result.cleanup_failures = result.cleanup_failures + PDI.save_manager.delete_session_files(id)
+                end
+                return result
+            end
+            if #result.removed > 8 then return PDI.coroutine_manager.new(clean_files) end
+            return clean_files()
         end)
     end)
-    deletions[id] = deletion
-    local function clear_deletion()
-        if deletions[id] == deletion then deletions[id] = nil end
+    if #plan.victims > 0 then
+        for _, id in ipairs(plan.victims) do deletions[id] = operation end
+        local function clear_deletion()
+            for _, id in ipairs(plan.victims) do
+                if deletions[id] == operation then deletions[id] = nil end
+            end
+        end
+        operation:next(clear_deletion, clear_deletion)
     end
-    deletion:next(clear_deletion, clear_deletion)
-    return deletion
+    return operation
+end
+
+session_manager.apply_session_action = function(plan) return apply_action(plan) end
+
+session_manager.delete_session = function(id)
+    if live_id(id) then return PDI.promise.rejected("Cannot delete a recording session") end
+    return apply_action({kind = "delete", ids = {}, victims = {id}}, true):next(function() return true end)
+end
+
+session_manager.retention_settings_changed = function()
+    retention_epoch = retention_epoch + 1
+    pending_retention = nil
+end
+
+session_manager.flush_retention = function(allowed)
+    if not pending_retention or recording or not PDI.bootstrap_complete or PDI.storage_state ~= "ready"
+        or not PDI.save_manager.is_idle() or not allowed() then return end
+    local pending = pending_retention
+    pending_retention = nil
+    if history_limit() ~= pending.limit then return end
+    local plan = plan_action("cleanup")
+    if not plan or #plan.victims == 0 or #plan.victims > pending.budget then return end
+    for _, id in ipairs(plan.victims) do if id == pending.newest then return end end
+    if not PDI.save_manager.archive_cleanup_available() then
+        mod:error("Power DI could not apply the session history limit: archive deletion is unavailable")
+        return
+    end
+    apply_action(plan, false, function()
+        return pending.epoch == retention_epoch and not recording and allowed()
+    end):catch(function(err)
+        mod:error("Power DI could not apply the session history limit: %s", tostring(err))
+    end)
 end
 
 session_manager.resume_or_create_session = function()
@@ -666,6 +890,7 @@ local function write_close(session, run, phase)
             info.status, info.outcome, info.end_time = phase.status, phase.outcome, phase.end_time
             local snapshot = {info = info, datasources = PDI.utilities.safe_clone(session.datasources),
                 checkpoint_id = owner, checkpoint_archived = true}
+
             return PDI.save_manager.save_snapshot(id, snapshot, "session"):next(function()
                 run.full_phase = phase
                 return publish_header(id, info, owner, nil, function() return not_deleted(run) end)

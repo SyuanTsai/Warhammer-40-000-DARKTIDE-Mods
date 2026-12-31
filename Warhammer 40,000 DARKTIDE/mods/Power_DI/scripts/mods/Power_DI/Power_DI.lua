@@ -1,7 +1,7 @@
 local mod = get_mod("Power_DI")
 local DMF = get_mod("DMF")
 local PDI = {}
-mod.version = "1.2.3"
+mod.version = "1.2.4"
 mod.cache = {}
 PDI.promise = require("scripts/foundation/utilities/promise")
 PDI.utilities = mod:io_dofile([[Power_DI\scripts\mods\Power_DI\modules\utilities]])
@@ -50,6 +50,8 @@ local setting_functions = {
     debug_mode = PDI.set_debug_mode,
     auto_save =  PDI.save_manager.set_auto_save,
     auto_save_interval =  PDI.save_manager.set_auto_save_interval,
+    session_history_limit_enabled = PDI.session_manager.retention_settings_changed,
+    session_history_limit = PDI.session_manager.retention_settings_changed,
     save_timing = PDI.save_manager.set_save_timing,
     coroutine_target_fps = PDI.coroutine_manager.set_target_fps,
     date_format = ui_manager and ui_manager.set_date_format,
@@ -104,6 +106,7 @@ function mod.update(dt)
     PDI.save_manager.update(dt)
     PDI.session_manager.archive_abandoned_checkpoints(archive_destination)
     PDI.coroutine_manager.update(dt)
+    PDI.session_manager.flush_retention(can_save_report_cache)
     PDI.session_manager.flush_report_cache(can_save_report_cache)
 end
 
@@ -140,6 +143,7 @@ function mod.on_game_state_changed(status, state_name)
         PDI.datasource_manager.authority_capture.stop()
         PDI.datasource_manager.client_health_capture.stop()
         if PDI.session_manager.is_recording(run_owner) then
+            PDI.datasource_manager.flush_player_coherency()
             mod:disable_all_hooks()
             local outcome = run_owner.info.outcome
             if outcome then
@@ -152,7 +156,10 @@ function mod.on_game_state_changed(status, state_name)
         PDI.datasource_manager.player_buff_uptime_capture.stop(run_owner)
         PDI.datasource_manager.authority_capture.stop()
         PDI.datasource_manager.client_health_capture.stop()
-        if PDI.session_manager.is_recording(run_owner) then mod:disable_all_hooks() end
+        if PDI.session_manager.is_recording(run_owner) then
+            PDI.datasource_manager.flush_player_coherency()
+            mod:disable_all_hooks()
+        end
         local mechanism = Managers.mechanism
         local outcome = mechanism and mechanism:end_result()
         PDI.session_manager.finalize_score(outcome, run_owner)
