@@ -165,5 +165,30 @@ return function(tracker)
         return out
     end
 
+    -- Copy the full row before HUD filtering. A stale grey blank turns orange, so it no longer means empty.
+    local CONFIDENCE = { "sure", "likely", "uncertain" }
+    function rows.contents(row, gen, out)
+        out = out or {}
+        local items, n = out.items or {}, 0
+        local stale = row.rolls and row.gen < gen
+        out.items, out.stale, out.empty, out.more = items, stale, false, false
+        for i = 1, row.n do
+            local slot = row[i]
+            if slot.icon == FILLER then
+                out.empty = not stale and slot.mark == 4
+                out.more = not out.empty
+            else
+                n = n + 1
+                local item = items[n] or {}
+                item.name = rows.ITEMS[slot.icon]
+                item.confidence = CONFIDENCE[stale and 3 or slot.mark]
+                item.possible_only = slot.alpha < 255
+                items[n] = item
+            end
+        end
+        for i = #items, n + 1, -1 do items[i] = nil end
+        return out
+    end
+
     return rows
 end

@@ -767,10 +767,21 @@
 ### [Chest Preview](https://www.nexusmods.com/warhammer40kdarktide/mods/1736)
     寶箱預覽。在未開啟的寶箱上方顯示可能取得的物品圖示，並標示預測的可信程度。
 - 原作者：aftensleuken
-- MOD 網站最後更新日期：Last updated 20 December 2026, 09:03AM
-- MOD 版本：1.1.4
-- MOD 檔案名稱：ChestPreview 1736 1.1.4 2026-12-20T01-03Z oudzUuqUH
-- 手動維護最後下載日期：2026-12-21
+- MOD 網站最後更新日期：Last updated 28 December 2026, 05:10AM
+- MOD 版本：1.2.0
+- MOD 檔案名稱：ChestPreview 1736 1.2.0 2026-12-27T21-10Z vNTD9NZp2.zip
+- 手動維護最後下載日期：2026-12-31
+- Nexus MOD ID: 1736
+- Nexus URL: https://www.nexusmods.com/warhammer40kdarktide/mods/1736
+- Nexus page version: 1.2.0
+- Nexus last updated: 2026-12-27T21:10:35.0000000+00:00
+- Main file ID: 11364
+- Main file version: 1.2.0
+- Main file uploaded at UTC: 2026-12-27T21:10:35.0000000+00:00
+- Archive filename: ChestPreview 1736 1.2.0 2026-12-27T21-10Z vNTD9NZp2.zip
+- Archive size bytes: 58891
+- Archive SHA-256: 2842acffdf2c295611822ce6a69c35e394dd9c941256faa21ad89850f917c865
+- Acquisition method: manual-queue
 
 ### [Havoc Faction Breed](https://www.nexusmods.com/warhammer40kdarktide/mods/973)
     在浩劫終端機的地圖名稱旁顯示下一項任務的敵方陣營（血痂、渣滓或混合）。
